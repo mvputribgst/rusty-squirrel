@@ -1,0 +1,84 @@
+name: Release Rusty Squirrel Extension
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-extension-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Type-check codebase
+        run: npm run lint
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Package Chrome & Brave extension (.zip)
+        run: npm run build:extension
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          VERSION=$(node -p "require('./release-dist/build-meta.json').version")
+          STABLE_ZIP=$(node -p "require('./release-dist/build-meta.json').stableZipName")
+          VERSIONED_ZIP=$(node -p "require('./release-dist/build-meta.json').versionedZipName")
+          SHA256=$(node -p "require('./release-dist/build-meta.json').sha256")
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          TAG="v${VERSION}-build.${RUN_NUMBER}-${SHORT_SHA}"
+
+          cat <<EOF > release-dist/RELEASE_NOTES.md
+          ## Rusty Squirrel v${VERSION} (Build #${RUN_NUMBER})
+
+          Rilis otomatis dari commit \`${SHORT_SHA}\` dengan folder simpan bawaan \`Downloads/Rusty Squirrel/\` dan format nama file \`username_tanggal_shortcode\`.
+
+          ### Cara Memasang / Memperbarui di Chrome & Brave
+          1. Unduh file **\`${STABLE_ZIP}\`** di bawah ini lalu ekstrak.
+          2. Buka \`chrome://extensions\` (Chrome) atau \`brave://extensions\` (Brave) dan aktifkan **Developer mode**.
+          3. Klik **Load unpacked** lalu pilih folder \`rusty-squirrel-extension\` (atau ganti isi folder lama lalu klik tombol muat ulang ekstensi).
+
+          ### Verifikasi Integritas
+          - **SHA-256**: \`${SHA256}\`
+          EOF
+
+          gh release create "$TAG" \
+            "release-dist/${STABLE_ZIP}" \
+            "release-dist/${VERSIONED_ZIP}" \
+            "release-dist/SHA256SUMS.txt" \
+            --title "Rusty Squirrel v${VERSION} (Build #${RUN_NUMBER})" \
+            --notes-file release-dist/RELEASE_NOTES.md \
+            --latest

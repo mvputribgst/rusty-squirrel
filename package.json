@@ -7,8 +7,10 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist release-dist server.js",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/rustEngine.test.ts",
+    "build:extension": "tsx scripts/build-extension.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
