@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
@@ -7,6 +8,7 @@ import {
   extractHighlightIdFromUrl,
   extractShortcodeFromUrl,
   extractStoryMediaIdFromUrl,
+  extractStoryTargetFromUrl,
   filterMediaItems,
   sanitizePathSegment,
   selectHighestResolution,
@@ -43,6 +45,18 @@ test('URL extractors parse public/private posts, reels, highlights, and stories'
   assert.equal(
     extractStoryMediaIdFromUrl('https://www.instagram.com/stories/nadia.arsitektur/3491028419283746512/'),
     '3491028419283746512'
+  );
+  assert.deepEqual(
+    extractStoryTargetFromUrl('https://www.instagram.com/stories/nadia.arsitektur/'),
+    { username: 'nadia.arsitektur', mediaId: null }
+  );
+  assert.deepEqual(
+    extractStoryTargetFromUrl('https://www.instagram.com/stories/nadia.arsitektur/3491028419283746512/'),
+    { username: 'nadia.arsitektur', mediaId: '3491028419283746512' }
+  );
+  assert.equal(
+    extractStoryTargetFromUrl('https://www.instagram.com/stories/highlights/17992837465123456/'),
+    null
   );
 });
 
@@ -221,4 +235,18 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   }
 
   assert.ok(files.some((f) => f.path === 'rust-core/src/shortcode.rs'));
+  const contentScript = files.find((f) => f.path === 'content.js');
+  assert.ok(contentScript);
+  assert.ok(contentScript.content.includes('/api/v1/users/web_profile_info/'));
+  assert.ok(contentScript.content.includes('/api/v1/feed/reels_media/?reel_ids='));
+  assert.ok(contentScript.content.includes('findPostButtonSlot'));
+  assert.ok(contentScript.content.includes('syncFloatingMediaDock'));
+
+  // Validate JavaScript syntax of every generated MV3 script so no template escape bugs ship
+  for (const jsFile of files.filter((f) => f.language === 'javascript')) {
+    assert.doesNotThrow(
+      () => new vm.Script(jsFile.content, { filename: jsFile.path }),
+      `Generated JS syntax error in ${jsFile.path}`
+    );
+  }
 });

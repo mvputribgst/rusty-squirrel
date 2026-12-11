@@ -102,6 +102,25 @@ export function extractStoryMediaIdFromUrl(url: string): string | null {
   return match?.[1] ?? null;
 }
 
+export interface StoryTarget {
+  username: string;
+  mediaId: string | null;
+}
+
+/**
+ * Parses Instagram Story URLs both when the numeric media_id is present
+ * (/stories/<username>/<media_id>/) and when newly opened without an ID
+ * (/stories/<username>/). Ignores /stories/highlights/<id>/.
+ */
+export function extractStoryTargetFromUrl(url: string): StoryTarget | null {
+  const match = url.match(/\/stories\/(?!highlights\/)([^/?#]+)(?:\/(\d+))?/);
+  if (!match?.[1]) return null;
+  return {
+    username: match[1],
+    mediaId: match[2] ?? null,
+  };
+}
+
 /**
  * Mirrors rust-core/src/media_ranker.rs::select_highest_resolution.
  * Scores candidates by pixel area, then bitrate, then file size to guarantee

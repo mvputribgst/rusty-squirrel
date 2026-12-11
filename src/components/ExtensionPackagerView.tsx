@@ -93,10 +93,10 @@ export function ExtensionPackagerView({
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <Lock className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Profil Privat & Auto-Scroll Aman
+            Story 3-Lapis, Privat & Dock Rapi
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Menggunakan sesi login aktif Anda untuk memindai akun privat, Highlight, Story, dan profil <em>virtual-scroll</em> lengkap dengan jeda aman anti-429.
+            Memuat seluruh slide Story & Highlight lewat <code className="font-mono text-[11px]">reels_media</code>, tombol HD sejajar Bookmark pada postingan, serta dock mengambang khusus Story & Reels.
           </p>
         </div>
 

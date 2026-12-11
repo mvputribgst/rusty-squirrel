@@ -30,9 +30,9 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
-        'Unduh foto, carousel, video Reels HD (non-blob), story, dan highlight Instagram dari akun publik maupun privat via sesi login lokal Anda. Inti Rust/WASM, 100% tanpa server luar.',
+        'Unduh foto, carousel, video Reels HD (non-blob), seluruh Story, dan Highlight Instagram dari akun publik maupun privat via sesi login lokal Anda. Inti Rust/WASM, 100% tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -527,21 +527,32 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.1 — Berjalan 100% lokal di tab instagram.com Anda.
-// Menggunakan endpoint same-origin /api/v1/media/<media_id>/info/ & /api/v1/feed/reels_media/
-// dengan sesi login aktif Anda untuk foto/carousel/video Reels HD (non-blob), Story, Highlight,
-// dan akun privat (termasuk shortcode privat 38-39 karakter).
+  const contentJs = `// Rusty Squirrel Content Script v1.2 — Berjalan 100% lokal di tab instagram.com Anda.
+// Mendukung Postingan/Carousel/Reels (/api/v1/media/<id>/info/), Story penuh
+// (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/?reel_ids=<user_id>),
+// Highlight (reel_ids=highlight:<id>), akun privat (shortcode 38-39 karakter),
+// tombol sejajar ikon Bookmark pada postingan, serta dock mengambang untuk Story/Highlight/Reels.
 
 (() => {
   const IG_APP_ID = '936619743392459';
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const BTN_ATTR = 'data-rusty-squirrel-injected';
+  const DOCK_ID = 'rusty-squirrel-story-dock';
+  const userIdCache = new Map();
   let stopScrollRequested = false;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function getCsrfToken() {
     return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
+  }
+
+  function igHeaders() {
+    return {
+      'x-ig-app-id': IG_APP_ID,
+      'x-csrftoken': getCsrfToken(),
+      'x-requested-with': 'XMLHttpRequest',
+    };
   }
 
   // Dekode shortcode publik (11 karakter) & privat (38-39 karakter -> selalu potong 11 karakter awal)
@@ -566,10 +577,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
   }
 
-  function normalizeIgMediaPayload(item, fallbackCategory, highlightName) {
+  function normalizeIgMediaPayload(item, fallbackCategory, highlightName, fallbackUsername) {
     if (!item) return [];
-    const username = item.user?.username || detectActiveUsername();
-    const shortcode = (item.code || item.pk || 'media').toString().slice(0, 11);
+    const username = item.user?.username || fallbackUsername || detectActiveUsername();
+    const rawCode = (item.code || item.pk || 'media').toString();
+    const shortcode = !/^\\d+$/.test(rawCode) && rawCode.length > 16 ? rawCode.slice(0, 11) : rawCode;
+    const itemPk = String(item.pk || (item.id ? String(item.id).split('_')[0] : '') || '');
     const takenAt = item.taken_at
       ? new Date(item.taken_at * 1000).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
@@ -593,6 +606,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       out.push({
         id: \`\${m.pk || m.id || shortcode}_\${i + 1}\`,
+        pk: String(m.pk || itemPk || ''),
         shortcode,
         slideIndex: mediaNodes.length > 1 ? i + 1 : 0,
         username,
@@ -609,35 +623,156 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return out;
   }
 
-  async function fetchMediaInfoById(mediaId, fallbackCategory) {
+  async function fetchMediaInfoById(mediaId, fallbackCategory, fallbackUsername) {
     if (!mediaId) return [];
     const res = await fetch(\`https://www.instagram.com/api/v1/media/\${mediaId}/info/\`, {
       credentials: 'include',
-      headers: {
-        'x-ig-app-id': IG_APP_ID,
-        'x-csrftoken': getCsrfToken(),
-      },
+      headers: igHeaders(),
     });
     if (!res.ok) return [];
     const data = await res.json();
     const item = data?.items?.[0];
-    return normalizeIgMediaPayload(item, fallbackCategory);
+    if (item?.user?.username && item?.user?.pk) {
+      userIdCache.set(item.user.username.toLowerCase(), String(item.user.pk));
+    }
+    return normalizeIgMediaPayload(item, fallbackCategory, undefined, fallbackUsername);
+  }
+
+  async function resolveUserIdByUsername(username) {
+    const key = String(username || '').trim().toLowerCase();
+    if (!key) return null;
+    if (userIdCache.has(key)) return userIdCache.get(key);
+
+    // Jalur 1: web_profile_info (paling akurat untuk publik & privat yang diikuti)
+    try {
+      const res = await fetch(
+        \`https://www.instagram.com/api/v1/users/web_profile_info/?username=\${encodeURIComponent(key)}\`,
+        { credentials: 'include', headers: igHeaders() }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const uid = data?.data?.user?.id;
+        if (uid) {
+          userIdCache.set(key, String(uid));
+          return String(uid);
+        }
+      }
+    } catch {
+      // Lanjut ke jalur cadangan
+    }
+
+    // Jalur 2: topsearch lokal dengan sesi aktif
+    try {
+      const res = await fetch(
+        \`https://www.instagram.com/web/search/topsearch/?context=blended&query=\${encodeURIComponent(key)}\`,
+        { credentials: 'include', headers: igHeaders() }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const exact = (data?.users || []).find(
+          (entry) => entry?.user?.username?.toLowerCase() === key
+        );
+        const uid = exact?.user?.pk || exact?.user?.id;
+        if (uid) {
+          userIdCache.set(key, String(uid));
+          return String(uid);
+        }
+      }
+    } catch {
+      // Abaikan jika gagal
+    }
+
+    return null;
+  }
+
+  async function fetchStoriesByUsername(username, activeStoryId) {
+    let userId = await resolveUserIdByUsername(username);
+    let directSlide = [];
+
+    // Jika URL sudah punya story media_id dan user_id belum ketemu, ambil lewat /media/<id>/info/
+    if (!userId && activeStoryId) {
+      directSlide = await fetchMediaInfoById(activeStoryId, 'story', username);
+      userId = userIdCache.get(String(username || '').toLowerCase()) || null;
+    }
+
+    // Jalur utama Story: /api/v1/feed/reels_media/?reel_ids=<user_id> (mengembalikan seluruh slide HD)
+    if (userId) {
+      try {
+        const res = await fetch(
+          \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(userId)}\`,
+          { credentials: 'include', headers: igHeaders() }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const reel = data?.reels?.[userId] || data?.reels_media?.[0];
+          const rawItems = reel?.items || [];
+          const normalized = rawItems.flatMap((entry) =>
+            normalizeIgMediaPayload(entry, 'story', undefined, username)
+          );
+          if (normalized.length > 0) {
+            return normalized;
+          }
+        }
+      } catch {
+        // Lanjut ke cadangan
+      }
+    }
+
+    // Cadangan 1: media info langsung jika ada media_id di URL
+    if (directSlide.length > 0) return directSlide;
+    if (activeStoryId) {
+      const fallback = await fetchMediaInfoById(activeStoryId, 'story', username);
+      if (fallback.length > 0) return fallback;
+    }
+
+    // Cadangan 2 (DOM foto): jika endpoint API sementara dibatasi, tangkap foto HD aktif di layar Story
+    const visibleImg = Array.from(document.querySelectorAll('section img, div[role="dialog"] img'))
+      .filter((img) => {
+        const rect = img.getBoundingClientRect();
+        const src = img.currentSrc || img.src || '';
+        return (
+          rect.width >= 200 &&
+          rect.height >= 260 &&
+          src.startsWith('https://') &&
+          !src.startsWith('blob:')
+        );
+      })
+      .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight)[0];
+
+    if (visibleImg) {
+      return [
+        {
+          id: \`story_dom_\${Date.now()}\`,
+          pk: activeStoryId || '',
+          shortcode: activeStoryId || \`story_\${Date.now().toString().slice(-6)}\`,
+          slideIndex: 0,
+          username: username || detectActiveUsername(),
+          category: 'story',
+          format: 'photo',
+          url: visibleImg.currentSrc || visibleImg.src,
+          thumbnailUrl: visibleImg.currentSrc || visibleImg.src,
+          width: visibleImg.naturalWidth || 1080,
+          height: visibleImg.naturalHeight || 1920,
+          takenAt: new Date().toISOString().slice(0, 10),
+        },
+      ];
+    }
+
+    return [];
   }
 
   async function fetchHighlightById(highlightId) {
+    const reelKey = \`highlight:\${highlightId}\`;
     const res = await fetch(
-      \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=highlight:\${highlightId}\`,
+      \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(reelKey)}\`,
       {
         credentials: 'include',
-        headers: {
-          'x-ig-app-id': IG_APP_ID,
-          'x-csrftoken': getCsrfToken(),
-        },
+        headers: igHeaders(),
       }
     );
     if (!res.ok) return [];
     const data = await res.json();
-    const reel = data?.reels?.[\`highlight:\${highlightId}\`] || data?.reels_media?.[0];
+    const reel = data?.reels?.[reelKey] || data?.reels_media?.[0];
     const title = reel?.title || \`Highlight_\${highlightId}\`;
     const items = reel?.items || [];
     return items.flatMap((entry) => normalizeIgMediaPayload(entry, 'highlight', title));
@@ -645,11 +780,37 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   function detectActiveUsername() {
     const parts = window.location.pathname.split('/').filter(Boolean);
+    if (parts[0] === 'stories' && parts[1] && parts[1] !== 'highlights') {
+      return parts[1];
+    }
     if (parts[0] && !['p', 'reel', 'reels', 'stories', 'explore', 'direct'].includes(parts[0])) {
       return parts[0];
     }
     const headerLink = document.querySelector('article header a[href^="/"]');
     return headerLink ? headerLink.getAttribute('href').replace(/\\//g, '') : 'instagram_user';
+  }
+
+  function parseStoryUrl(href) {
+    const hlMatch = href.match(/\\/stories\\/highlights\\/(\\d+)/);
+    if (hlMatch?.[1]) {
+      return { kind: 'highlight', highlightId: hlMatch[1] };
+    }
+    const storyMatch = href.match(/\\/stories\\/(?!highlights\\/)([^/?#]+)(?:\\/(\\d+))?/);
+    if (storyMatch?.[1]) {
+      return { kind: 'story', username: storyMatch[1], mediaId: storyMatch[2] || null };
+    }
+    return null;
+  }
+
+  function pickCurrentStorySlide(items, activeMediaId) {
+    if (!items || items.length === 0) return [];
+    if (activeMediaId) {
+      const exact = items.find(
+        (it) => it.pk === activeMediaId || String(it.id).startsWith(activeMediaId)
+      );
+      if (exact) return [exact];
+    }
+    return [items[0]];
   }
 
   function collectVisiblePostLinks(limit = 18) {
@@ -665,21 +826,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const href = window.location.href;
     const username = detectActiveUsername();
 
-    // 1. Highlight aktif (/stories/highlights/<id>/)
-    const hlMatch = href.match(/\\/stories\\/highlights\\/(\\d+)/);
-    if (hlMatch?.[1]) {
-      const items = await fetchHighlightById(hlMatch[1]);
+    // 1. Highlight atau Story (baik URL dengan <media_id> maupun tanpa <media_id>)
+    const storyTarget = parseStoryUrl(href);
+    if (storyTarget?.kind === 'highlight') {
+      const items = await fetchHighlightById(storyTarget.highlightId);
       if (items.length > 0) return { username: items[0].username || username, items };
     }
-
-    // 2. Story aktif (/stories/<username>/<media_id>/)
-    const storyMatch = href.match(/\\/stories\\/(?!highlights\\/)[^/?#]+\\/(\\d+)/);
-    if (storyMatch?.[1]) {
-      const items = await fetchMediaInfoById(storyMatch[1], 'story');
-      if (items.length > 0) return { username: items[0].username || username, items };
+    if (storyTarget?.kind === 'story') {
+      const items = await fetchStoriesByUsername(storyTarget.username, storyTarget.mediaId);
+      if (items.length > 0) return { username: items[0].username || storyTarget.username, items };
     }
 
-    // 3. Postingan atau Reel tunggal (/p/<sc>/ atau /reel/<sc>/)
+    // 2. Postingan atau Reel tunggal (/p/<sc>/ atau /reel/<sc>/)
     const postMatch = href.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/);
     if (postMatch?.[1]) {
       const mediaId = shortcodeToMediaId(postMatch[1]);
@@ -688,7 +846,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (items.length > 0) return { username: items[0].username || username, items };
     }
 
-    // 4. Halaman profil / tab Reels (resolusi 12 tautan awal yang tampak via /api/v1/media/<id>/info/)
+    // 3. Halaman profil / tab Reels (resolusi 12 tautan awal yang tampak via /api/v1/media/<id>/info/)
     const links = collectVisiblePostLinks(12);
     const results = [];
     for (let i = 0; i < links.length; i++) {
@@ -764,21 +922,86 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return { username: detectActiveUsername(), items: resolved };
   }
 
+  function createDownloadSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
+  }
+
+  function createCompactPostButton() {
+    const isDark =
+      document.documentElement.classList.contains('_aa4d') ||
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = 'Unduh HD dengan Rusty Squirrel';
+    btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
+    btn.style.cssText = isDark
+      ? 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);backdrop-filter:blur(10px);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s,transform .15s;'
+      : 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(15,23,42,0.12);background:rgba(15,23,42,0.06);backdrop-filter:blur(10px);color:#0f172a;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s,transform .15s;';
+
+    btn.addEventListener('mouseenter', () => {
+      btn.style.background = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
+      btn.style.borderColor = 'transparent';
+      btn.style.color = '#ffffff';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.background = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+      btn.style.borderColor = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)';
+      btn.style.color = isDark ? '#f8fafc' : '#0f172a';
+    });
+    return btn;
+  }
+
+  // Temukan slot tepat di sebelah ikon Bookmark (Simpan) agar sejajar 1 baris tanpa memecah CSS Grid Instagram
+  function findPostButtonSlot(article) {
+    const sections = Array.from(article.querySelectorAll('section'));
+    const actionSection = sections.find((sec) => sec.querySelectorAll('svg').length >= 3);
+
+    if (actionSection) {
+      const iconControls = Array.from(actionSection.querySelectorAll('button, [role="button"]')).filter(
+        (el) => el.querySelector('svg')
+      );
+      const bookmarkControl = iconControls[iconControls.length - 1];
+      if (bookmarkControl) {
+        let slot = bookmarkControl;
+        while (
+          slot.parentElement &&
+          slot.parentElement !== actionSection &&
+          slot.parentElement.querySelectorAll('svg').length === 1
+        ) {
+          slot = slot.parentElement;
+        }
+        if (slot && slot.parentElement) {
+          return { container: slot, mode: 'before-bookmark' };
+        }
+      }
+    }
+
+    // Cadangan rapi: di kanan <header> postingan tepat sebelum tombol titik tiga (•••)
+    const header = article.querySelector('header');
+    if (header) {
+      const moreBtn = Array.from(header.querySelectorAll('button, [role="button"]')).pop();
+      if (moreBtn && moreBtn.parentElement) {
+        return { container: moreBtn.parentElement, anchor: moreBtn, mode: 'header-before-more' };
+      }
+    }
+
+    return null;
+  }
+
   function injectOneClickButtons() {
     document.querySelectorAll('article').forEach((article) => {
       if (article.getAttribute(BTN_ATTR)) return;
-      const actionBar = article.querySelector('section');
-      if (!actionBar) return;
+      const target = findPostButtonSlot(article);
+      if (!target) return;
       article.setAttribute(BTN_ATTR, '1');
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = 'Unduh HD';
-      btn.style.cssText =
-        'margin-left:auto;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;';
+      const btn = createCompactPostButton();
 
-      btn.addEventListener('click', async () => {
-        btn.textContent = 'Memuat HD...';
+      btn.addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const label = btn.querySelector('span');
+        if (label) label.textContent = 'Memuat...';
         try {
           const postAnchor =
             article.querySelector('a[href*="/p/"], a[href*="/reel/"]') ||
@@ -793,23 +1016,145 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
           if (items.length > 0) {
             chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
-            btn.textContent = \`Tersimpan (\${items.length})\`;
-          } else {
-            btn.textContent = 'Gagal Muat';
+            if (label) label.textContent = \`Tersimpan (\${items.length})\`;
+          } else if (label) {
+            label.textContent = 'Gagal';
           }
         } catch {
-          btn.textContent = 'Gagal Muat';
+          if (label) label.textContent = 'Gagal';
         }
-        setTimeout(() => (btn.textContent = 'Unduh HD'), 2200);
+        setTimeout(() => {
+          const l = btn.querySelector('span');
+          if (l) l.textContent = 'HD';
+        }, 2200);
       });
 
-      actionBar.appendChild(btn);
+      if (target.mode === 'before-bookmark') {
+        target.container.style.display = 'inline-flex';
+        target.container.style.alignItems = 'center';
+        target.container.style.justifyContent = 'flex-end';
+        target.container.style.gap = '10px';
+        target.container.insertBefore(btn, target.container.firstChild);
+      } else if (target.anchor) {
+        btn.style.marginRight = '8px';
+        target.container.insertBefore(btn, target.anchor);
+      }
     });
   }
 
-  const observer = new MutationObserver(injectOneClickButtons);
+  // Dock Liquid Glass mengambang di pojok kanan bawah khusus untuk penampil Story, Highlight, & Reels layar penuh
+  function syncFloatingMediaDock() {
+    const path = window.location.pathname;
+    const isStoryOrHighlight = path.startsWith('/stories/');
+    const isFullscreenReel = path.startsWith('/reels/') && !document.querySelector('article');
+    const existing = document.getElementById(DOCK_ID);
+
+    if (!isStoryOrHighlight && !isFullscreenReel) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    const mode = isStoryOrHighlight ? 'story' : 'reel';
+    if (existing && existing.dataset.mode === mode) return;
+    if (existing) existing.remove();
+
+    const dock = document.createElement('div');
+    dock.id = DOCK_ID;
+    dock.dataset.mode = mode;
+    dock.style.cssText =
+      'position:fixed;right:20px;bottom:20px;z-index:2147483640;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:999px;background:rgba(15,17,24,0.78);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,sans-serif;';
+
+    const makeDockBtn = (text, primary) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = \`\${createDownloadSvg()}<span>\${text}</span>\`;
+      b.style.cssText = primary
+        ? 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;'
+        : 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;';
+      return b;
+    };
+
+    if (mode === 'story') {
+      const singleBtn = makeDockBtn('Unduh Slide Ini', true);
+      const allBtn = makeDockBtn('Semua Slide', false);
+
+      const triggerStoryDownload = async (button, downloadAll) => {
+        const span = button.querySelector('span');
+        const originalText = downloadAll ? 'Semua Slide' : 'Unduh Slide Ini';
+        if (span) span.textContent = 'Memuat HD...';
+        try {
+          const target = parseStoryUrl(window.location.href);
+          let items = [];
+          if (target?.kind === 'highlight') {
+            items = await fetchHighlightById(target.highlightId);
+          } else if (target?.kind === 'story') {
+            items = await fetchStoriesByUsername(target.username, target.mediaId);
+          }
+          const toDownload = downloadAll
+            ? items
+            : pickCurrentStorySlide(items, target?.mediaId || null);
+
+          if (toDownload.length > 0) {
+            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items: toDownload });
+            if (span) span.textContent = \`Tersimpan (\${toDownload.length})\`;
+          } else if (span) {
+            span.textContent = 'Tidak Ditemukan';
+          }
+        } catch {
+          if (span) span.textContent = 'Gagal Muat';
+        }
+        setTimeout(() => {
+          if (span) span.textContent = originalText;
+        }, 2400);
+      };
+
+      singleBtn.addEventListener('click', () => triggerStoryDownload(singleBtn, false));
+      allBtn.addEventListener('click', () => triggerStoryDownload(allBtn, true));
+      dock.appendChild(singleBtn);
+      dock.appendChild(allBtn);
+    } else {
+      const reelBtn = makeDockBtn('Unduh Reel HD', true);
+      reelBtn.addEventListener('click', async () => {
+        const span = reelBtn.querySelector('span');
+        if (span) span.textContent = 'Memuat HD...';
+        try {
+          const sc = window.location.href.match(/\\/(?:reel|reels)\\/([^/?#]+)/)?.[1];
+          const items = sc ? await fetchMediaInfoById(shortcodeToMediaId(sc), 'reel') : [];
+          if (items.length > 0) {
+            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
+            if (span) span.textContent = 'Tersimpan';
+          } else if (span) {
+            span.textContent = 'Gagal Muat';
+          }
+        } catch {
+          if (span) span.textContent = 'Gagal Muat';
+        }
+        setTimeout(() => {
+          if (span) span.textContent = 'Unduh Reel HD';
+        }, 2200);
+      });
+      dock.appendChild(reelBtn);
+    }
+
+    document.body.appendChild(dock);
+  }
+
+  let lastUrl = window.location.href;
+  const runInjectors = () => {
+    if (window.location.href !== lastUrl) {
+      lastUrl = window.location.href;
+    }
+    injectOneClickButtons();
+    syncFloatingMediaDock();
+  };
+
+  const observer = new MutationObserver(runInjectors);
   observer.observe(document.body, { childList: true, subtree: true });
-  injectOneClickButtons();
+  window.addEventListener('popstate', runInjectors);
+  setInterval(() => {
+    if (window.location.href !== lastUrl) runInjectors();
+  }, 800);
+  runInjectors();
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'RUSTY_SQUIRREL_SCAN_PAGE') {
@@ -1083,12 +1428,13 @@ themeToggle.addEventListener('click', () => {
 });
 `;
 
-  const readmeMd = `# Rusty Squirrel v1.1 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
+  const readmeMd = `# Rusty Squirrel v1.2 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
 
 ## Fitur Terverifikasi
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels & Carousel HD Asli (Non-Blob)**: Mengambil URL \`video_versions\` (.mp4) dan \`image_versions2.candidates\` (.jpg) beresolusi tertinggi untuk seluruh slide carousel.
-- **Highlight & Story**: Memindai Highlight melalui \`/api/v1/feed/reels_media/?reel_ids=highlight:<id>\` dan Story langsung dari sesi login Anda.
+- **Story & Highlight 3-Lapis**: Memindai seluruh slide Story lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/?reel_ids=<user_id>\` (termasuk URL \`/stories/<username>/\` tanpa angka ID) lengkap dengan dock mengambang *Unduh Slide Ini* & *Semua Slide*.
+- **Tombol Postingan Rapi Sejajar Bookmark**: Tombol \`HD\` berdesain kaca minimalis ditempatkan tepat di sebelah ikon Bookmark tanpa mematahkan tata letak baris aksi Instagram.
 - **Auto-Scroll Profil & Reels**: Menangani *virtual scrolling* Instagram secara otomatis dengan jeda aman (350ms antar-file, 800ms antar-post) untuk mencegah blokir HTTP 429.
 - **Ikon PNG Manifest V3 Valid**: Siap dimuat langsung tanpa peringatan di Chrome maupun Brave.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
@@ -1168,7 +1514,7 @@ chmod +x build-wasm.sh
       path: 'content.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Penangkap API /api/v1/media/<id>/info/ (non-blob HD), Highlight, Story & Auto-Scroll profil',
+      description: 'Penangkap API Story (reels_media), Highlight, Post/Reels HD, tombol sejajar Bookmark & dock Story mengambang',
       content: contentJs,
     },
     {
