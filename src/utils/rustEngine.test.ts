@@ -126,7 +126,7 @@ test('buildAutoSavePath respects highlight subfolder and filename templates', ()
   const fullPath = buildAutoSavePath(sample, DEFAULT_FOLDER_SETTINGS);
   assert.equal(
     fullPath,
-    'Instagram_HD/nadia.arsitektur/highlight/Material_&_Keramik/2026-11-28_HL_Kriya01_1440x1920.jpg'
+    'Rusty Squirrel/nadia.arsitektur/highlight/Material_&_Keramik/nadia.arsitektur_2026-11-28_HL_Kriya01.jpg'
   );
 
   const flatPath = buildAutoSavePath(sample, {

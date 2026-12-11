@@ -84,7 +84,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 setDraft((prev) => ({ ...prev, baseFolder: e.target.value }));
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Contoh: Instagram_HD atau Arsip/Instagram"
+              placeholder="Contoh: Rusty Squirrel atau Arsip/Rusty Squirrel"
               aria-invalid={Boolean(validationError)}
               className="w-full h-11 px-4 rounded-2xl liquid-glass-control text-sm font-mono text-slate-950 dark:text-white focus-visible:outline-2 focus-visible:outline-[#E1306C]"
             />
@@ -178,6 +178,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 }
                 className="w-full h-10 px-3.5 rounded-2xl liquid-glass-control text-sm text-slate-900 dark:text-white bg-white dark:bg-[#171923] focus-visible:outline-2 focus-visible:outline-[#E1306C]"
               >
+                <option value="username_date_shortcode">Username + Tanggal + Shortcode</option>
                 <option value="date_shortcode">Tanggal + Shortcode + Resolusi</option>
                 <option value="username_shortcode">Username + Shortcode + Resolusi</option>
                 <option value="shortcode_only">Shortcode + Resolusi saja</option>

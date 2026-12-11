@@ -1,6 +1,10 @@
 export type MediaCategory = 'post' | 'story' | 'highlight' | 'reel';
 export type MediaFormat = 'photo' | 'video';
-export type FilenameTemplate = 'date_shortcode' | 'username_shortcode' | 'shortcode_only';
+export type FilenameTemplate =
+  | 'username_date_shortcode'
+  | 'date_shortcode'
+  | 'username_shortcode'
+  | 'shortcode_only';
 export type ConflictAction = 'uniquify' | 'overwrite';
 
 export interface MediaCandidate {
@@ -42,11 +46,11 @@ export interface FolderSettings {
 }
 
 export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
-  baseFolder: 'Instagram_HD',
+  baseFolder: 'Rusty Squirrel',
   groupByUsername: true,
   groupByCategory: true,
   groupHighlightSubfolder: true,
-  filenameTemplate: 'date_shortcode',
+  filenameTemplate: 'username_date_shortcode',
   conflictAction: 'uniquify',
   alwaysSelectHighestHd: true,
   defaultDarkMode: true,
@@ -142,6 +146,16 @@ export function sanitizePathSegment(input: string): string {
   return cleaned.slice(0, 64);
 }
 
+export function sanitizeFolderSegment(input: string): string {
+  const cleaned = input
+    .replace(/\.\./g, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s.]+|[\s.]+$/g, '');
+
+  return cleaned.slice(0, 64);
+}
+
 export function validateFolderSettings(settings: FolderSettings): FolderValidationResult {
   const raw = settings.baseFolder.trim();
   if (!raw) {
@@ -155,13 +169,13 @@ export function validateFolderSettings(settings: FolderSettings): FolderValidati
   }
   const segments = raw
     .split(/[\\/]/)
-    .map((s) => sanitizePathSegment(s))
+    .map((s) => sanitizeFolderSegment(s))
     .filter(Boolean);
 
   if (segments.length === 0) {
     return {
       valid: false,
-      error: 'Nama folder hanya boleh menggunakan huruf, angka, tanda hubung, atau garis bawah.',
+      error: 'Nama folder hanya boleh menggunakan huruf, angka, spasi, tanda hubung, atau garis bawah.',
     };
   }
   return { valid: true };
@@ -188,10 +202,10 @@ export function buildAutoSavePath(
 
   const baseSegments = settings.baseFolder
     .split(/[\\/]/)
-    .map((segment) => sanitizePathSegment(segment))
+    .map((segment) => sanitizeFolderSegment(segment))
     .filter(Boolean);
 
-  const folders: string[] = baseSegments.length > 0 ? [...baseSegments] : ['Instagram_HD'];
+  const folders: string[] = baseSegments.length > 0 ? [...baseSegments] : ['Rusty Squirrel'];
 
   if (settings.groupByUsername) {
     folders.push(sanitizePathSegment(item.username) || 'akun_instagram');
@@ -214,15 +228,18 @@ export function buildAutoSavePath(
 
   let filename = '';
   switch (settings.filenameTemplate) {
+    case 'date_shortcode':
+      filename = `${safeDate}_${safeShortcode}_${resolutionTag}.${ext}`;
+      break;
     case 'username_shortcode':
       filename = `${safeUser}_${safeShortcode}_${resolutionTag}.${ext}`;
       break;
     case 'shortcode_only':
       filename = `${safeShortcode}_${resolutionTag}.${ext}`;
       break;
-    case 'date_shortcode':
+    case 'username_date_shortcode':
     default:
-      filename = `${safeDate}_${safeShortcode}_${resolutionTag}.${ext}`;
+      filename = `${safeUser}_${safeDate}_${safeShortcode}.${ext}`;
       break;
   }
 

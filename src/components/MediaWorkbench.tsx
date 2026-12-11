@@ -288,7 +288,7 @@ export function MediaWorkbench({
                 className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-700 dark:text-slate-300 hover:text-[#E1306C] dark:hover:text-[#FF5C8D] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                <span>Downloads/{settings.baseFolder || 'Instagram_HD'}/</span>
+                <span>Downloads/{settings.baseFolder || 'Rusty Squirrel'}/</span>
               </button>
             </div>
           </div>

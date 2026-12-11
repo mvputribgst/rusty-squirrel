@@ -13,7 +13,7 @@ export interface ExtensionSourceFile {
 export function generateExtensionFiles(settings: FolderSettings): ExtensionSourceFile[] {
   const defaultConfigJson = JSON.stringify(
     {
-      baseFolder: settings.baseFolder.trim() || 'Instagram_HD',
+      baseFolder: settings.baseFolder.trim() || 'Rusty Squirrel',
       groupByUsername: settings.groupByUsername,
       groupByCategory: settings.groupByCategory,
       groupHighlightSubfolder: settings.groupHighlightSubfolder,
@@ -308,6 +308,37 @@ pub fn sanitize_segment(raw: &str) -> String {
     out.trim_matches(|c| c == '_' || c == '.').to_string()
 }
 
+/// Membersihkan segmen nama folder sambil mempertahankan spasi tunggal (mis. "Rusty Squirrel").
+pub fn sanitize_folder_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(64));
+    let mut prev_space = false;
+
+    for ch in raw.replace("..", "").chars() {
+        let mapped = match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        };
+
+        if mapped == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_space = false;
+        }
+
+        if out.len() >= 64 {
+            break;
+        }
+    }
+
+    out.trim_matches(|c| c == ' ' || c == '.').to_string()
+}
+
 pub fn build_relative_path(
     config: &FolderConfig,
     username: &str,
@@ -322,12 +353,12 @@ pub fn build_relative_path(
     let mut parts: Vec<String> = config
         .base_folder
         .split(|c| c == '/' || c == '\\\\')
-        .map(sanitize_segment)
+        .map(sanitize_folder_segment)
         .filter(|s| !s.is_empty())
         .collect();
 
     if parts.is_empty() {
-        parts.push("Instagram_HD".to_string());
+        parts.push("Rusty Squirrel".to_string());
     }
 
     if config.group_by_username {
@@ -362,9 +393,10 @@ pub fn build_relative_path(
     let res = format!("{}x{}", width, height);
 
     let filename = match config.filename_template.as_str() {
+        "date_shortcode" => format!("{}_{}_{}.{}", date, sc, res, ext),
         "username_shortcode" => format!("{}_{}_{}.{}", user, sc, res, ext),
         "shortcode_only" => format!("{}_{}.{}", sc, res, ext),
-        _ => format!("{}_{}_{}.{}", date, sc, res, ext),
+        _ => format!("{}_{}_{}.{}", user, date, sc, ext),
     };
 
     parts.push(filename);
@@ -408,6 +440,15 @@ function sanitizeSegment(input) {
     .slice(0, 64);
 }
 
+function sanitizeFolderSegment(input) {
+  return String(input || '')
+    .replace(/\\.\\./g, '')
+    .replace(/[<>:"/\\\\|?*\\x00-\\x1f]/g, '_')
+    .replace(/\\s+/g, ' ')
+    .replace(/^[\\s.]+|[\\s.]+$/g, '')
+    .slice(0, 64);
+}
+
 function buildPath(item, config) {
   const categoryMap = {
     post: 'postingan',
@@ -415,12 +456,12 @@ function buildPath(item, config) {
     highlight: 'highlight',
     reel: 'reels',
   };
-  const folders = String(config.baseFolder || 'Instagram_HD')
+  const folders = String(config.baseFolder || 'Rusty Squirrel')
     .split(/[\\\\/]/)
-    .map(sanitizeSegment)
+    .map(sanitizeFolderSegment)
     .filter(Boolean);
 
-  if (folders.length === 0) folders.push('Instagram_HD');
+  if (folders.length === 0) folders.push('Rusty Squirrel');
   if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || 'akun_ig');
   if (config.groupByCategory) folders.push(categoryMap[item.category] || 'media');
   if (item.category === 'highlight' && config.groupHighlightSubfolder && item.highlightName) {
@@ -435,8 +476,10 @@ function buildPath(item, config) {
   const user = sanitizeSegment(item.username || 'ig');
   const res = item.width && item.height ? \`\${item.width}x\${item.height}\` : 'HD';
 
-  let filename = \`\${date}_\${code}\${slideSuffix}_\${res}.\${ext}\`;
-  if (config.filenameTemplate === 'username_shortcode') {
+  let filename = \`\${user}_\${date}_\${code}\${slideSuffix}.\${ext}\`;
+  if (config.filenameTemplate === 'date_shortcode') {
+    filename = \`\${date}_\${code}\${slideSuffix}_\${res}.\${ext}\`;
+  } else if (config.filenameTemplate === 'username_shortcode') {
     filename = \`\${user}_\${code}\${slideSuffix}_\${res}.\${ext}\`;
   } else if (config.filenameTemplate === 'shortcode_only') {
     filename = \`\${code}\${slideSuffix}_\${res}.\${ext}\`;

@@ -16,17 +16,29 @@ import {
 } from './utils/rustEngine';
 import { createZipArchive, triggerBrowserDownload, type ZipFileEntry } from './utils/zipBuilder';
 
-const STORAGE_SETTINGS_KEY = 'rusty_squirrel_folder_settings_v1';
+const STORAGE_SETTINGS_KEY = 'rusty_squirrel_folder_settings_v2';
 const STORAGE_THEME_KEY = 'rusty_squirrel_theme_dark_v1';
 
 function loadInitialSettings(): FolderSettings {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_SETTINGS_KEY) ??
+    const rawV2 = localStorage.getItem(STORAGE_SETTINGS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<FolderSettings>;
+      return { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
+    }
+    const rawLegacy =
+      localStorage.getItem('rusty_squirrel_folder_settings_v1') ??
       localStorage.getItem('rustgram_folder_settings_v1');
-    if (!raw) return DEFAULT_FOLDER_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<FolderSettings>;
-    return { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
+    if (!rawLegacy) return DEFAULT_FOLDER_SETTINGS;
+    const parsed = JSON.parse(rawLegacy) as Partial<FolderSettings>;
+    const merged = { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
+    if (merged.baseFolder === 'Instagram_HD') {
+      merged.baseFolder = DEFAULT_FOLDER_SETTINGS.baseFolder;
+    }
+    if (merged.filenameTemplate === 'date_shortcode') {
+      merged.filenameTemplate = DEFAULT_FOLDER_SETTINGS.filenameTemplate;
+    }
+    return merged;
   } catch {
     return DEFAULT_FOLDER_SETTINGS;
   }
@@ -162,7 +174,7 @@ export default function App() {
     }
 
     const zipBytes = createZipArchive(entries);
-    const archiveName = `${settings.baseFolder.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Instagram_HD'}_massal_${items.length}_file.zip`;
+    const archiveName = `${settings.baseFolder.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Rusty_Squirrel'}_massal_${items.length}_file.zip`;
     triggerBrowserDownload(new Blob([zipBytes], { type: 'application/zip' }), archiveName);
 
     setDownloadLogs((prev) => [
@@ -171,7 +183,7 @@ export default function App() {
         timestamp: formatCurrentTime(),
         mode: 'Unduh Massal (.zip)',
         summary: `${items.length} media HD (@${items[0]?.username ?? 'instagram'})`,
-        targetPath: `Downloads/${settings.baseFolder || 'Instagram_HD'}/ (${items.length} file terstruktur)`,
+        targetPath: `Downloads/${settings.baseFolder || 'Rusty Squirrel'}/ (${items.length} file terstruktur)`,
         totalSizeLabel: formatBytes(totalBytes),
       },
       ...prev,

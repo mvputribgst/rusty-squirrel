@@ -74,7 +74,7 @@ export function ExtensionPackagerView({
             </span>
           </span>
           <span className="font-mono text-[11px] opacity-80">
-            Downloads/{settings.baseFolder || 'Instagram_HD'}/
+            Downloads/{settings.baseFolder || 'Rusty Squirrel'}/
           </span>
         </div>
       )}
