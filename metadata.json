@@ -1,0 +1,6 @@
+{
+  "name": "RustGram — Ekstensi Pengunduh Media Instagram Berbasis Rust",
+  "description": "Ekstensi Chrome dan Brave berbasis Rust/WebAssembly untuk mengunduh foto, video, story, highlight, dan reels Instagram dalam resolusi HD dengan pratinjau selektif, unduh massal, penyimpanan otomatis ke folder pilihan, dukungan profil privat, dan privasi 100% lokal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

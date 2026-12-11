@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { Download, Menu, Moon, Squirrel, Sun, X } from 'lucide-react';
+
+export type WorkspaceTab = 'workbench' | 'folder' | 'package' | 'source';
+
+interface TopBarProps {
+  activeTab: WorkspaceTab;
+  onSelectTab: (tab: WorkspaceTab) => void;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+  onDownloadExtension: () => void;
+}
+
+const NAV_LINKS: { id: WorkspaceTab; label: string }[] = [
+  { id: 'workbench', label: 'Galeri & Unduh' },
+  { id: 'folder', label: 'Folder Otomatis' },
+  { id: 'package', label: 'Pasang Ekstensi' },
+  { id: 'source', label: 'Kode Rust' },
+];
+
+export function TopBar({
+  activeTab,
+  onSelectTab,
+  darkMode,
+  onToggleTheme,
+  onDownloadExtension,
+}: TopBarProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  return (
+    <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3">
+      <div className="max-w-[1140px] mx-auto liquid-glass rounded-2xl h-14 px-4 sm:px-5 flex items-center justify-between gap-4 sm:gap-8">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <button
+          type="button"
+          onClick={() => onSelectTab('workbench')}
+          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C] rounded-lg"
+        >
+          <span className="w-7 h-7 rounded-[9px] ig-story-ring p-[2px] inline-flex items-center justify-center shrink-0">
+            <span className="w-full h-full rounded-[7px] bg-white dark:bg-[#0D0E12] flex items-center justify-center">
+              <Squirrel className="w-4 h-4 text-slate-900 dark:text-white" strokeWidth={2.2} aria-hidden="true" />
+            </span>
+          </span>
+          <span className="font-display text-[16px] font-bold tracking-tight text-slate-900 dark:text-white">
+            Rusty Squirrel
+          </span>
+        </button>
+
+        {/* Zone 2: Clean Single-Line Navigation Links */}
+        <nav aria-label="Navigasi utama" className="hidden md:flex items-center gap-6">
+          {NAV_LINKS.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E1306C] rounded-sm ${
+                  active
+                    ? 'text-slate-950 dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {item.label}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 -bottom-[17px] h-[2px] rounded-full bg-slate-950 dark:bg-white"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Theme Toggle + Primary CTA */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={darkMode ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+            className="w-9 h-9 rounded-full liquid-glass-control inline-flex items-center justify-center text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onDownloadExtension}
+            className="ig-primary-btn h-9 px-4 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Unduh Ekstensi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label={mobileMenuOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi'}
+            aria-expanded={mobileMenuOpen}
+            className="md:hidden w-9 h-9 rounded-full liquid-glass-control inline-flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Liquid Glass Menu Sheet */}
+      {mobileMenuOpen && (
+        <nav
+          aria-label="Navigasi mobile"
+          className="md:hidden max-w-[1140px] mx-auto mt-2 liquid-glass-strong rounded-2xl p-2 flex flex-col gap-1"
+        >
+          {NAV_LINKS.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-slate-900/10 dark:bg-white/12 text-slate-950 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+    </header>
+  );
+}

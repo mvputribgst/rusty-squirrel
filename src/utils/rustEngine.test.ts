@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_FOLDER_SETTINGS,
+  buildAutoSavePath,
+  calculateSelectionStats,
+  extractHighlightIdFromUrl,
+  extractShortcodeFromUrl,
+  extractStoryMediaIdFromUrl,
+  filterMediaItems,
+  sanitizePathSegment,
+  selectHighestResolution,
+  shortcodeToMediaId,
+  validateFolderSettings,
+  type InstagramMediaItem,
+  type MediaCandidate,
+} from './rustEngine';
+import { crc32, createZipArchive } from './zipBuilder';
+import { buildExtensionZipEntries, generateExtensionFiles } from './extensionGenerator';
+import { generateExtensionPngIcon } from './pngGenerator';
+
+test('shortcodeToMediaId decodes 11-char public and 39-char private shortcodes identically', () => {
+  const shortId = shortcodeToMediaId('B7LaD4mh67T');
+  const privateLongId = shortcodeToMediaId('B7LaD4mh67T-L6pTEaP7s7Dsl-PfulSxnza_iQ0');
+  assert.equal(shortId, privateLongId);
+  assert.equal(shortId, '2218981857553788627');
+  assert.equal(shortcodeToMediaId(''), '');
+});
+
+test('URL extractors parse public/private posts, reels, highlights, and stories', () => {
+  assert.equal(
+    extractShortcodeFromUrl('https://www.instagram.com/user_privat/p/B7LaD4mh67T-L6pTEaP7s7Dsl-PfulSxnza_iQ0/?img_index=1'),
+    'B7LaD4mh67T-L6pTEaP7s7Dsl-PfulSxnza_iQ0'
+  );
+  assert.equal(
+    extractShortcodeFromUrl('https://www.instagram.com/reel/C9xKp2Ab123/'),
+    'C9xKp2Ab123'
+  );
+  assert.equal(
+    extractHighlightIdFromUrl('https://www.instagram.com/stories/highlights/17992837465123456/'),
+    '17992837465123456'
+  );
+  assert.equal(
+    extractStoryMediaIdFromUrl('https://www.instagram.com/stories/nadia.arsitektur/3491028419283746512/'),
+    '3491028419283746512'
+  );
+});
+
+test('selectHighestResolution picks maximum pixel area then bitrate', () => {
+  const candidates: MediaCandidate[] = [
+    {
+      id: 'low',
+      label: 'SD',
+      width: 640,
+      height: 1138,
+      bitrateKbps: 1500,
+      codec: 'MP4 (H.264)',
+      sizeBytes: 3_000_000,
+      url: '/sd.mp4',
+    },
+    {
+      id: 'hd-low-br',
+      label: '1080p Standard',
+      width: 1080,
+      height: 1920,
+      bitrateKbps: 3800,
+      codec: 'MP4 (H.264)',
+      sizeBytes: 9_000_000,
+      url: '/hd-std.mp4',
+    },
+    {
+      id: 'hd-high-br',
+      label: '1080p High Bitrate',
+      width: 1080,
+      height: 1920,
+      bitrateKbps: 7400,
+      codec: 'MP4 (HEVC)',
+      sizeBytes: 18_000_000,
+      url: '/hd-max.mp4',
+    },
+  ];
+
+  const best = selectHighestResolution(candidates);
+  assert.equal(best?.id, 'hd-high-br');
+});
+
+test('sanitizePathSegment blocks path traversal and forbidden OS chars', () => {
+  assert.equal(sanitizePathSegment('../../etc/passwd'), 'etc_passwd');
+  assert.equal(sanitizePathSegment('Material & Keramik: Q4*'), 'Material_&_Keramik_Q4');
+  assert.equal(sanitizePathSegment('   ...nama_akun...  '), 'nama_akun');
+});
+
+test('validateFolderSettings rejects empty or traversal base folders', () => {
+  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '' }).valid, false);
+  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '../Rahasia' }).valid, false);
+  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '/abs/path' }).valid, false);
+  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: 'Arsip/IG_HD' }).valid, true);
+});
+
+test('buildAutoSavePath respects highlight subfolder and filename templates', () => {
+  const sample: InstagramMediaItem = {
+    id: 'hl-1',
+    shortcode: 'HL_Kriya01',
+    username: 'nadia.arsitektur',
+    profileType: 'public',
+    category: 'highlight',
+    highlightName: 'Material & Keramik',
+    format: 'photo',
+    caption: 'Keramik',
+    takenAt: '2026-11-28',
+    aspectRatio: '3:4',
+    thumbnailUrl: '/img.jpg',
+    candidates: [
+      {
+        id: 'hd',
+        label: 'HD',
+        width: 1440,
+        height: 1920,
+        codec: 'JPEG',
+        sizeBytes: 2_310_000,
+        url: '/img.jpg',
+      },
+    ],
+  };
+
+  const fullPath = buildAutoSavePath(sample, DEFAULT_FOLDER_SETTINGS);
+  assert.equal(
+    fullPath,
+    'Instagram_HD/nadia.arsitektur/highlight/Material_&_Keramik/2026-11-28_HL_Kriya01_1440x1920.jpg'
+  );
+
+  const flatPath = buildAutoSavePath(sample, {
+    ...DEFAULT_FOLDER_SETTINGS,
+    baseFolder: 'Koleksi',
+    groupByUsername: false,
+    groupByCategory: false,
+    groupHighlightSubfolder: false,
+    filenameTemplate: 'shortcode_only',
+  });
+  assert.equal(flatPath, 'Koleksi/HL_Kriya01_1440x1920.jpg');
+});
+
+test('filterMediaItems and calculateSelectionStats handle categories and queries accurately', () => {
+  const items: InstagramMediaItem[] = [
+    {
+      id: '1',
+      shortcode: 'POST1',
+      username: 'studio',
+      profileType: 'private',
+      category: 'post',
+      format: 'photo',
+      caption: 'Maket kayu',
+      takenAt: '2026-12-10',
+      aspectRatio: '4:3',
+      thumbnailUrl: '/a.jpg',
+      candidates: [{ id: 'c1', label: 'HD', width: 2000, height: 1500, codec: 'JPEG', sizeBytes: 1000, url: '/a.jpg' }],
+    },
+    {
+      id: '2',
+      shortcode: 'REEL1',
+      username: 'studio',
+      profileType: 'private',
+      category: 'reel',
+      format: 'video',
+      caption: 'Survei tebing',
+      takenAt: '2026-12-11',
+      aspectRatio: '9:16',
+      thumbnailUrl: '/b.jpg',
+      candidates: [{ id: 'c2', label: 'HD', width: 1080, height: 1920, codec: 'MP4 (H.264)', sizeBytes: 5000, url: '/b.jpg' }],
+    },
+  ];
+
+  assert.equal(filterMediaItems(items, 'reel', '').length, 1);
+  assert.equal(filterMediaItems(items, 'all', 'maket').length, 1);
+  assert.equal(filterMediaItems(items, 'story', '').length, 0);
+
+  const stats = calculateSelectionStats(items, new Set(['1', '2']));
+  assert.deepEqual(stats, { count: 2, totalBytes: 6000, photos: 1, videos: 1 });
+});
+
+test('generateExtensionPngIcon emits valid PNG signature and IHDR dimensions', () => {
+  const png48 = generateExtensionPngIcon(48);
+  // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
+  assert.deepEqual(Array.from(png48.slice(0, 8)), [137, 80, 78, 71, 13, 10, 26, 10]);
+  const view = new DataView(png48.buffer);
+  assert.equal(view.getUint32(16, false), 48);
+  assert.equal(view.getUint32(20, false), 48);
+});
+
+test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortcode crate, and zero external hosts', () => {
+  const sampleBytes = new TextEncoder().encode('123456789');
+  assert.equal(crc32(sampleBytes), 0xcbf43926);
+
+  const entries = buildExtensionZipEntries(DEFAULT_FOLDER_SETTINGS);
+  const archive = createZipArchive(entries);
+  const view = new DataView(archive.buffer);
+
+  assert.equal(view.getUint32(0, true), 0x04034b50);
+  assert.equal(view.getUint32(archive.length - 22, true), 0x06054b50);
+  assert.equal(view.getUint16(archive.length - 12, true), entries.length);
+
+  // Confirm all 3 binary PNG icons exist in ZIP under rusty-squirrel-extension/
+  assert.ok(entries.some((e) => e.path === 'rusty-squirrel-extension/icons/icon16.png' && e.content instanceof Uint8Array));
+  assert.ok(entries.some((e) => e.path === 'rusty-squirrel-extension/icons/icon48.png' && e.content instanceof Uint8Array));
+  assert.ok(entries.some((e) => e.path === 'rusty-squirrel-extension/icons/icon128.png' && e.content instanceof Uint8Array));
+
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const manifestFile = files.find((f) => f.path === 'manifest.json');
+  assert.ok(manifestFile);
+
+  const manifest = JSON.parse(manifestFile.content);
+  assert.equal(manifest.manifest_version, 3);
+  assert.ok(String(manifest.name).includes('Rusty Squirrel'));
+  assert.equal(manifest.icons['128'], 'icons/icon128.png');
+  for (const host of manifest.host_permissions as string[]) {
+    const allowed =
+      host.includes('instagram.com') ||
+      host.includes('cdninstagram.com') ||
+      host.includes('fbcdn.net');
+    assert.equal(allowed, true, `Unexpected external host permission: ${host}`);
+  }
+
+  assert.ok(files.some((f) => f.path === 'rust-core/src/shortcode.rs'));
+});

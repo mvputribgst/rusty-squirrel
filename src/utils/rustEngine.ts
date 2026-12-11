@@ -1,0 +1,288 @@
+export type MediaCategory = 'post' | 'story' | 'highlight' | 'reel';
+export type MediaFormat = 'photo' | 'video';
+export type FilenameTemplate = 'date_shortcode' | 'username_shortcode' | 'shortcode_only';
+export type ConflictAction = 'uniquify' | 'overwrite';
+
+export interface MediaCandidate {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  bitrateKbps?: number;
+  codec: 'JPEG' | 'WEBP' | 'MP4 (H.264)' | 'MP4 (HEVC)';
+  sizeBytes: number;
+  url: string;
+}
+
+export interface InstagramMediaItem {
+  id: string;
+  shortcode: string;
+  username: string;
+  profileType: 'public' | 'private';
+  category: MediaCategory;
+  highlightName?: string;
+  format: MediaFormat;
+  caption: string;
+  takenAt: string; // YYYY-MM-DD
+  durationSeconds?: number;
+  aspectRatio: '4:3' | '3:4' | '9:16';
+  thumbnailUrl: string;
+  candidates: MediaCandidate[];
+}
+
+export interface FolderSettings {
+  baseFolder: string;
+  groupByUsername: boolean;
+  groupByCategory: boolean;
+  groupHighlightSubfolder: boolean;
+  filenameTemplate: FilenameTemplate;
+  conflictAction: ConflictAction;
+  alwaysSelectHighestHd: boolean;
+  defaultDarkMode: boolean;
+}
+
+export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
+  baseFolder: 'Instagram_HD',
+  groupByUsername: true,
+  groupByCategory: true,
+  groupHighlightSubfolder: true,
+  filenameTemplate: 'date_shortcode',
+  conflictAction: 'uniquify',
+  alwaysSelectHighestHd: true,
+  defaultDarkMode: true,
+};
+
+export interface FolderValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+const IG_BASE64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * Mirrors rust-core/src/shortcode.rs::shortcode_to_media_id.
+ * Decodes Instagram shortcodes into numeric media_id strings.
+ * Private Instagram posts use 38-39 character shortcodes where only the first
+ * 11 characters encode the numeric media_id, so we always slice to 11 chars.
+ */
+export function shortcodeToMediaId(shortcode: string): string {
+  const clean = shortcode.trim().slice(0, 11);
+  if (!clean) {
+    return '';
+  }
+
+  let id = 0n;
+  for (const ch of clean) {
+    const idx = IG_BASE64_ALPHABET.indexOf(ch);
+    if (idx === -1) {
+      return '';
+    }
+    id = id * 64n + BigInt(idx);
+  }
+  return id.toString();
+}
+
+export function extractShortcodeFromUrl(url: string): string | null {
+  const match = url.match(/\/(?:p|reel|reels)\/([^/?#]+)/);
+  return match?.[1] ?? null;
+}
+
+export function extractHighlightIdFromUrl(url: string): string | null {
+  const match = url.match(/\/stories\/highlights\/(\d+)/);
+  return match?.[1] ?? null;
+}
+
+export function extractStoryMediaIdFromUrl(url: string): string | null {
+  const match = url.match(/\/stories\/(?!highlights\/)[^/?#]+\/(\d+)/);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Mirrors rust-core/src/media_ranker.rs::select_highest_resolution.
+ * Scores candidates by pixel area, then bitrate, then file size to guarantee
+ * original / highest HD resolution without downloading compressed thumbnails.
+ */
+export function selectHighestResolution(candidates: MediaCandidate[]): MediaCandidate | null {
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  return candidates.reduce((best, current) => {
+    const bestPixels = best.width * best.height;
+    const currentPixels = current.width * current.height;
+
+    if (currentPixels !== bestPixels) {
+      return currentPixels > bestPixels ? current : best;
+    }
+
+    const bestBitrate = best.bitrateKbps ?? 0;
+    const currentBitrate = current.bitrateKbps ?? 0;
+    if (currentBitrate !== bestBitrate) {
+      return currentBitrate > bestBitrate ? current : best;
+    }
+
+    return current.sizeBytes > best.sizeBytes ? current : best;
+  });
+}
+
+/**
+ * Mirrors rust-core/src/path_builder.rs::sanitize_segment.
+ * Strips path traversal tokens, OS-forbidden characters, and redundant slashes
+ * so Chrome/Brave chrome.downloads API never rejects relative download paths.
+ */
+export function sanitizePathSegment(input: string): string {
+  const cleaned = input
+    .replace(/\.\./g, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._]+|[._]+$/g, '');
+
+  return cleaned.slice(0, 64);
+}
+
+export function validateFolderSettings(settings: FolderSettings): FolderValidationResult {
+  const raw = settings.baseFolder.trim();
+  if (!raw) {
+    return { valid: false, error: 'Nama folder utama wajib diisi.' };
+  }
+  if (raw.includes('..') || raw.startsWith('/') || raw.startsWith('\\')) {
+    return {
+      valid: false,
+      error: 'Gunakan path relatif di dalam folder Unduhan browser (tanpa ".." atau "/" di awal).',
+    };
+  }
+  const segments = raw
+    .split(/[\\/]/)
+    .map((s) => sanitizePathSegment(s))
+    .filter(Boolean);
+
+  if (segments.length === 0) {
+    return {
+      valid: false,
+      error: 'Nama folder hanya boleh menggunakan huruf, angka, tanda hubung, atau garis bawah.',
+    };
+  }
+  return { valid: true };
+}
+
+const CATEGORY_FOLDER_MAP: Record<MediaCategory, string> = {
+  post: 'postingan',
+  story: 'story',
+  highlight: 'highlight',
+  reel: 'reels',
+};
+
+/**
+ * Mirrors rust-core/src/path_builder.rs::build_relative_path.
+ */
+export function buildAutoSavePath(
+  item: InstagramMediaItem,
+  settings: FolderSettings,
+  selectedCandidate?: MediaCandidate
+): string {
+  const candidate = selectedCandidate ?? selectHighestResolution(item.candidates);
+  const ext = item.format === 'video' ? 'mp4' : 'jpg';
+  const resolutionTag = candidate ? `${candidate.width}x${candidate.height}` : 'HD';
+
+  const baseSegments = settings.baseFolder
+    .split(/[\\/]/)
+    .map((segment) => sanitizePathSegment(segment))
+    .filter(Boolean);
+
+  const folders: string[] = baseSegments.length > 0 ? [...baseSegments] : ['Instagram_HD'];
+
+  if (settings.groupByUsername) {
+    folders.push(sanitizePathSegment(item.username) || 'akun_instagram');
+  }
+
+  if (settings.groupByCategory) {
+    folders.push(CATEGORY_FOLDER_MAP[item.category]);
+  }
+
+  if (item.category === 'highlight' && settings.groupHighlightSubfolder && item.highlightName) {
+    const cleanHighlight = sanitizePathSegment(item.highlightName);
+    if (cleanHighlight) {
+      folders.push(cleanHighlight);
+    }
+  }
+
+  const safeShortcode = sanitizePathSegment(item.shortcode) || item.id;
+  const safeUser = sanitizePathSegment(item.username) || 'user';
+  const safeDate = sanitizePathSegment(item.takenAt) || '2026-12-11';
+
+  let filename = '';
+  switch (settings.filenameTemplate) {
+    case 'username_shortcode':
+      filename = `${safeUser}_${safeShortcode}_${resolutionTag}.${ext}`;
+      break;
+    case 'shortcode_only':
+      filename = `${safeShortcode}_${resolutionTag}.${ext}`;
+      break;
+    case 'date_shortcode':
+    default:
+      filename = `${safeDate}_${safeShortcode}_${resolutionTag}.${ext}`;
+      break;
+  }
+
+  return `${folders.join('/')}/${filename}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(2)} MB`;
+}
+
+export function filterMediaItems(
+  items: InstagramMediaItem[],
+  category: MediaCategory | 'all',
+  searchQuery: string,
+  highlightGroup?: string
+): InstagramMediaItem[] {
+  const query = searchQuery.trim().toLowerCase();
+
+  return items.filter((item) => {
+    if (category !== 'all' && item.category !== category) {
+      return false;
+    }
+    if (category === 'highlight' && highlightGroup && highlightGroup !== 'all') {
+      if (item.highlightName !== highlightGroup) {
+        return false;
+      }
+    }
+    if (!query) {
+      return true;
+    }
+    return (
+      item.caption.toLowerCase().includes(query) ||
+      item.shortcode.toLowerCase().includes(query) ||
+      item.username.toLowerCase().includes(query) ||
+      (item.highlightName?.toLowerCase().includes(query) ?? false)
+    );
+  });
+}
+
+export function calculateSelectionStats(
+  items: InstagramMediaItem[],
+  selectedIds: Set<string>
+): { count: number; totalBytes: number; photos: number; videos: number } {
+  let count = 0;
+  let totalBytes = 0;
+  let photos = 0;
+  let videos = 0;
+
+  for (const item of items) {
+    if (!selectedIds.has(item.id)) continue;
+    count += 1;
+    const best = selectHighestResolution(item.candidates);
+    totalBytes += best?.sizeBytes ?? 0;
+    if (item.format === 'video') videos += 1;
+    else photos += 1;
+  }
+
+  return { count, totalBytes, photos, videos };
+}
