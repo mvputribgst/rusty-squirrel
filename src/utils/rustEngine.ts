@@ -660,3 +660,41 @@ export function computeDownloadStats(
   }
   return stats;
 }
+
+export interface RawMediaPkInput {
+  id?: string | number | null;
+  pk_id?: string | number | null;
+  pk?: string | number | null;
+  shortcode?: string | null;
+}
+
+/**
+ * Mirrors content.js::resolveExactMediaPk.
+ * Instagram JSON often sends `pk` as a 19-digit JSON Number (> Number.MAX_SAFE_INTEGER),
+ * which JS JSON.parse rounds (e.g. 4049877399729914252 -> 4049877399729914400) causing HTTP 404 on unsave.
+ * Always prefer the exact string `id` prefix, `pk_id`, string `pk`, or BigInt-decoded `shortcode`.
+ */
+export function resolveExactMediaPk(input: RawMediaPkInput): string {
+  if (typeof input.id === 'string') {
+    const prefix = input.id.trim().split('_')[0];
+    if (/^\d+$/.test(prefix)) return prefix;
+  }
+  if (typeof input.pk_id === 'string' && /^\d+$/.test(input.pk_id.trim())) {
+    return input.pk_id.trim();
+  }
+  if (input.shortcode && !/^\d+$/.test(input.shortcode.trim())) {
+    const decoded = shortcodeToMediaId(input.shortcode.trim());
+    if (decoded) return decoded;
+  }
+  if (typeof input.pk === 'string' && /^\d+$/.test(input.pk.trim())) {
+    return input.pk.trim();
+  }
+  if (typeof input.pk === 'number' && Number.isFinite(input.pk)) {
+    return String(input.pk);
+  }
+  if (typeof input.id === 'number' && Number.isFinite(input.id)) {
+    return String(input.id);
+  }
+  return '';
+}
+

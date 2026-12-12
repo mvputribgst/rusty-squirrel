@@ -19,6 +19,7 @@ import {
   mergeDownloadHistory,
   pickMostVisibleMediaIndex,
   resolveActiveSlideIndexFromRatios,
+  resolveExactMediaPk,
   sanitizePathSegment,
   selectHighestResolution,
   shortcodeToMediaId,
@@ -545,10 +546,38 @@ test('mergeDownloadHistory and computeDownloadStats deduplicate, cap, and aggreg
   assert.equal(stats.lastDownloadAt, '2026-12-12T04:05:00.000Z');
 });
 
-test('extension generator v1.5.3 emits modal-safe Saved dock, persistent logs, local download history/stats, and valid JS', () => {
+test('resolveExactMediaPk prevents IEEE-754 float64 precision loss on 19-digit Instagram PKs', () => {
+  // Real 2026 Instagram 19-digit media IDs where JSON.parse rounds item.pk
+  assert.equal(
+    resolveExactMediaPk({
+      id: '4049877399729914252_50510990423',
+      pk: 4049877399729914400,
+      shortcode: 'Dg0DgmyyMGM',
+    }),
+    '4049877399729914252'
+  );
+  assert.equal(
+    resolveExactMediaPk({
+      id: '4047421745909050440_1523812643',
+      pk: 4047421745909050400,
+      shortcode: 'DgrVKI9GaxI',
+    }),
+    '4047421745909050440'
+  );
+  // Even without item.id string, BigInt shortcode decoding recovers the exact 19-digit PK
+  assert.equal(
+    resolveExactMediaPk({
+      pk: 4049877399729914400,
+      shortcode: 'Dg0DgmyyMGM',
+    }),
+    '4049877399729914252'
+  );
+});
+
+test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal bookmark click, persistent logs/history, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.5.3');
+  assert.equal(manifest.version, '1.5.4');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -586,6 +615,9 @@ test('extension generator v1.5.3 emits modal-safe Saved dock, persistent logs, l
   assert.ok(contentJs.includes('Download Saved'));
   assert.ok(contentJs.includes('/api/v1/media/'));
   assert.ok(contentJs.includes('x-ig-www-claim'));
+  assert.ok(contentJs.includes('resolveExactMediaPk'));
+  assert.ok(contentJs.includes('sortInnermostControls'));
+  assert.ok(contentJs.includes('triggerSingleReactClick'));
   assert.ok(contentJs.includes('unsaveViaNativePostModal'));
   assert.ok(contentJs.includes('isUnsaveApiResponseOk'));
   assert.ok(contentJs.includes('computeFloatingDockPlacement'));

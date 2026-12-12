@@ -38,7 +38,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.5.3',
+      version: '1.5.4',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings, download history/stats, persistent diagnostic logs & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, pengaturan lokal, riwayat & statistik unduhan, log diagnostik permanen & unsave otomatis.',
@@ -725,7 +725,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.5.3 — Runs 100% locally inside your instagram.com tab.
+  const contentJs = `// Rusty Squirrel Content Script v1.5.4 — Runs 100% locally inside your instagram.com tab.
 // Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
 // (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
 // Saved Posts (/saved/all-posts/ + modal-safe dock + persistent local logs/stats), and draggable ID/EN docks.
@@ -1063,12 +1063,41 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
   }
 
+  // Hindari pembulatan float64 IEEE-754 pada JSON number 19-digit (item.pk > Number.MAX_SAFE_INTEGER)
+  function resolveExactMediaPk(raw) {
+    if (!raw) return '';
+    if (typeof raw.id === 'string') {
+      const prefix = raw.id.trim().split('_')[0];
+      if (/^\\d+$/.test(prefix)) return prefix;
+    }
+    if (typeof raw.pk_id === 'string' && /^\\d+$/.test(raw.pk_id.trim())) {
+      return raw.pk_id.trim();
+    }
+    const sc = String(raw.shortcode || raw.code || '').trim();
+    if (sc && !/^\\d+$/.test(sc)) {
+      const decoded = shortcodeToMediaId(sc);
+      if (decoded) return decoded;
+    }
+    if (typeof raw.pk === 'string' && /^\\d+$/.test(raw.pk.trim())) {
+      return raw.pk.trim();
+    }
+    if (raw.pk !== undefined && raw.pk !== null && String(raw.pk).trim()) {
+      return String(raw.pk).trim();
+    }
+    return '';
+  }
+
   function normalizeIgMediaPayload(item, fallbackCategory, highlightName, fallbackUsername) {
     if (!item) return [];
     const username = item.user?.username || fallbackUsername || detectActiveUsername();
     const rawCode = (item.code || item.pk || 'media').toString();
     const shortcode = !/^\\d+$/.test(rawCode) && rawCode.length > 16 ? rawCode.slice(0, 11) : rawCode;
-    const itemPk = String(item.pk || (item.id ? String(item.id).split('_')[0] : '') || '');
+    const itemPk = resolveExactMediaPk({
+      id: item.id,
+      pk_id: item.pk_id,
+      pk: item.pk,
+      shortcode: item.code || shortcode,
+    });
     const takenAt = item.taken_at
       ? new Date(item.taken_at * 1000).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
@@ -1089,10 +1118,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const category =
         fallbackCategory ||
         (item.product_type === 'clips' ? 'reel' : 'post');
+      const slidePk = resolveExactMediaPk({
+        id: m.id,
+        pk_id: m.pk_id,
+        pk: m.pk,
+        shortcode: m.code || '',
+      }) || itemPk;
 
       out.push({
-        id: \`\${m.pk || m.id || shortcode}_\${i + 1}\`,
-        pk: String(m.pk || itemPk || ''),
+        id: \`\${slidePk || shortcode}_\${i + 1}\`,
+        pk: slidePk,
         parentMediaId: itemPk,
         fullMediaId: String(item.id || itemPk || ''),
         shortcode,
@@ -1613,10 +1648,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return dialogs[dialogs.length - 1];
   }
 
+  function sortInnermostControls(list) {
+    return [...list].sort((a, b) => {
+      const descDiff = a.querySelectorAll('*').length - b.querySelectorAll('*').length;
+      if (descDiff !== 0) return descDiff;
+      const aIsBtn = a.tagName === 'BUTTON' ? 0 : 1;
+      const bIsBtn = b.tagName === 'BUTTON' ? 0 : 1;
+      return aIsBtn - bIsBtn;
+    });
+  }
+
   // Locates ONLY the exact 4-icon Action Bar <section> (Like / Comment / Share / Bookmark)
-  // and never picks outer wrapper <section>s or the bottom comment/emoji form.
-  function findBookmarkButtonInDialog(dialog, shouldLog = false) {
-    if (!dialog) return null;
+  // and returns matching Bookmark controls ordered INNERMOST-first so nested wrappers never swallow the click.
+  function findBookmarkCandidatesInDialog(dialog, shouldLog = false) {
+    if (!dialog) return [];
 
     const actionNeighborRegex = /^(like|unlike|suka|batal suka|comment|komentari|komentar|share|share post|bagikan|bagikan postingan)$/i;
 
@@ -1641,24 +1686,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (shouldLog) {
         addDiagLog(
           'UNSAVE:DOM',
-          \`ActionSection found (candidates=\${candidateSections.length}, controls=\${controls.length}): \${controls.map(describeSvgControl).join(' | ')}\`
+          \`ActionSection found (candidates=\${candidateSections.length}, controls=\${controls.length}): \${controls.map((c) => \`\${c.tagName}:\${describeSvgControl(c)}\`).join(' | ')}\`
         );
       }
 
-      // Priority A: unmistakable Instagram Bookmark ribbon geometry
-      const byGeom = controls.find((b) => isBookmarkSvgGeometry(b.querySelector('svg')));
-      if (byGeom) return byGeom;
+      // Priority A: unmistakable Instagram Bookmark ribbon geometry (all nested controls, innermost first)
+      const byGeom = sortInnermostControls(
+        controls.filter((b) => isBookmarkSvgGeometry(b.querySelector('svg')))
+      );
+      if (byGeom.length > 0) return byGeom;
 
-      // Priority B: explicit Bookmark aria-label inside the Action Bar
-      const byLabel = controls.find((b) => hasBookmarkLabel(b.querySelector('svg')));
-      if (byLabel) return byLabel;
+      // Priority B: explicit Bookmark aria-label inside the Action Bar (innermost first)
+      const byLabel = sortInnermostControls(
+        controls.filter((b) => hasBookmarkLabel(b.querySelector('svg')))
+      );
+      if (byLabel.length > 0) return byLabel;
 
-      // Priority C: rightmost icon inside the exact 4-icon Action Bar row (where Instagram always places Bookmark)
+      // Priority C: rightmost icon inside the exact Action Bar row
       if (controls.length >= 3) {
         const sortedByRight = [...controls].sort(
           (a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right
         );
-        return sortedByRight[0];
+        return [sortedByRight[0]];
       }
     }
 
@@ -1666,20 +1715,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const dialogBtns = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter(
       (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg') && !b.closest('form')
     );
-    const geomMatch = dialogBtns.find((b) => isBookmarkSvgGeometry(b.querySelector('svg')));
+    const geomMatches = sortInnermostControls(
+      dialogBtns.filter((b) => isBookmarkSvgGeometry(b.querySelector('svg')))
+    );
     if (shouldLog) {
       addDiagLog(
         'UNSAVE:DOM',
-        \`Fallback dialog scan (actionSection=\${Boolean(actionSection)}, totalBtns=\${dialogBtns.length}, geomMatch=\${geomMatch ? describeSvgControl(geomMatch) : 'none'})\`
+        \`Fallback dialog scan (actionSection=\${Boolean(actionSection)}, totalBtns=\${dialogBtns.length}, geomMatches=\${geomMatches.length})\`
       );
-      if (!geomMatch) {
-        addDiagLog(
-          'UNSAVE:DOM',
-          \`Dialog sample btns: \${dialogBtns.slice(0, 12).map(describeSvgControl).join(' | ')}\`
-        );
-      }
     }
-    return geomMatch || null;
+    return geomMatches;
+  }
+
+  function findBookmarkButtonInDialog(dialog, shouldLog = false) {
+    const candidates = findBookmarkCandidatesInDialog(dialog, shouldLog);
+    return candidates[0] || null;
+  }
+
+  // Fires pointer + mouse down/up followed by ONE native click() so React 18 handlers trigger without double-toggling
+  function triggerSingleReactClick(el) {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const clientX = Math.round(rect.left + rect.width / 2);
+    const clientY = Math.round(rect.top + rect.height / 2);
+    const common = { bubbles: true, cancelable: true, view: window, clientX, clientY, button: 0 };
+    try {
+      el.focus?.({ preventScroll: true });
+    } catch {
+      // Ignore focus errors
+    }
+    try {
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', common));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...common, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', common));
+    } catch {
+      // Ignore PointerEvent fallback issues
+    }
+    el.click();
   }
 
   async function closeNativePostModal(startedUrl) {
@@ -1752,8 +1825,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return false;
     }
 
-    // Log exact Action Bar contents once modal is loaded
-    bookmarkBtn = findBookmarkButtonInDialog(dialog, true);
+    // Wait briefly for modal animation & React hydration to settle before clicking
+    await sleep(350);
+
+    // Log exact Action Bar contents & get nested Bookmark candidates (innermost first)
+    const candidates = findBookmarkCandidatesInDialog(dialog, true);
+    bookmarkBtn = candidates[0] || null;
 
     if (!bookmarkBtn) {
       addDiagLog('UNSAVE:DOM', \`No safe Bookmark button found in modal for sc=\${safePrefix} — aborted click safely\`);
@@ -1765,7 +1842,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const savedBefore = isBookmarkSavedControl(bookmarkBtn);
     addDiagLog(
       'UNSAVE:DOM',
-      \`Picked Bookmark \${describeSvgControl(bookmarkBtn)} savedBefore=\${savedBefore}\`
+      \`Picked Bookmark (candidates=\${candidates.length}) \${bookmarkBtn.tagName}:\${describeSvgControl(bookmarkBtn)} savedBefore=\${savedBefore}\`
     );
 
     // If already unsaved, count as success without accidentally re-saving it
@@ -1775,20 +1852,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return true;
     }
 
-    bookmarkBtn.click();
-
     let verifiedUnsaved = false;
-    for (let check = 0; check < 20; check++) {
-      await sleep(140);
-      const activeDialog = findActivePostDialog();
-      const currentBtn = findBookmarkButtonInDialog(activeDialog, false) || bookmarkBtn;
-      if (!isBookmarkSavedControl(currentBtn)) {
-        verifiedUnsaved = true;
-        addDiagLog(
-          'UNSAVE:DOM',
-          \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms)\`
-        );
-        break;
+    const tryTargets = candidates.slice(0, 2);
+    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved; tIdx++) {
+      const targetEl = tryTargets[tIdx];
+      addDiagLog(
+        'UNSAVE:DOM',
+        \`Clicking candidate #\${tIdx + 1}/\${tryTargets.length} (\${targetEl.tagName}, descendants=\${targetEl.querySelectorAll('*').length})\`
+      );
+      triggerSingleReactClick(targetEl);
+
+      const polls = tIdx === 0 ? 11 : 13;
+      for (let check = 0; check < polls; check++) {
+        await sleep(140);
+        const activeDialog = findActivePostDialog();
+        const currentBtn = findBookmarkButtonInDialog(activeDialog, false) || targetEl;
+        if (!isBookmarkSavedControl(currentBtn)) {
+          verifiedUnsaved = true;
+          addDiagLog(
+            'UNSAVE:DOM',
+            \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms)\`
+          );
+          break;
+        }
       }
     }
 
@@ -1807,11 +1893,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   // 3-Layer Resilient Unsave:
-  // Layer 1: /api/v1/media/<id>/unsave/ (with x-ig-www-claim & x-asbd-id + JSON status === 'ok' check)
-  // Layer 2: /api/v1/web/save/<id>/unsave/ & /web/save/<id>/unsave/ (never bails early on 400/403/405)
-  // Layer 3: Native Instagram Polaris modal Bookmark click (fires IG's own live GraphQL usePolarisSaveMutation)
+  // Layer 1: /api/v1/web/save/<exact_64bit_pk>/unsave/ (Instagram Web native endpoint with exact string/BigInt PK)
+  // Layer 2: /api/v1/media/<exact_64bit_pk>/unsave/ & /web/save/<exact_64bit_pk>/unsave/
+  // Layer 3: Native Instagram Polaris modal Bookmark click (innermost-first button + settle wait)
   async function unsaveSinglePost(target) {
-    const info =
+    const rawInfo =
       typeof target === 'string'
         ? { mediaId: target, fullMediaId: target, shortcode: '' }
         : {
@@ -1821,21 +1907,31 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             collectionId: target?.collectionId || null,
           };
 
+    // Always resolve exact 64-bit numeric PK (never float64-rounded pk!)
+    const exactPk = resolveExactMediaPk({
+      id: rawInfo.fullMediaId,
+      pk: rawInfo.mediaId,
+      shortcode: rawInfo.shortcode,
+    });
+    const info = {
+      ...rawInfo,
+      mediaId: exactPk || rawInfo.mediaId,
+    };
+
     if (!info.mediaId && !info.shortcode) {
       addDiagLog('UNSAVE', 'Skipped: empty mediaId & shortcode');
       return { ok: false, method: 'none', lastStatus: 0, rateLimited: false };
     }
 
-    const candidateIds = [...new Set([info.mediaId, info.fullMediaId].filter(Boolean))];
     const endpoints = [];
-    for (const cid of candidateIds) {
-      const enc = encodeURIComponent(cid);
-      endpoints.push(\`https://www.instagram.com/api/v1/media/\${enc}/unsave/\`);
-    }
     if (info.mediaId) {
       const encPk = encodeURIComponent(info.mediaId);
       endpoints.push(\`https://www.instagram.com/api/v1/web/save/\${encPk}/unsave/\`);
+      endpoints.push(\`https://www.instagram.com/api/v1/media/\${encPk}/unsave/\`);
       endpoints.push(\`https://www.instagram.com/web/save/\${encPk}/unsave/\`);
+    }
+    if (info.fullMediaId && info.fullMediaId !== info.mediaId) {
+      endpoints.push(\`https://www.instagram.com/api/v1/media/\${encodeURIComponent(info.fullMediaId)}/unsave/\`);
     }
 
     let lastStatus = 0;
@@ -2677,7 +2773,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.5.3 path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.5.4 path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
