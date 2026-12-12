@@ -753,4 +753,35 @@ export function normalizeRelativeFolderParts(
   return { dirs, filename };
 }
 
+/**
+ * Mirrors content.js::pickUnsaveConfirmButtonIndex.
+ * Selects the full-unsave action button (e.g. "Remove" / "Hapus") inside Instagram's
+ * "Remove From Saved and Collections?" confirmation modal, ignoring "Cancel" and
+ * preferring full unsave over "Remove from collection".
+ */
+export function pickUnsaveConfirmButtonIndex(labels: string[]): number {
+  const normalized = labels.map((l) => String(l || '').trim().replace(/\s+/g, ' ').toLowerCase());
+
+  const cancelRe = /^(cancel|batal|close|tutup|kembali|back)$/;
+  const fullRemoveRe =
+    /^(remove|hapus|unsave|remove from saved|remove from all|remove from saved and collections|hapus dari tersimpan|hapus dari yang disimpan|hapus dari semua)$/;
+  const collectionOnlyRe = /^(remove from collection|hapus dari koleksi)$/;
+
+  // Priority 1: Full unsave ("Remove" / "Hapus" / "Remove from saved")
+  for (let i = 0; i < normalized.length; i++) {
+    const txt = normalized[i];
+    if (!txt || cancelRe.test(txt)) continue;
+    if (fullRemoveRe.test(txt)) return i;
+  }
+
+  // Priority 2: Collection-only removal ONLY if no full-unsave button exists
+  for (let i = 0; i < normalized.length; i++) {
+    const txt = normalized[i];
+    if (!txt || cancelRe.test(txt)) continue;
+    if (collectionOnlyRe.test(txt)) return i;
+  }
+
+  return -1;
+}
+
 

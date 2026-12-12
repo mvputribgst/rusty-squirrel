@@ -73,8 +73,8 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.6.1 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.6.1 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.6.2 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.6.2 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
@@ -219,6 +219,41 @@ export function ExtensionPackagerView({
               </li>
             ))}
           </ol>
+
+          <div
+            data-testid="packager-usage-tips"
+            className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2"
+          >
+            <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {isEn
+                ? 'Background Tabs & Direct Folder Tips'
+                : 'Tips Unduh di Latar Belakang & Folder Langsung'}
+            </h3>
+            <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              <li>
+                {isEn ? (
+                  <>
+                    <strong>Background tabs:</strong> Downloads keep running when you switch tabs, provided the Instagram tab stays open and <code className="font-mono text-[11px]">instagram.com</code> is not put to sleep by browser <strong>Memory Saver</strong>. For big batches with <strong>Auto-Unsave</strong>, placing Instagram in a separate window keeps DOM unsave fastest.
+                  </>
+                ) : (
+                  <>
+                    <strong>Tab latar belakang:</strong> Unduhan tetap jalan meski Anda pindah tab, selama tab Instagram tidak ditutup atau ditidurkan <strong>Memory Saver</strong>. Untuk batch besar dengan <strong>Unsave otomatis</strong>, meletakkannya di jendela terpisah menjaga proses unsave tetap cepat.
+                  </>
+                )}
+              </li>
+              <li>
+                {isEn ? (
+                  <>
+                    <strong>Direct Folder on Brave:</strong> Enable <code className="font-mono text-[11px]">brave://flags/#file-system-access-api</code> and relaunch to use Direct Folder Write, or use <strong>Single .zip Bundle</strong> with zero browser flags.
+                  </>
+                ) : (
+                  <>
+                    <strong>Tulis Langsung di Brave:</strong> Aktifkan <code className="font-mono text-[11px]">brave://flags/#file-system-access-api</code> lalu Relaunch, atau gunakan mode <strong>Bundel 1 File .zip</strong> tanpa ubah pengaturan browser.
+                  </>
+                )}
+              </li>
+            </ul>
+          </div>
 
           <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
             <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">

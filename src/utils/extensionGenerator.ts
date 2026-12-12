@@ -39,7 +39,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.1',
+      version: '1.6.2',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -2346,11 +2346,86 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   function findActivePostDialog() {
     const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
       const r = d.getBoundingClientRect();
-      return r.width >= 300 && r.height >= 260;
+      if (r.width < 300 || r.height < 260) return false;
+      // Exclude small confirmation modals ("Remove From Saved and Collections?") that lack post media/action sections
+      const hasPostStructure = Boolean(
+        d.querySelector('article, section, img, video') ||
+          Array.from(d.querySelectorAll('svg')).some((svg) => isBookmarkSvgGeometry(svg))
+      );
+      return hasPostStructure;
     });
     if (dialogs.length === 0) return null;
-    // Pick the topmost/latest large modal dialog
+    // Pick the topmost/latest post modal dialog
     return dialogs[dialogs.length - 1];
+  }
+
+  function pickUnsaveConfirmButtonIndex(labels) {
+    const normalized = (labels || []).map((l) =>
+      String(l || '').trim().replace(/\\s+/g, ' ').toLowerCase()
+    );
+    const cancelRe = /^(cancel|batal|close|tutup|kembali|back)$/;
+    const fullRemoveRe =
+      /^(remove|hapus|unsave|remove from saved|remove from all|remove from saved and collections|hapus dari tersimpan|hapus dari yang disimpan|hapus dari semua)$/;
+    const collectionOnlyRe = /^(remove from collection|hapus dari koleksi)$/;
+
+    // Priority 1: Full unsave ("Remove" / "Hapus") removes from Saved AND all Collections
+    for (let i = 0; i < normalized.length; i++) {
+      const txt = normalized[i];
+      if (!txt || cancelRe.test(txt)) continue;
+      if (fullRemoveRe.test(txt)) return i;
+    }
+
+    // Priority 2: Collection-only removal ONLY if no full-unsave button is present
+    for (let i = 0; i < normalized.length; i++) {
+      const txt = normalized[i];
+      if (!txt || cancelRe.test(txt)) continue;
+      if (collectionOnlyRe.test(txt)) return i;
+    }
+
+    return -1;
+  }
+
+  function findUnsaveConfirmDialog(postDialog) {
+    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+      if (postDialog && (d === postDialog || d.contains(postDialog))) return false;
+      const r = d.getBoundingClientRect();
+      return r.width >= 200 && r.height >= 90;
+    });
+
+    for (let i = dialogs.length - 1; i >= 0; i--) {
+      const d = dialogs[i];
+      const rawButtons = Array.from(d.querySelectorAll('button, [role="button"]')).filter((b) => {
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        const txt = String(b.textContent || '').trim();
+        return txt.length > 0 && txt.length <= 60;
+      });
+      // Keep innermost clickable controls so nested wrappers don't duplicate labels
+      const buttons = rawButtons.filter(
+        (b) => !rawButtons.some((other) => other !== b && b.contains(other))
+      );
+      if (buttons.length === 0) continue;
+
+      const labels = buttons.map((b) => String(b.textContent || '').trim().replace(/\\s+/g, ' '));
+      const pickedIdx = pickUnsaveConfirmButtonIndex(labels);
+      if (pickedIdx < 0) continue;
+
+      const dialogText = String(d.textContent || '').toLowerCase();
+      const hasCancel = labels.some((l) => /^(cancel|batal)$/i.test(l));
+      const looksLikeSavedConfirm =
+        hasCancel ||
+        /saved|collection|tersimpan|koleksi|remove from|hapus dari/.test(dialogText);
+      if (!looksLikeSavedConfirm) continue;
+
+      return {
+        dialog: d,
+        button: buttons[pickedIdx],
+        label: labels[pickedIdx],
+        allLabels: labels,
+      };
+    }
+
+    return null;
   }
 
   function sortInnermostControls(list) {
@@ -2461,6 +2536,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   async function closeNativePostModal(startedUrl) {
+    // Dismiss any confirmation dialog first if still visible
+    const strayConfirm = findUnsaveConfirmDialog(null);
+    if (strayConfirm) {
+      const cancelBtn = Array.from(
+        strayConfirm.dialog.querySelectorAll('button, [role="button"]')
+      ).find((b) => /^(cancel|batal)$/i.test(String(b.textContent || '').trim()));
+      if (cancelBtn) cancelBtn.click();
+      else {
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+        );
+      }
+      await sleep(160);
+    }
+
     const dialog = findActivePostDialog();
     if (!dialog) return;
     const closeSvg = Array.from(document.querySelectorAll('svg[aria-label]')).find((svg) => {
@@ -2558,8 +2648,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     let verifiedUnsaved = false;
+    let confirmClicked = false;
+    let lastConfirmLabel = '';
     const tryTargets = candidates.slice(0, 2);
-    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved; tIdx++) {
+
+    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved && !confirmClicked; tIdx++) {
       const targetEl = tryTargets[tIdx];
       addDiagLog(
         'UNSAVE:DOM',
@@ -2567,16 +2660,46 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       );
       triggerSingleReactClick(targetEl);
 
-      const polls = tIdx === 0 ? 11 : 13;
-      for (let check = 0; check < polls; check++) {
+      let maxChecks = tIdx === 0 ? 11 : 13;
+      for (let check = 0; check < maxChecks; check++) {
         await sleep(140);
+
+        // Handle Instagram's "Remove From Saved and Collections?" confirmation modal on Collection pages
+        if (!confirmClicked) {
+          const confirm = findUnsaveConfirmDialog(dialog);
+          if (confirm) {
+            confirmClicked = true;
+            lastConfirmLabel = confirm.label;
+            addDiagLog(
+              'UNSAVE:DOM',
+              \`Confirm dialog detected (buttons=[\${confirm.allLabels.join(' | ')}]) -> clicking "\${confirm.label}"\`
+            );
+            triggerSingleReactClick(confirm.button);
+            // Extend polling window so Instagram can close the confirm modal and flip Bookmark -> Save
+            maxChecks = Math.max(maxChecks, check + 16);
+            continue;
+          }
+        }
+
         const activeDialog = findActivePostDialog();
-        const currentBtn = findBookmarkButtonInDialog(activeDialog, false) || targetEl;
+        if (confirmClicked && !activeDialog && !findUnsaveConfirmDialog(null)) {
+          await sleep(140);
+          if (!findActivePostDialog()) {
+            verifiedUnsaved = true;
+            addDiagLog(
+              'UNSAVE:DOM',
+              \`Confirm "\${lastConfirmLabel}" closed modal (UNSAVED verified in \${(check + 1) * 140}ms)\`
+            );
+            break;
+          }
+        }
+
+        const currentBtn = findBookmarkButtonInDialog(activeDialog || dialog, false) || targetEl;
         if (!isBookmarkSavedControl(currentBtn)) {
           verifiedUnsaved = true;
           addDiagLog(
             'UNSAVE:DOM',
-            \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms)\`
+            \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms\${confirmClicked ? ', after confirm "' + lastConfirmLabel + '"' : ''})\`
           );
           break;
         }
@@ -2585,10 +2708,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (!verifiedUnsaved) {
       const activeDialog = findActivePostDialog();
-      const afterBtn = findBookmarkButtonInDialog(activeDialog, false) || bookmarkBtn;
+      const afterBtn = findBookmarkButtonInDialog(activeDialog || dialog, false) || bookmarkBtn;
       addDiagLog(
         'UNSAVE:DOM',
-        \`Bookmark did NOT flip after click -> after=\${describeSvgControl(afterBtn)} savedAfter=\${isBookmarkSavedControl(afterBtn)}\`
+        \`Bookmark did NOT flip after click -> after=\${describeSvgControl(afterBtn)} savedAfter=\${isBookmarkSavedControl(afterBtn)} confirmClicked=\${confirmClicked}\`
       );
     }
 
@@ -3564,7 +3687,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.1 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.2 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -5925,6 +6048,11 @@ init().then(() => loadLocalRecords());
 3. Enable **Developer mode** in the top-right corner.
 4. Click **Load unpacked**, then select the \`rusty-squirrel-extension\` folder.
 
+## Background Downloads & Large Batch Tips
+- **Switching tabs**: Downloads continue running in the background across all modes (Standard, Direct Folder, and \`.zip\`), as long as the Instagram tab stays open and is not put to sleep by Chrome/Brave **Memory Saver**.
+- **Large batches with Auto-Unsave**: Because auto-unsave opens Instagram's native post modal in the page DOM, background tabs may slow down slightly due to browser throttling. For large batches, keep Instagram in a separate window or add \`instagram.com\` to your browser's **Memory Saver** always-active list.
+- **Direct Folder Write on Brave**: Brave disables \`showDirectoryPicker\` by default — open \`brave://flags/#file-system-access-api\`, set it to **Enabled**, and relaunch Brave (or use **Single .zip Bundle** mode with zero flags).
+
 ## Optional: Recompile Rust Core to WebAssembly
 \`\`\`bash
 cd rusty-squirrel-extension/rust-core
@@ -5952,6 +6080,11 @@ chmod +x build-wasm.sh
 2. Buka \`chrome://extensions\` (Chrome) atau \`brave://extensions\` (Brave).
 3. Aktifkan **Developer mode** di pojok kanan atas.
 4. Klik **Load unpacked**, lalu pilih folder \`rusty-squirrel-extension\`.
+
+## Tips Unduh di Latar Belakang & Batch Besar
+- **Berpindah tab**: Proses unduh tetap berjalan di latar belakang pada semua mode (Standar, Tulis Langsung ke Folder, maupun \`.zip\`), selama tab Instagram tidak ditutup atau ditidurkan oleh fitur **Memory Saver** Chrome/Brave.
+- **Batch besar dengan Unsave otomatis**: Karena unsave otomatis membuka modal postingan Instagram di DOM, tab di latar belakang bisa sedikit melambat akibat pembatasan timer browser. Untuk batch besar, letakkan Instagram di jendela terpisah atau kecualikan \`instagram.com\` dari **Memory Saver**.
+- **Tulis Langsung ke Folder di Brave**: Brave menonaktifkan \`showDirectoryPicker\` secara bawaan — buka \`brave://flags/#file-system-access-api\`, ubah ke **Enabled**, lalu **Relaunch** (atau pilih mode **Bundel 1 File .zip** tanpa ubah flag).
 
 ## Opsional: Kompilasi Inti Rust ke WebAssembly
 \`\`\`bash

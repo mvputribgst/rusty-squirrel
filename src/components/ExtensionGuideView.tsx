@@ -533,7 +533,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.6.1</span>
+              <span>v1.6.2</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -1291,6 +1291,56 @@ export function ExtensionGuideView({
                   </>
                 )}
               </p>
+            </div>
+          </div>
+
+          <div
+            data-testid="background-tips-card"
+            className="md:col-span-12 liquid-glass rounded-3xl p-6 grid grid-cols-1 md:grid-cols-12 gap-5 items-start"
+          >
+            <div className="md:col-span-4 space-y-1.5">
+              <div className="font-mono text-xs font-semibold text-[#E1306C]">
+                {isEn ? '04. Background Tabs & Large Batches' : '04. Tab Latar Belakang & Batch Besar'}
+              </div>
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                {isEn
+                  ? 'Keep working in other tabs while downloading'
+                  : 'Tetap jalan saat Anda berpindah ke tab lain'}
+              </h3>
+            </div>
+            <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {isEn ? 'Downloads & Memory Saver' : 'Unduhan & Memory Saver'}
+                </div>
+                <p>
+                  {isEn ? (
+                    <>
+                      All download modes (Standard, Direct Folder, and <code className="font-mono text-xs">.zip</code>) continue running when you switch tabs, as long as the Instagram tab stays open and is not put to sleep by Chrome/Brave <strong>Memory Saver</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Semua mode unduhan (Standar, Tulis Langsung ke Folder, dan <code className="font-mono text-xs">.zip</code>) tetap berjalan saat Anda pindah tab, selama tab Instagram tidak ditutup atau ditidurkan oleh <strong>Memory Saver</strong> Chrome/Brave.
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {isEn ? 'Large batches with Auto-Unsave' : 'Batch besar dengan Unsave Otomatis'}
+                </div>
+                <p>
+                  {isEn ? (
+                    <>
+                      Auto-unsave renders Instagram’s post modal in the page DOM, so background tabs may throttle slightly. For large batches, keep Instagram in a separate window or exempt <code className="font-mono text-xs">instagram.com</code> from Memory Saver.
+                    </>
+                  ) : (
+                    <>
+                      Unsave otomatis merender modal Instagram di DOM sehingga tab latar belakang bisa sedikit melambat. Untuk batch besar, letakkan di jendela terpisah atau kecualikan <code className="font-mono text-xs">instagram.com</code> dari Memory Saver.
+                    </>
+                  )}
+                </p>
+              </div>
             </div>
           </div>
         </div>

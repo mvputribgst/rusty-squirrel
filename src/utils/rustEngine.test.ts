@@ -20,6 +20,7 @@ import {
   mergeDownloadHistory,
   normalizeRelativeFolderParts,
   pickMostVisibleMediaIndex,
+  pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
   resolveExactMediaPk,
   sanitizePathSegment,
@@ -615,10 +616,36 @@ test('optional download mode defaults, zip bundle naming, and relative folder no
   );
 });
 
-test('extension generator v1.6.1 emits gesture-safe Direct Folder, Brave capability notices, ZIP Bundle mode, exact 64-bit PK unsave, and valid JS', () => {
+test('pickUnsaveConfirmButtonIndex picks full-unsave Remove/Hapus over Remove from collection and ignores Cancel', () => {
+  // Exact 3-button English Instagram Collection modal: ["Remove from collection", "Remove", "Cancel"]
+  assert.equal(
+    pickUnsaveConfirmButtonIndex(['Remove from collection', 'Remove', 'Cancel']),
+    1
+  );
+  // Exact 3-button Indonesian Instagram Collection modal
+  assert.equal(
+    pickUnsaveConfirmButtonIndex(['Hapus dari koleksi', 'Hapus', 'Batal']),
+    1
+  );
+  // 2-button modal ("Remove from saved" / "Cancel")
+  assert.equal(
+    pickUnsaveConfirmButtonIndex(['Remove from saved', 'Cancel']),
+    0
+  );
+  // Collection-only modal fallback when full-unsave button does not exist
+  assert.equal(
+    pickUnsaveConfirmButtonIndex(['Remove from collection', 'Cancel']),
+    0
+  );
+  // Never clicks Cancel or unrelated dialog buttons
+  assert.equal(pickUnsaveConfirmButtonIndex(['Cancel', 'Learn more']), -1);
+  assert.equal(pickUnsaveConfirmButtonIndex(['Batal', 'Tutup']), -1);
+});
+
+test('extension generator v1.6.2 emits Collection confirm-modal unsave, gesture-safe Direct Folder, Brave notices, ZIP Bundle mode, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.1');
+  assert.equal(manifest.version, '1.6.2');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -674,6 +701,8 @@ test('extension generator v1.6.1 emits gesture-safe Direct Folder, Brave capabil
   assert.ok(contentJs.includes('sortInnermostControls'));
   assert.ok(contentJs.includes('triggerSingleReactClick'));
   assert.ok(contentJs.includes('unsaveViaNativePostModal'));
+  assert.ok(contentJs.includes('pickUnsaveConfirmButtonIndex'));
+  assert.ok(contentJs.includes('findUnsaveConfirmDialog'));
   assert.ok(contentJs.includes('sessionRestUnsaveDead'));
   assert.ok(contentJs.includes('cachedDirHandle'));
   assert.ok(contentJs.includes('isBraveBrowser'));
