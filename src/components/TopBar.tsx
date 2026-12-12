@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Download, Menu, Moon, Squirrel, Sun, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Download, Menu, Moon, Sun, X } from 'lucide-react';
+import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 
-export type WorkspaceTab = 'workbench' | 'folder' | 'package' | 'source';
+export type WorkspaceTab = 'guide' | 'folder' | 'package' | 'source';
 
 interface TopBarProps {
   activeTab: WorkspaceTab;
@@ -12,7 +13,7 @@ interface TopBarProps {
 }
 
 const NAV_LINKS: { id: WorkspaceTab; label: string }[] = [
-  { id: 'workbench', label: 'Galeri & Unduh' },
+  { id: 'guide', label: 'Cara Pakai' },
   { id: 'folder', label: 'Folder Otomatis' },
   { id: 'package', label: 'Pasang Ekstensi' },
   { id: 'source', label: 'Kode Rust' },
@@ -26,22 +27,25 @@ export function TopBar({
   onDownloadExtension,
 }: TopBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const brandIconUrl = useMemo(() => pngBytesToDataUrl(generateExtensionPngIcon(48)), []);
 
   return (
     <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3">
-      <div className="max-w-[1140px] mx-auto liquid-glass rounded-2xl h-14 px-4 sm:px-5 flex items-center justify-between gap-4 sm:gap-8">
+      <div className="max-w-[1140px] mx-auto liquid-glass rounded-2xl h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('workbench')}
-          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C] rounded-lg"
+          onClick={() => onSelectTab('guide')}
+          className="inline-flex items-center gap-2 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C] rounded-lg"
         >
-          <span className="w-7 h-7 rounded-[9px] ig-story-ring p-[2px] inline-flex items-center justify-center shrink-0">
-            <span className="w-full h-full rounded-[7px] bg-white dark:bg-[#0D0E12] flex items-center justify-center">
-              <Squirrel className="w-4 h-4 text-slate-900 dark:text-white" strokeWidth={2.2} aria-hidden="true" />
-            </span>
-          </span>
-          <span className="font-display text-[16px] font-bold tracking-tight text-slate-900 dark:text-white">
+          <img
+            src={brandIconUrl}
+            alt=""
+            width={28}
+            height={28}
+            className="w-7 h-7 rounded-[9px] shrink-0"
+          />
+          <span className="font-display text-[15px] sm:text-[16px] font-bold tracking-tight text-slate-900 dark:text-white">
             Rusty Squirrel
           </span>
         </button>
@@ -75,7 +79,7 @@ export function TopBar({
         </nav>
 
         {/* Zone 3: Theme Toggle + Primary CTA */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleTheme}
@@ -88,10 +92,10 @@ export function TopBar({
           <button
             type="button"
             onClick={onDownloadExtension}
-            className="ig-primary-btn h-9 px-4 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+            className="ig-primary-btn h-9 px-3 sm:px-4 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Unduh Ekstensi</span>
+            <span>Unduh<span className="hidden sm:inline"> Ekstensi</span></span>
           </button>
 
           <button

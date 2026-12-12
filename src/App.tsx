@@ -1,20 +1,15 @@
 import { useEffect, useState } from 'react';
+import { ExtensionGuideView } from './components/ExtensionGuideView';
 import { ExtensionPackagerView } from './components/ExtensionPackagerView';
 import { FolderSettingsView } from './components/FolderSettingsView';
-import { MediaWorkbench, type DownloadLogEntry } from './components/MediaWorkbench';
 import { RustSourceExplorer } from './components/RustSourceExplorer';
 import { TopBar, type WorkspaceTab } from './components/TopBar';
 import { buildExtensionZipEntries } from './utils/extensionGenerator';
 import {
   DEFAULT_FOLDER_SETTINGS,
-  buildAutoSavePath,
-  formatBytes,
-  selectHighestResolution,
   type FolderSettings,
-  type InstagramMediaItem,
-  type MediaCandidate,
 } from './utils/rustEngine';
-import { createZipArchive, triggerBrowserDownload, type ZipFileEntry } from './utils/zipBuilder';
+import { createZipArchive, triggerBrowserDownload } from './utils/zipBuilder';
 
 const STORAGE_SETTINGS_KEY = 'rusty_squirrel_folder_settings_v2';
 const STORAGE_THEME_KEY = 'rusty_squirrel_theme_dark_v1';
@@ -63,10 +58,9 @@ function formatCurrentTime(): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('workbench');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('guide');
   const [darkMode, setDarkMode] = useState<boolean>(loadInitialDarkMode);
   const [settings, setSettings] = useState<FolderSettings>(loadInitialSettings);
-  const [downloadLogs, setDownloadLogs] = useState<DownloadLogEntry[]>([]);
   const [inspectFilePath, setInspectFilePath] = useState<string | null>(null);
   const [lastBuildInfo, setLastBuildInfo] = useState<{
     filename: string;
@@ -119,77 +113,6 @@ export default function App() {
     handleSelectTab('package');
   };
 
-  const handleDownloadSingle = async (item: InstagramMediaItem, candidate?: MediaCandidate) => {
-    const chosen = candidate ?? selectHighestResolution(item.candidates);
-    const targetPath = buildAutoSavePath(item, settings, chosen ?? undefined);
-    const flatDownloadName = targetPath.replace(/\//g, '__');
-
-    try {
-      const response = await fetch(chosen?.url ?? item.thumbnailUrl);
-      const blob = await response.blob();
-      triggerBrowserDownload(blob, flatDownloadName);
-    } catch {
-      const fallbackBlob = new Blob(
-        [`Rusty Squirrel HD Media Reference\nShortcode: ${item.shortcode}\nPath: ${targetPath}\n`],
-        { type: 'text/plain;charset=utf-8' }
-      );
-      triggerBrowserDownload(fallbackBlob, `${item.shortcode}.txt`);
-    }
-
-    setDownloadLogs((prev) => [
-      {
-        id: `${item.id}-${Date.now()}`,
-        timestamp: formatCurrentTime(),
-        mode: '1-Klik HD',
-        summary: `@${item.username} · ${item.shortcode} (${chosen ? `${chosen.width}×${chosen.height}` : 'HD'})`,
-        targetPath: `Downloads/${targetPath}`,
-        totalSizeLabel: chosen ? formatBytes(chosen.sizeBytes) : 'HD',
-      },
-      ...prev,
-    ]);
-  };
-
-  const handleDownloadBulk = async (items: InstagramMediaItem[]) => {
-    const entries: ZipFileEntry[] = [];
-    let totalBytes = 0;
-
-    for (const item of items) {
-      const best = selectHighestResolution(item.candidates);
-      const targetPath = buildAutoSavePath(item, settings, best ?? undefined);
-      totalBytes += best?.sizeBytes ?? 0;
-
-      try {
-        const res = await fetch(best?.url ?? item.thumbnailUrl);
-        const buffer = await res.arrayBuffer();
-        entries.push({
-          path: targetPath,
-          content: new Uint8Array(buffer),
-        });
-      } catch {
-        entries.push({
-          path: `${targetPath}.txt`,
-          content: `Rusty Squirrel Media: ${item.shortcode}`,
-        });
-      }
-    }
-
-    const zipBytes = createZipArchive(entries);
-    const archiveName = `${settings.baseFolder.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Rusty_Squirrel'}_massal_${items.length}_file.zip`;
-    triggerBrowserDownload(new Blob([zipBytes], { type: 'application/zip' }), archiveName);
-
-    setDownloadLogs((prev) => [
-      {
-        id: `bulk-${Date.now()}`,
-        timestamp: formatCurrentTime(),
-        mode: 'Unduh Massal (.zip)',
-        summary: `${items.length} media HD (@${items[0]?.username ?? 'instagram'})`,
-        targetPath: `Downloads/${settings.baseFolder || 'Rusty Squirrel'}/ (${items.length} file terstruktur)`,
-        totalSizeLabel: formatBytes(totalBytes),
-      },
-      ...prev,
-    ]);
-  };
-
   const handleInspectSource = (filePath: string) => {
     setInspectFilePath(filePath);
     handleSelectTab('source');
@@ -217,14 +140,12 @@ export default function App() {
         />
 
         <main className="flex-1 w-full max-w-[1140px] mx-auto px-3 sm:px-6 pt-6 sm:pt-8">
-          {activeTab === 'workbench' && (
-            <MediaWorkbench
+          {activeTab === 'guide' && (
+            <ExtensionGuideView
               settings={settings}
-              downloadLogs={downloadLogs}
-              onDownloadSingle={handleDownloadSingle}
-              onDownloadBulk={handleDownloadBulk}
-              onClearLogs={() => setDownloadLogs([])}
+              onDownloadExtension={handleDownloadExtension}
               onOpenFolderSettings={() => handleSelectTab('folder')}
+              onOpenInstallGuide={() => handleSelectTab('package')}
             />
           )}
 
