@@ -21,6 +21,8 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       conflictAction: settings.conflictAction,
       alwaysSelectHighestHd: settings.alwaysSelectHighestHd,
       defaultDarkMode: settings.defaultDarkMode,
+      defaultSavedLimit: 20,
+      defaultAutoUnsave: false,
     },
     null,
     2
@@ -30,9 +32,9 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.3.0',
+      version: '1.4.0',
       description:
-        'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan batas jumlah & unsave otomatis lokal. Inti Rust/WASM, tanpa server luar.',
+        'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -47,6 +49,10 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
           '48': 'icons/icon48.png',
           '128': 'icons/icon128.png',
         },
+      },
+      options_ui: {
+        page: 'options.html',
+        open_in_tab: true,
       },
       background: {
         service_worker: 'background.js',
@@ -1286,6 +1292,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         '<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>Unsave otomatis</span>';
       const unsaveCheck = unsaveLabel.querySelector('input');
 
+      chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
+        const cfg = stored?.rustySquirrelConfig;
+        if (!cfg) return;
+        if (typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
+          limitInput.value = String(cfg.defaultSavedLimit);
+        }
+        if (typeof cfg.defaultAutoUnsave === 'boolean') {
+          unsaveCheck.checked = cfg.defaultAutoUnsave;
+        }
+      });
+
       const startBtn = makeDockBtn('Unduh Tersimpan', true);
       const stopBtn = makeDockBtn('Hentikan', false);
       stopBtn.style.display = 'none';
@@ -1493,8 +1510,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   </head>
   <body>
     <header class="topbar">
-      <span class="brand">Rusty Squirrel</span>
-      <button id="themeToggle" type="button" class="icon-btn" aria-label="Ubah tema">Tema</button>
+      <div class="brand-wrap">
+        <img src="icons/icon48.png" alt="Rusty Squirrel" class="brand-icon" width="22" height="22" />
+        <span class="brand">Rusty Squirrel</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="openOptionsBtn" type="button" class="icon-btn" title="Buka halaman pengaturan ekstensi" aria-label="Pengaturan ekstensi">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Pengaturan</span>
+        </button>
+        <button id="themeToggle" type="button" class="icon-btn" aria-label="Ubah tema">Tema</button>
+      </div>
     </header>
     <main class="content">
       <div class="toolbar">
@@ -1552,12 +1581,32 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   backdrop-filter: blur(20px);
 }
-.brand { font-weight: 700; font-size: 15px; }
+.brand-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.brand-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: block;
+  flex-shrink: 0;
+}
+.brand { font-weight: 700; font-size: 14px; white-space: nowrap; }
+.topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .content { padding: 14px 16px; }
 .toolbar, .subbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .subbar { justify-content: space-between; }
@@ -1613,6 +1662,17 @@ button {
   color: var(--text);
   border: 1px solid var(--border);
 }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1;
+}
+.icon-btn:hover {
+  border-color: rgba(225, 48, 108, 0.55);
+}
 .link-btn {
   background: transparent;
   border: none;
@@ -1658,11 +1718,41 @@ const autoScrollBtn = document.getElementById('autoScrollBtn');
 const stopScrollBtn = document.getElementById('stopScrollBtn');
 const selectAllBtn = document.getElementById('selectAllBtn');
 const downloadBtn = document.getElementById('downloadSelectedBtn');
+const openOptionsBtn = document.getElementById('openOptionsBtn');
 const themeToggle = document.getElementById('themeToggle');
 const limitInput = document.getElementById('limitInput');
 const unsaveToggle = document.getElementById('unsaveToggle');
 const statusText = document.getElementById('statusText');
 const mediaGrid = document.getElementById('mediaGrid');
+
+async function hydratePopupDefaults() {
+  try {
+    const stored = await chrome.storage.local.get('rustySquirrelConfig');
+    const cfg = stored?.rustySquirrelConfig;
+    if (!cfg) return;
+    if (typeof cfg.defaultDarkMode === 'boolean') {
+      document.documentElement.classList.toggle('dark', cfg.defaultDarkMode);
+    }
+    if (limitInput && typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
+      limitInput.value = String(cfg.defaultSavedLimit);
+    }
+    if (unsaveToggle && typeof cfg.defaultAutoUnsave === 'boolean') {
+      unsaveToggle.checked = cfg.defaultAutoUnsave;
+    }
+  } catch {
+    // Gunakan nilai bawaan bila storage belum siap
+  }
+}
+
+hydratePopupDefaults();
+
+openOptionsBtn?.addEventListener('click', () => {
+  if (chrome.runtime.openOptionsPage) {
+    chrome.runtime.openOptionsPage();
+  } else {
+    chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+  }
+});
 
 let scannedItems = [];
 const selectedIds = new Set();
@@ -1832,14 +1922,507 @@ downloadBtn.addEventListener('click', async () => {
   );
 });
 
-themeToggle.addEventListener('click', () => {
-  document.documentElement.classList.toggle('dark');
+themeToggle.addEventListener('click', async () => {
+  const isDark = document.documentElement.classList.toggle('dark');
+  try {
+    const stored = await chrome.storage.local.get('rustySquirrelConfig');
+    const prev = stored?.rustySquirrelConfig || {};
+    await chrome.storage.local.set({
+      rustySquirrelConfig: { ...prev, defaultDarkMode: isDark },
+    });
+  } catch {
+    // Abaikan jika storage gagal
+  }
 });
 `;
 
-  const readmeMd = `# Rusty Squirrel v1.3 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
+  const optionsHtml = `<!doctype html>
+<html lang="id" class="${settings.defaultDarkMode ? 'dark' : ''}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pengaturan — Rusty Squirrel</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="hero">
+        <div class="hero-brand">
+          <img src="icons/icon128.png" alt="Logo Rusty Squirrel" width="48" height="48" class="hero-icon" />
+          <div>
+            <h1>Pengaturan Rusty Squirrel</h1>
+            <p>Atur folder simpan otomatis, format nama file, dan opsi default Postingan Tersimpan secara 100% lokal di browser Anda.</p>
+          </div>
+        </div>
+        <button id="themeBtn" type="button" class="btn-secondary">Ubah Tema</button>
+      </header>
+
+      <form id="settingsForm" class="card-stack">
+        <section class="glass-card">
+          <h2>Folder Simpan Otomatis</h2>
+          <div class="field">
+            <label for="baseFolder">Folder utama di dalam Downloads</label>
+            <input id="baseFolder" name="baseFolder" type="text" placeholder="Rusty Squirrel" autocomplete="off" />
+            <small id="baseFolderError" class="error-text hidden"></small>
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <span>
+                <strong>Kelompokkan per username</strong>
+                <small>Buat subfolder berdasarkan nama akun Instagram</small>
+              </span>
+              <input id="groupByUsername" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Kelompokkan per kategori</strong>
+                <small>Pisahkan postingan, story, highlight, reels, dan tersimpan</small>
+              </span>
+              <input id="groupByCategory" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Subfolder judul Highlight</strong>
+                <small>Simpan tiap koleksi Highlight di foldernya masing-masing</small>
+              </span>
+              <input id="groupHighlightSubfolder" type="checkbox" />
+            </label>
+          </div>
+        </section>
+
+        <section class="glass-card">
+          <h2>Penamaan & Kualitas File</h2>
+          <div class="field-row">
+            <div class="field">
+              <label for="filenameTemplate">Format nama file</label>
+              <select id="filenameTemplate" name="filenameTemplate">
+                <option value="username_date_shortcode">Username + Tanggal + Shortcode (Default)</option>
+                <option value="date_shortcode">Tanggal + Shortcode + Resolusi</option>
+                <option value="username_shortcode">Username + Shortcode + Resolusi</option>
+                <option value="shortcode_only">Shortcode + Resolusi</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="conflictAction">Jika nama file sudah ada</label>
+              <select id="conflictAction" name="conflictAction">
+                <option value="uniquify">Tambah angka unik (Aman)</option>
+                <option value="overwrite">Timpa file lama</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <span>
+                <strong>Selalu pilih resolusi HD tertinggi</strong>
+                <small>Otomatis memilih gambar & video MP4 non-blob resolusi asli</small>
+              </span>
+              <input id="alwaysSelectHighestHd" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Mode gelap default</strong>
+                <small>Gunakan tampilan gelap di popup & halaman pengaturan</small>
+              </span>
+              <input id="defaultDarkMode" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="preview-box">
+            <span class="preview-label">Pratinjau jalur simpan</span>
+            <code id="pathPreview">Downloads/Rusty Squirrel/nadia.arsitektur/postingan/nadia.arsitektur_2026-12-11_DD9xK2pL8mQ.jpg</code>
+          </div>
+        </section>
+
+        <section class="glass-card">
+          <h2>Default Postingan Tersimpan (/saved/all-posts/)</h2>
+          <div class="field-row">
+            <div class="field">
+              <label for="defaultSavedLimit">Batas jumlah postingan default (0 = semua)</label>
+              <input id="defaultSavedLimit" type="number" min="0" max="500" value="20" />
+            </div>
+            <label class="toggle-row inline-toggle">
+              <span>
+                <strong>Aktifkan unsave otomatis secara default</strong>
+                <small>Hanya meng-unsave setelah semua slide selesai diunduh</small>
+              </span>
+              <input id="defaultAutoUnsave" type="checkbox" />
+            </label>
+          </div>
+        </section>
+
+        <div class="actions-bar">
+          <span id="saveStatus" class="status-msg" role="status" aria-live="polite"></span>
+          <div class="actions-btns">
+            <button id="resetBtn" type="button" class="btn-secondary">Reset Default</button>
+            <button id="saveBtn" type="submit" class="btn-primary">Simpan Pengaturan</button>
+          </div>
+        </div>
+      </form>
+    </div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
+`;
+
+  const optionsCss = `:root {
+  --bg: #f3f4f8;
+  --surface: rgba(255, 255, 255, 0.84);
+  --surface-strong: #ffffff;
+  --border: rgba(15, 23, 42, 0.1);
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #e1306c;
+}
+html.dark {
+  --bg: #07080b;
+  --surface: rgba(22, 24, 31, 0.82);
+  --surface-strong: rgba(15, 17, 24, 0.92);
+  --border: rgba(255, 255, 255, 0.11);
+  --text: #f8fafc;
+  --muted: #94a3b8;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(620px circle at 10% 0%, rgba(225, 48, 108, 0.14), transparent 60%),
+    radial-gradient(560px circle at 92% 8%, rgba(245, 96, 64, 0.12), transparent 55%),
+    var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.shell {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 32px 20px 56px;
+}
+.hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.hero-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  flex-shrink: 0;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+}
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 520px;
+}
+h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.glass-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 20px 22px;
+  backdrop-filter: blur(20px);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.field:last-child { margin-bottom: 0; }
+.field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.field input[type="text"],
+.field input[type="number"],
+.field select {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.field input:focus,
+.field select:focus {
+  border-color: var(--accent);
+}
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.toggle-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  cursor: pointer;
+}
+.toggle-row strong {
+  display: block;
+  font-size: 13px;
+}
+.toggle-row small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.inline-toggle { align-self: end; }
+.preview-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--border);
+  background: var(--surface-strong);
+}
+.preview-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.preview-box code {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--accent);
+}
+.error-text {
+  color: #f43f5e;
+  font-size: 12px;
+}
+.hidden { display: none; }
+.actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 4px;
+}
+.status-msg {
+  font-size: 13px;
+  font-weight: 500;
+  color: #10b981;
+  min-height: 20px;
+}
+.actions-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+button {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-primary {
+  background: linear-gradient(135deg, #e1306c, #c13584, #f56040);
+  color: #ffffff;
+  border: none;
+}
+.btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+`;
+
+  const optionsJs = `const DEFAULT_CONFIG = ${defaultConfigJson};
+
+const form = document.getElementById('settingsForm');
+const baseFolderInput = document.getElementById('baseFolder');
+const baseFolderError = document.getElementById('baseFolderError');
+const groupByUsernameInput = document.getElementById('groupByUsername');
+const groupByCategoryInput = document.getElementById('groupByCategory');
+const groupHighlightSubfolderInput = document.getElementById('groupHighlightSubfolder');
+const filenameTemplateSelect = document.getElementById('filenameTemplate');
+const conflictActionSelect = document.getElementById('conflictAction');
+const alwaysSelectHighestHdInput = document.getElementById('alwaysSelectHighestHd');
+const defaultDarkModeInput = document.getElementById('defaultDarkMode');
+const defaultSavedLimitInput = document.getElementById('defaultSavedLimit');
+const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
+const pathPreview = document.getElementById('pathPreview');
+const saveStatus = document.getElementById('saveStatus');
+const resetBtn = document.getElementById('resetBtn');
+const themeBtn = document.getElementById('themeBtn');
+
+function sanitizeFolderSegment(input) {
+  return String(input || '')
+    .replace(/\\.\\./g, '')
+    .replace(/[<>:"/\\\\|?*\\x00-\\x1f]/g, '_')
+    .replace(/\\s+/g, ' ')
+    .replace(/^[\\s.]+|[\\s.]+$/g, '')
+    .slice(0, 64);
+}
+
+function validateBaseFolder(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return 'Nama folder utama tidak boleh kosong.';
+  if (trimmed.includes('..') || trimmed.startsWith('/') || trimmed.startsWith('\\\\') || /^[A-Za-z]:/.test(trimmed)) {
+    return 'Gunakan jalur folder relatif yang aman tanpa ".." atau huruf drive.';
+  }
+  return '';
+}
+
+function readFormConfig() {
+  const limitRaw = parseInt(defaultSavedLimitInput.value || '0', 10);
+  return {
+    baseFolder: baseFolderInput.value.trim() || DEFAULT_CONFIG.baseFolder,
+    groupByUsername: Boolean(groupByUsernameInput.checked),
+    groupByCategory: Boolean(groupByCategoryInput.checked),
+    groupHighlightSubfolder: Boolean(groupHighlightSubfolderInput.checked),
+    filenameTemplate: filenameTemplateSelect.value || 'username_date_shortcode',
+    conflictAction: conflictActionSelect.value || 'uniquify',
+    alwaysSelectHighestHd: Boolean(alwaysSelectHighestHdInput.checked),
+    defaultDarkMode: Boolean(defaultDarkModeInput.checked),
+    defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 20,
+    defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
+  };
+}
+
+function applyConfigToForm(cfg) {
+  baseFolderInput.value = cfg.baseFolder || DEFAULT_CONFIG.baseFolder;
+  groupByUsernameInput.checked = Boolean(cfg.groupByUsername);
+  groupByCategoryInput.checked = Boolean(cfg.groupByCategory);
+  groupHighlightSubfolderInput.checked = Boolean(cfg.groupHighlightSubfolder);
+  filenameTemplateSelect.value = cfg.filenameTemplate || 'username_date_shortcode';
+  conflictActionSelect.value = cfg.conflictAction || 'uniquify';
+  alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
+  defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
+  defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 20);
+  defaultAutoUnsaveInput.checked = Boolean(cfg.defaultAutoUnsave);
+  document.documentElement.classList.toggle('dark', Boolean(cfg.defaultDarkMode));
+  updatePreview();
+}
+
+function updatePreview() {
+  const err = validateBaseFolder(baseFolderInput.value);
+  baseFolderError.textContent = err;
+  baseFolderError.classList.toggle('hidden', !err);
+
+  const cfg = readFormConfig();
+  const folders = String(cfg.baseFolder)
+    .split(/[\\\\/]/)
+    .map(sanitizeFolderSegment)
+    .filter(Boolean);
+  if (folders.length === 0) folders.push('Rusty Squirrel');
+  if (cfg.groupByUsername) folders.push('nadia.arsitektur');
+  if (cfg.groupByCategory) folders.push('postingan');
+
+  let filename = 'nadia.arsitektur_2026-12-11_DD9xK2pL8mQ.jpg';
+  if (cfg.filenameTemplate === 'date_shortcode') {
+    filename = '2026-12-11_DD9xK2pL8mQ_2048x1536.jpg';
+  } else if (cfg.filenameTemplate === 'username_shortcode') {
+    filename = 'nadia.arsitektur_DD9xK2pL8mQ_2048x1536.jpg';
+  } else if (cfg.filenameTemplate === 'shortcode_only') {
+    filename = 'DD9xK2pL8mQ_2048x1536.jpg';
+  }
+
+  pathPreview.textContent = \`Downloads/\${folders.join('/')}/\${filename}\`;
+}
+
+async function init() {
+  const stored = await chrome.storage.local.get('rustySquirrelConfig');
+  const merged = { ...DEFAULT_CONFIG, ...(stored?.rustySquirrelConfig || {}) };
+  applyConfigToForm(merged);
+}
+
+form.addEventListener('input', () => {
+  saveStatus.textContent = '';
+  updatePreview();
+});
+
+defaultDarkModeInput.addEventListener('change', () => {
+  document.documentElement.classList.toggle('dark', defaultDarkModeInput.checked);
+});
+
+themeBtn.addEventListener('click', () => {
+  defaultDarkModeInput.checked = !defaultDarkModeInput.checked;
+  document.documentElement.classList.toggle('dark', defaultDarkModeInput.checked);
+});
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const err = validateBaseFolder(baseFolderInput.value);
+  if (err) {
+    baseFolderError.textContent = err;
+    baseFolderError.classList.remove('hidden');
+    saveStatus.textContent = '';
+    return;
+  }
+  const nextConfig = readFormConfig();
+  await chrome.storage.local.set({ rustySquirrelConfig: nextConfig });
+  document.documentElement.classList.toggle('dark', nextConfig.defaultDarkMode);
+  saveStatus.textContent = 'Pengaturan berhasil disimpan secara lokal.';
+});
+
+resetBtn.addEventListener('click', async () => {
+  await chrome.storage.local.set({ rustySquirrelConfig: DEFAULT_CONFIG });
+  applyConfigToForm(DEFAULT_CONFIG);
+  saveStatus.textContent = 'Pengaturan dikembalikan ke standar Rusty Squirrel.';
+});
+
+init();
+`;
+
+  const readmeMd = `# Rusty Squirrel v1.4 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
 
 ## Fitur Terverifikasi
+- **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah folder utama unduhan, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
 - **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan pilihan **jumlah postingan** (\`0\` = semua) dan opsi **unsave otomatis** setelah file dipastikan selesai terunduh.
 - **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
@@ -1868,7 +2451,7 @@ chmod +x build-wasm.sh
       path: 'manifest.json',
       language: 'json',
       category: 'extension',
-      description: 'Manifest V3 valid dengan ikon PNG (16/48/128) dan izin lokal minimal',
+      description: 'Manifest V3 valid dengan options_ui, ikon PNG (16/48/128), dan izin lokal minimal',
       content: manifestJson,
     },
     {
@@ -1924,14 +2507,14 @@ chmod +x build-wasm.sh
       path: 'content.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Penangkap API Story (reels_media), Highlight, Post/Reels HD, tombol sejajar Bookmark & dock Story mengambang',
+      description: 'Penangkap API Story (reels_media), Highlight, Post/Reels HD, tombol sejajar Bookmark & dock Story/Tersimpan',
       content: contentJs,
     },
     {
       path: 'popup.html',
       language: 'html',
       category: 'extension',
-      description: 'Popup Liquid Glass dengan pindai halaman, auto-scroll profil & unduh selektif',
+      description: 'Popup Liquid Glass dengan tombol Pengaturan, pindai halaman, auto-scroll profil & unduh selektif',
       content: popupHtml,
     },
     {
@@ -1945,8 +2528,29 @@ chmod +x build-wasm.sh
       path: 'popup.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Pengendali pratinjau selektif, progres auto-scroll & pemicu unduh massal HD',
+      description: 'Pengendali tautan Pengaturan, pratinjau selektif, progres auto-scroll & pemicu unduh massal HD',
       content: popupJs,
+    },
+    {
+      path: 'options.html',
+      language: 'html',
+      category: 'extension',
+      description: 'Halaman pengaturan ekstensi untuk folder simpan, format nama file, tema & default Postingan Tersimpan',
+      content: optionsHtml,
+    },
+    {
+      path: 'options.css',
+      language: 'css',
+      category: 'extension',
+      description: 'Gaya Liquid Glass gelap & terang untuk halaman pengaturan ekstensi',
+      content: optionsCss,
+    },
+    {
+      path: 'options.js',
+      language: 'javascript',
+      category: 'extension',
+      description: 'Validasi folder relatif, pratinjau jalur langsung & penyimpanan chrome.storage.local',
+      content: optionsJs,
     },
     {
       path: 'README.md',

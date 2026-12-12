@@ -54,10 +54,10 @@ export function ExtensionPackagerView({
           />
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-              Pasang Rusty Squirrel v1.3 di Chrome & Brave
+              Pasang Rusty Squirrel v1.4 di Chrome & Brave
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Bundel Manifest V3 lengkap dengan ikon tupai PNG baru, dukungan Postingan Tersimpan (batas jumlah & unsave otomatis), Story 3-lapis, profil privat, serta crate Rust/WASM.
+              Bundel Manifest V3 lengkap dengan tombol Pengaturan di popup & halaman opsi ekstensi, ikon tupai PNG, Postingan Tersimpan (batas jumlah & unsave otomatis), Story 3-lapis, serta crate Rust/WASM.
             </p>
           </div>
         </div>

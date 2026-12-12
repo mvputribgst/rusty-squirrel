@@ -236,6 +236,8 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   assert.equal(manifest.manifest_version, 3);
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.equal(manifest.icons['128'], 'icons/icon128.png');
+  assert.equal(manifest.options_ui?.page, 'options.html');
+  assert.equal(manifest.options_ui?.open_in_tab, true);
   for (const host of manifest.host_permissions as string[]) {
     const allowed =
       host.includes('instagram.com') ||
@@ -245,6 +247,17 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   }
 
   assert.ok(files.some((f) => f.path === 'rust-core/src/shortcode.rs'));
+  assert.ok(files.some((f) => f.path === 'options.html'));
+  assert.ok(files.some((f) => f.path === 'options.css'));
+  const optionsJs = files.find((f) => f.path === 'options.js');
+  assert.ok(optionsJs);
+  assert.ok(optionsJs.content.includes('rustySquirrelConfig'));
+
+  const popupHtml = files.find((f) => f.path === 'popup.html');
+  const popupJs = files.find((f) => f.path === 'popup.js');
+  assert.ok(popupHtml?.content.includes('openOptionsBtn'));
+  assert.ok(popupJs?.content.includes('openOptionsPage'));
+
   const contentScript = files.find((f) => f.path === 'content.js');
   assert.ok(contentScript);
   assert.ok(contentScript.content.includes('/api/v1/users/web_profile_info/'));
