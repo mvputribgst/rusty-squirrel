@@ -38,7 +38,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.5.1',
+      version: '1.5.2',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings page, post limit & verified auto-unsave. Rust/WASM core, zero external servers.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
@@ -606,10 +606,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.5.1 — Runs 100% locally inside your instagram.com tab.
+  const contentJs = `// Rusty Squirrel Content Script v1.5.2 — Runs 100% locally inside your instagram.com tab.
 // Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
 // (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
-// Saved Posts (/saved/all-posts/ + 3-layer verified auto-unsave), and draggable non-overlapping ID/EN docks.
+// Saved Posts (/saved/all-posts/ + 3-layer verified auto-unsave + diagnostic log), and draggable ID/EN docks.
 
 (() => {
   const IG_APP_ID = '936619743392459';
@@ -621,6 +621,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const userIdCache = new Map();
   let stopScrollRequested = false;
   let activeLang = '${lang}';
+  const diagLogs = [];
+  let onDiagLogUpdate = null;
+
+  function addDiagLog(tag, message) {
+    const now = new Date();
+    const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
+    const line = \`[\${ts}] [\${tag}] \${message}\`;
+    diagLogs.push(line);
+    if (diagLogs.length > 160) diagLogs.shift();
+    try {
+      console.log('[Rusty Squirrel]', line);
+    } catch {
+      // Ignore console errors
+    }
+    if (typeof onDiagLogUpdate === 'function') {
+      try {
+        onDiagLogUpdate(diagLogs);
+      } catch {
+        // Ignore callback errors
+      }
+    }
+  }
+
+  function clearDiagLogs() {
+    diagLogs.length = 0;
+    if (typeof onDiagLogUpdate === 'function') {
+      try {
+        onDiagLogUpdate(diagLogs);
+      } catch {
+        // Ignore
+      }
+    }
+  }
 
   const EXT_I18N = {
     id: {
@@ -642,18 +675,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       scanning: 'Memindai...',
       downloading: 'Mengunduh...',
       unsavingBtn: 'Meng-unsave...',
-      fetchingLimit: 'Mengambil maksimal {max} postingan tersimpan...',
-      fetchingAll: 'Mengambil seluruh postingan tersimpan...',
+      fetchingLimit: 'Memindai maksimal {max} postingan tersimpan...',
+      fetchingAll: 'Memindai seluruh postingan tersimpan...',
       noSavedFound: 'Tidak ada postingan tersimpan yang berhasil dimuat.',
-      downloadingVerify: 'Mengunduh {count} file HD & memverifikasi sebelum unsave...',
-      downloadingFiles: 'Mengunduh {count} file HD ke folder Rusty Squirrel...',
-      processingPost: 'Post {current}/{total}: {files} file tersimpan · {unsaved} di-unsave...',
-      processingDownloadOnly: 'Post {current}/{total}: {files} file HD tersimpan...',
+      downloadingVerify: 'Memulai unduh {files} file HD ({posts} post) + verifikasi sebelum unsave...',
+      downloadingFiles: 'Memulai unduh {files} file HD ({posts} post) ke folder Rusty Squirrel...',
+      processingPost: 'Memproses post {current}/{total}...',
+      processingDownloadOnly: 'Mengunduh post {current}/{total}...',
+      summaryWithUnsave: 'Akan diunduh: {targetPosts} post ({targetFiles} file) · Terunduh: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post) · Ter-unsave: {unsaved}/{targetPosts} post',
+      summaryDownloadOnly: 'Akan diunduh: {targetPosts} post ({targetFiles} file) · Terunduh: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post)',
+      logShow: 'Lihat Log ({count})',
+      logHide: 'Tutup Log ({count})',
+      copyLog: 'Salin Log',
+      copiedLog: 'Log Tersalin!',
       downloadFailed: 'Gagal mengunduh: {error}',
       unknownError: 'kesalahan tidak diketahui',
       unsavingStatus: '{count} file tersimpan. Meng-unsave {total} postingan...',
-      savedAndUnsaved: 'Selesai! {count} file diunduh & {unsaved}/{total} postingan di-unsave.',
-      savedPartialUnsave: 'Selesai: {count} file diunduh, {unsaved}/{total} di-unsave (HTTP {status}).',
+      savedAndUnsaved: 'Selesai! {count} file diunduh & {unsaved}/{total} postingan berhasil di-unsave.',
+      savedPartialUnsave: 'Selesai: {count} file diunduh, {unsaved}/{total} di-unsave (HTTP {status}) — buka Log untuk detail.',
       savedRateLimited: 'Dihentikan sementara: {count} file diunduh, {unsaved}/{total} di-unsave — Instagram membatasi permintaan (HTTP 429).',
       savedDone: 'Selesai! {count} file HD berhasil diunduh.',
       errorOccurred: 'Terjadi kendala: {error}',
@@ -680,18 +719,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       scanning: 'Scanning...',
       downloading: 'Downloading...',
       unsavingBtn: 'Unsaving...',
-      fetchingLimit: 'Fetching up to {max} saved posts...',
-      fetchingAll: 'Fetching all saved posts...',
+      fetchingLimit: 'Scanning up to {max} saved posts...',
+      fetchingAll: 'Scanning all saved posts...',
       noSavedFound: 'No saved posts could be loaded.',
-      downloadingVerify: 'Downloading {count} HD files & verifying before unsave...',
-      downloadingFiles: 'Downloading {count} HD files to Rusty Squirrel folder...',
-      processingPost: 'Post {current}/{total}: {files} files saved · {unsaved} unsaved...',
-      processingDownloadOnly: 'Post {current}/{total}: {files} HD files saved...',
+      downloadingVerify: 'Starting download of {files} HD files ({posts} posts) + verifying before unsave...',
+      downloadingFiles: 'Starting download of {files} HD files ({posts} posts) to Rusty Squirrel folder...',
+      processingPost: 'Processing post {current}/{total}...',
+      processingDownloadOnly: 'Downloading post {current}/{total}...',
+      summaryWithUnsave: 'Queued: {targetPosts} posts ({targetFiles} files) · Downloaded: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts) · Unsaved: {unsaved}/{targetPosts} posts',
+      summaryDownloadOnly: 'Queued: {targetPosts} posts ({targetFiles} files) · Downloaded: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts)',
+      logShow: 'Show Log ({count})',
+      logHide: 'Hide Log ({count})',
+      copyLog: 'Copy Log',
+      copiedLog: 'Log Copied!',
       downloadFailed: 'Download failed: {error}',
       unknownError: 'unknown error',
       unsavingStatus: '{count} files saved. Unsaving {total} posts...',
       savedAndUnsaved: 'Done! {count} files downloaded & {unsaved}/{total} posts unsaved.',
-      savedPartialUnsave: 'Finished: {count} files downloaded, {unsaved}/{total} unsaved (HTTP {status}).',
+      savedPartialUnsave: 'Finished: {count} files downloaded, {unsaved}/{total} unsaved (HTTP {status}) — open Log for details.',
       savedRateLimited: 'Paused: {count} files downloaded, {unsaved}/{total} unsaved — Instagram rate-limited unsave (HTTP 429).',
       savedDone: 'Done! {count} HD files downloaded.',
       errorOccurred: 'Something went wrong: {error}',
@@ -1296,11 +1341,47 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return (titleEl?.textContent || '').trim();
   }
 
+  function isBookmarkSvgGeometry(svg) {
+    if (!svg) return false;
+    const poly = svg.querySelector('polygon');
+    if (poly) {
+      const pts = String(poly.getAttribute('points') || '');
+      if (pts.includes('13.44') || (pts.includes('20 21') && pts.includes('4 21'))) {
+        return true;
+      }
+    }
+    const pathEl = svg.querySelector('path');
+    if (pathEl) {
+      const d = String(pathEl.getAttribute('d') || '');
+      if (
+        d.startsWith('M20 22') ||
+        d.includes('14.815') ||
+        d.includes('14.82') ||
+        d.includes('13.44') ||
+        (d.includes('20 21') && d.includes('4 21'))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasBookmarkLabel(svg) {
+    const label = getSvgAccessibleLabel(svg).toLowerCase();
+    return /^(remove|hapus|unsave|unsaved|save|simpan|bookmark|tersimpan|hapus dari tersimpan|hapus dari yang disimpan|remove from saved|save to collection|simpan ke koleksi|batalkan simpan)$/.test(
+      label
+    );
+  }
+
   function isBookmarkSavedControl(btn) {
     const svg = btn?.querySelector?.('svg');
     if (!svg) return false;
     const label = getSvgAccessibleLabel(svg).toLowerCase();
-    if (/^(remove|hapus|unsave|unsaved|hapus dari tersimpan|remove from saved)$/.test(label)) {
+    if (
+      /^(remove|hapus|unsave|unsaved|tersimpan|hapus dari tersimpan|hapus dari yang disimpan|remove from saved|batalkan simpan)$/.test(
+        label
+      )
+    ) {
       return true;
     }
     if (/^(save|simpan|save to collection|simpan ke koleksi)$/.test(label)) {
@@ -1314,32 +1395,101 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
-  function findBookmarkButtonInDialog(dialog) {
+  function describeSvgControl(btn) {
+    const svg = btn?.querySelector?.('svg');
+    const label = getSvgAccessibleLabel(svg) || '(no-label)';
+    const poly = svg?.querySelector('polygon');
+    const pathEl = svg?.querySelector('path');
+    const shape = poly
+      ? \`polygon(fill=\${poly.getAttribute('fill') || 'def'})\`
+      : pathEl
+      ? \`path(fill=\${pathEl.getAttribute('fill') || 'def'},d=\${String(pathEl.getAttribute('d') || '').slice(0, 14)})\`
+      : 'other';
+    const x = Math.round(btn.getBoundingClientRect().left);
+    return \`"\${label}"[\${shape}@x=\${x}]\`;
+  }
+
+  function findActivePostDialog() {
+    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+      const r = d.getBoundingClientRect();
+      return r.width >= 300 && r.height >= 260;
+    });
+    if (dialogs.length === 0) return null;
+    // Pick the topmost/latest large modal dialog
+    return dialogs[dialogs.length - 1];
+  }
+
+  // Locates ONLY the exact 4-icon Action Bar <section> (Like / Comment / Share / Bookmark)
+  // and never picks outer wrapper <section>s or the bottom comment/emoji form.
+  function findBookmarkButtonInDialog(dialog, shouldLog = false) {
     if (!dialog) return null;
-    // 1. Direct match by accessible SVG label (English: Remove/Save, Indonesian: Hapus/Simpan)
-    const allBtns = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter(
-      (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg')
-    );
-    for (const btn of allBtns) {
-      const label = getSvgAccessibleLabel(btn.querySelector('svg')).toLowerCase();
-      if (/^(remove|hapus|unsave|save|simpan)$/.test(label)) {
-        return btn;
-      }
-    }
-    // 2. Action-bar structural match: last SVG button inside the post action <section> (>=3 SVGs)
-    const sections = Array.from(dialog.querySelectorAll('section'));
-    const actionSection = sections.find((sec) => sec.querySelectorAll('svg').length >= 3);
+
+    const actionNeighborRegex = /^(like|unlike|suka|batal suka|comment|komentari|komentar|share|share post|bagikan|bagikan postingan)$/i;
+
+    // 1. Find innermost <section> that has 3..9 SVGs, NO <form>/<textarea>, and contains Like/Comment/Share or Bookmark SVG
+    const candidateSections = Array.from(dialog.querySelectorAll('section'))
+      .filter((sec) => {
+        if (sec.querySelector('form, textarea')) return false;
+        const svgs = Array.from(sec.querySelectorAll('svg'));
+        if (svgs.length < 3 || svgs.length > 9) return false;
+        return svgs.some(
+          (svg) => actionNeighborRegex.test(getSvgAccessibleLabel(svg)) || isBookmarkSvgGeometry(svg)
+        );
+      })
+      .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length);
+
+    const actionSection = candidateSections[0] || null;
     if (actionSection) {
       const controls = Array.from(actionSection.querySelectorAll('button, [role="button"]')).filter(
-        (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg')
+        (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg') && b.getBoundingClientRect().width > 0
       );
-      if (controls.length > 0) return controls[controls.length - 1];
+
+      if (shouldLog) {
+        addDiagLog(
+          'UNSAVE:DOM',
+          \`ActionSection found (candidates=\${candidateSections.length}, controls=\${controls.length}): \${controls.map(describeSvgControl).join(' | ')}\`
+        );
+      }
+
+      // Priority A: unmistakable Instagram Bookmark ribbon geometry
+      const byGeom = controls.find((b) => isBookmarkSvgGeometry(b.querySelector('svg')));
+      if (byGeom) return byGeom;
+
+      // Priority B: explicit Bookmark aria-label inside the Action Bar
+      const byLabel = controls.find((b) => hasBookmarkLabel(b.querySelector('svg')));
+      if (byLabel) return byLabel;
+
+      // Priority C: rightmost icon inside the exact 4-icon Action Bar row (where Instagram always places Bookmark)
+      if (controls.length >= 3) {
+        const sortedByRight = [...controls].sort(
+          (a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right
+        );
+        return sortedByRight[0];
+      }
     }
-    return null;
+
+    // 2. Fallback across dialog ONLY if unmistakable Bookmark SVG geometry is found (never guesses random buttons!)
+    const dialogBtns = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter(
+      (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg') && !b.closest('form')
+    );
+    const geomMatch = dialogBtns.find((b) => isBookmarkSvgGeometry(b.querySelector('svg')));
+    if (shouldLog) {
+      addDiagLog(
+        'UNSAVE:DOM',
+        \`Fallback dialog scan (actionSection=\${Boolean(actionSection)}, totalBtns=\${dialogBtns.length}, geomMatch=\${geomMatch ? describeSvgControl(geomMatch) : 'none'})\`
+      );
+      if (!geomMatch) {
+        addDiagLog(
+          'UNSAVE:DOM',
+          \`Dialog sample btns: \${dialogBtns.slice(0, 12).map(describeSvgControl).join(' | ')}\`
+        );
+      }
+    }
+    return geomMatch || null;
   }
 
   async function closeNativePostModal(startedUrl) {
-    const dialog = document.querySelector('div[role="dialog"]');
+    const dialog = findActivePostDialog();
     if (!dialog) return;
     const closeSvg = Array.from(document.querySelectorAll('svg[aria-label]')).find((svg) => {
       const l = (svg.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -1355,7 +1505,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     for (let i = 0; i < 12; i++) {
       await sleep(100);
-      if (!document.querySelector('div[role="dialog"]')) return;
+      if (!findActivePostDialog()) return;
     }
     if (startedUrl && window.location.href !== startedUrl) {
       window.history.back();
@@ -1382,30 +1532,50 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const tileLink = Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')).find(
       (a) => a.href.includes(\`/\${safePrefix}\`)
     );
-    if (!tileLink) return false;
+    if (!tileLink) {
+      addDiagLog('UNSAVE:DOM', \`Tile link not in DOM for sc=\${safePrefix}\`);
+      return false;
+    }
 
     const startedUrl = window.location.href;
     const savedScrollY = window.scrollY;
+    addDiagLog('UNSAVE:DOM', \`Opening native modal for sc=\${safePrefix}\`);
     tileLink.click();
 
+    let dialog = null;
     let bookmarkBtn = null;
-    for (let attempt = 0; attempt < 26; attempt++) {
+    for (let attempt = 0; attempt < 28; attempt++) {
       await sleep(125);
-      const dialog = document.querySelector('div[role="dialog"]');
+      dialog = findActivePostDialog();
       if (dialog) {
-        bookmarkBtn = findBookmarkButtonInDialog(dialog);
+        bookmarkBtn = findBookmarkButtonInDialog(dialog, false);
         if (bookmarkBtn) break;
       }
     }
 
+    if (!dialog) {
+      addDiagLog('UNSAVE:DOM', \`Modal dialog did not appear for sc=\${safePrefix}\`);
+      return false;
+    }
+
+    // Log exact Action Bar contents once modal is loaded
+    bookmarkBtn = findBookmarkButtonInDialog(dialog, true);
+
     if (!bookmarkBtn) {
+      addDiagLog('UNSAVE:DOM', \`No safe Bookmark button found in modal for sc=\${safePrefix} — aborted click safely\`);
       await closeNativePostModal(startedUrl);
       window.scrollTo(0, savedScrollY);
       return false;
     }
 
+    const savedBefore = isBookmarkSavedControl(bookmarkBtn);
+    addDiagLog(
+      'UNSAVE:DOM',
+      \`Picked Bookmark \${describeSvgControl(bookmarkBtn)} savedBefore=\${savedBefore}\`
+    );
+
     // If already unsaved, count as success without accidentally re-saving it
-    if (!isBookmarkSavedControl(bookmarkBtn)) {
+    if (!savedBefore) {
       await closeNativePostModal(startedUrl);
       window.scrollTo(0, savedScrollY);
       return true;
@@ -1414,14 +1584,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     bookmarkBtn.click();
 
     let verifiedUnsaved = false;
-    for (let check = 0; check < 18; check++) {
-      await sleep(125);
-      const dialog = document.querySelector('div[role="dialog"]');
-      const currentBtn = findBookmarkButtonInDialog(dialog) || bookmarkBtn;
+    for (let check = 0; check < 20; check++) {
+      await sleep(140);
+      const activeDialog = findActivePostDialog();
+      const currentBtn = findBookmarkButtonInDialog(activeDialog, false) || bookmarkBtn;
       if (!isBookmarkSavedControl(currentBtn)) {
         verifiedUnsaved = true;
+        addDiagLog(
+          'UNSAVE:DOM',
+          \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms)\`
+        );
         break;
       }
+    }
+
+    if (!verifiedUnsaved) {
+      const activeDialog = findActivePostDialog();
+      const afterBtn = findBookmarkButtonInDialog(activeDialog, false) || bookmarkBtn;
+      addDiagLog(
+        'UNSAVE:DOM',
+        \`Bookmark did NOT flip after click -> after=\${describeSvgControl(afterBtn)} savedAfter=\${isBookmarkSavedControl(afterBtn)}\`
+      );
     }
 
     await closeNativePostModal(startedUrl);
@@ -1445,6 +1628,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           };
 
     if (!info.mediaId && !info.shortcode) {
+      addDiagLog('UNSAVE', 'Skipped: empty mediaId & shortcode');
       return { ok: false, method: 'none', lastStatus: 0, rateLimited: false };
     }
 
@@ -1462,6 +1646,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     let lastStatus = 0;
     for (const endpoint of endpoints) {
+      const shortPath = endpoint.replace('https://www.instagram.com', '');
       try {
         const body =
           info.collectionId && endpoint.includes('/api/v1/media/')
@@ -1474,16 +1659,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           body,
         });
         lastStatus = res.status;
+        const ct = res.headers.get('content-type') || '';
+        const text = await res.text();
+        const snippet = text.replace(/\\s+/g, ' ').trim().slice(0, 120);
+        const ok = isUnsaveApiResponseOk(res.status, ct, text);
+        addDiagLog(
+          'UNSAVE:API',
+          \`POST \${shortPath} -> HTTP \${res.status} ok=\${ok} ct="\${ct.split(';')[0]}" body="\${snippet}"\`
+        );
         if (res.status === 429) {
           return { ok: false, method: 'api', lastStatus: 429, rateLimited: true };
         }
-        const text = await res.text();
-        if (isUnsaveApiResponseOk(res.status, res.headers.get('content-type') || '', text)) {
+        if (ok) {
           markSavedTileUnsaved(info.shortcode);
           return { ok: true, method: 'api', lastStatus: res.status, rateLimited: false };
         }
-      } catch {
-        // Try next candidate endpoint
+      } catch (err) {
+        addDiagLog('UNSAVE:API', \`POST \${shortPath} -> ERR \${err?.message || 'network'}\`);
       }
     }
 
@@ -1495,8 +1687,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           markSavedTileUnsaved(info.shortcode);
           return { ok: true, method: 'dom', lastStatus: 200, rateLimited: false };
         }
-      } catch {
-        // Ignore DOM fallback errors
+      } catch (err) {
+        addDiagLog('UNSAVE:DOM', \`ERR \${err?.message || 'dom fallback failed'}\`);
       }
     }
 
@@ -2097,17 +2289,118 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
+      const summaryBar = document.createElement('div');
+      summaryBar.style.cssText =
+        'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
+
+      const statusRow = document.createElement('div');
+      statusRow.style.cssText =
+        'width:100%;display:none;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;';
+
       const statusNote = document.createElement('div');
       statusNote.style.cssText =
-        'width:100%;font-size:11px;color:#cbd5e1;line-height:1.4;display:none;padding-left:4px;';
+        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1;min-width:0;';
+
+      const logActions = document.createElement('div');
+      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;';
+
+      const toggleLogBtn = document.createElement('button');
+      toggleLogBtn.type = 'button';
+      toggleLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const copyLogBtn = document.createElement('button');
+      copyLogBtn.type = 'button';
+      copyLogBtn.textContent = t('copyLog');
+      copyLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const logBox = document.createElement('pre');
+      logBox.style.cssText =
+        'width:100%;max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;display:none;';
+
+      let logVisible = false;
+      const renderDiagLogs = (lines) => {
+        const count = lines.length;
+        logActions.style.display = count > 0 ? 'inline-flex' : 'none';
+        toggleLogBtn.textContent = logVisible
+          ? t('logHide', { count })
+          : t('logShow', { count });
+        logBox.textContent = lines.join('\\n');
+        logBox.style.display = logVisible && count > 0 ? 'block' : 'none';
+        if (logVisible) logBox.scrollTop = logBox.scrollHeight;
+      };
+      onDiagLogUpdate = renderDiagLogs;
+
+      toggleLogBtn.addEventListener('click', () => {
+        logVisible = !logVisible;
+        renderDiagLogs(diagLogs);
+      });
+
+      copyLogBtn.addEventListener('click', async () => {
+        const payload = diagLogs.join('\\n');
+        if (!payload) return;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(payload);
+          copied = true;
+        } catch {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = payload;
+            ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            ta.remove();
+          } catch {
+            copied = false;
+          }
+        }
+        if (copied) {
+          copyLogBtn.textContent = t('copiedLog');
+          setTimeout(() => {
+            copyLogBtn.textContent = t('copyLog');
+          }, 1800);
+        }
+      });
+
+      logActions.appendChild(toggleLogBtn);
+      logActions.appendChild(copyLogBtn);
+      statusRow.appendChild(statusNote);
+      statusRow.appendChild(logActions);
+
+      const setSummary = (metrics) => {
+        if (!metrics) {
+          summaryBar.style.display = 'none';
+          summaryBar.textContent = '';
+          return;
+        }
+        summaryBar.textContent = metrics.autoUnsave
+          ? t('summaryWithUnsave', {
+              targetPosts: metrics.targetPosts,
+              targetFiles: metrics.targetFiles,
+              doneFiles: metrics.doneFiles,
+              donePosts: metrics.donePosts,
+              unsaved: metrics.unsaved,
+            })
+          : t('summaryDownloadOnly', {
+              targetPosts: metrics.targetPosts,
+              targetFiles: metrics.targetFiles,
+              doneFiles: metrics.doneFiles,
+              donePosts: metrics.donePosts,
+            });
+        summaryBar.style.display = 'block';
+      };
 
       const setStatus = (msg) => {
         statusNote.textContent = msg;
-        statusNote.style.display = msg ? 'block' : 'none';
+        statusRow.style.display = msg || diagLogs.length > 0 ? 'flex' : 'none';
       };
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
+        addDiagLog('USER', 'Stop requested by user');
         setStatus(t('stopping'));
       });
 
@@ -2116,9 +2409,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const shouldUnsave = Boolean(unsaveCheck.checked);
         const span = startBtn.querySelector('span');
         stopScrollRequested = false;
+        clearDiagLogs();
+        setSummary(null);
         startBtn.disabled = true;
         stopBtn.style.display = 'inline-flex';
         if (span) span.textContent = t('scanning');
+        addDiagLog(
+          'ENV',
+          \`v1.5.2 path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+        );
         setStatus(
           maxPosts > 0
             ? t('fetchingLimit', { max: maxPosts })
@@ -2131,26 +2430,50 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const items = scanResult.items || [];
 
           if (items.length === 0) {
+            addDiagLog('SCAN', '0 saved posts found');
             setStatus(t('noSavedFound'));
           } else {
             const postGroups = groupItemsByParentPost(items);
+            const targetPosts = postGroups.length;
+            const targetFiles = items.length;
             let totalFilesSaved = 0;
+            let totalPostsSaved = 0;
             let totalUnsaved = 0;
             let totalEligibleUnsave = 0;
             let lastErrorStatus = 0;
             let hitRateLimit = false;
 
+            addDiagLog(
+              'SCAN',
+              \`Found \${targetPosts} posts (\${targetFiles} HD files), collectionId=\${savedTarget?.collectionId || 'all-posts'}\`
+            );
+
+            setSummary({
+              targetPosts,
+              targetFiles,
+              doneFiles: 0,
+              donePosts: 0,
+              unsaved: 0,
+              autoUnsave: shouldUnsave,
+            });
+
             if (span) span.textContent = t('downloading');
             setStatus(
               shouldUnsave
-                ? t('downloadingVerify', { count: items.length })
-                : t('downloadingFiles', { count: items.length })
+                ? t('downloadingVerify', { files: targetFiles, posts: targetPosts })
+                : t('downloadingFiles', { files: targetFiles, posts: targetPosts })
             );
 
             // Process post-by-post so MV3 Service Worker never times out & each post unsaves right after verification
             for (let idx = 0; idx < postGroups.length; idx++) {
               if (stopScrollRequested) break;
               const group = postGroups[idx];
+
+              setStatus(
+                shouldUnsave
+                  ? t('processingPost', { current: idx + 1, total: targetPosts })
+                  : t('processingDownloadOnly', { current: idx + 1, total: targetPosts })
+              );
 
               const dlRes = await new Promise((resolve) => {
                 chrome.runtime.sendMessage(
@@ -2169,9 +2492,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 );
               });
 
+              const postFilesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
+              const postCompleted = Boolean(
+                dlRes?.ok && (dlRes.completedParentIds || []).includes(group.parentMediaId)
+              );
+
+              addDiagLog(
+                'DL',
+                \`Post \${idx + 1}/\${targetPosts} pk=\${group.parentMediaId} sc=\${group.shortcode} slides=\${group.items.length} -> ok=\${Boolean(dlRes?.ok)} filesOk=\${postFilesOk} completedParent=\${postCompleted}\${dlRes?.error ? ' err=' + dlRes.error : ''}\`
+              );
+
               if (dlRes?.ok) {
-                totalFilesSaved += dlRes.succeededCount || 0;
-                const postCompleted = (dlRes.completedParentIds || []).includes(group.parentMediaId);
+                totalFilesSaved += postFilesOk;
+                if (postCompleted || postFilesOk > 0) totalPostsSaved++;
+
+                setSummary({
+                  targetPosts,
+                  targetFiles,
+                  doneFiles: totalFilesSaved,
+                  donePosts: totalPostsSaved,
+                  unsaved: totalUnsaved,
+                  autoUnsave: shouldUnsave,
+                });
 
                 if (shouldUnsave && postCompleted && !stopScrollRequested) {
                   totalEligibleUnsave++;
@@ -2184,8 +2526,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   });
                   if (unsaveRes.ok) {
                     totalUnsaved++;
-                  } else if (unsaveRes.lastStatus) {
-                    lastErrorStatus = unsaveRes.lastStatus;
+                    addDiagLog('UNSAVE', \`Post \${idx + 1}/\${targetPosts} SUCCESS via \${unsaveRes.method}\`);
+                  } else {
+                    if (unsaveRes.lastStatus) lastErrorStatus = unsaveRes.lastStatus;
+                    addDiagLog(
+                      'UNSAVE',
+                      \`Post \${idx + 1}/\${targetPosts} FAILED method=\${unsaveRes.method} lastHTTP=\${unsaveRes.lastStatus}\`
+                    );
                   }
                   if (unsaveRes.rateLimited) {
                     hitRateLimit = true;
@@ -2193,20 +2540,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 }
               }
 
-              setStatus(
-                shouldUnsave
-                  ? t('processingPost', {
-                      current: idx + 1,
-                      total: postGroups.length,
-                      files: totalFilesSaved,
-                      unsaved: totalUnsaved,
-                    })
-                  : t('processingDownloadOnly', {
-                      current: idx + 1,
-                      total: postGroups.length,
-                      files: totalFilesSaved,
-                    })
-              );
+              setSummary({
+                targetPosts,
+                targetFiles,
+                doneFiles: totalFilesSaved,
+                donePosts: totalPostsSaved,
+                unsaved: totalUnsaved,
+                autoUnsave: shouldUnsave,
+              });
 
               if (hitRateLimit) break;
               if (idx < postGroups.length - 1 && !stopScrollRequested) {
@@ -2220,16 +2561,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   t('savedRateLimited', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || postGroups.length,
+                    total: totalEligibleUnsave || targetPosts,
                   })
                 );
-              } else if (totalUnsaved < totalEligibleUnsave && lastErrorStatus) {
+              } else if (totalUnsaved < totalEligibleUnsave) {
                 setStatus(
                   t('savedPartialUnsave', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave,
-                    status: lastErrorStatus,
+                    status: lastErrorStatus || 'DOM',
                   })
                 );
               } else {
@@ -2237,7 +2578,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   t('savedAndUnsaved', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || postGroups.length,
+                    total: totalEligibleUnsave || targetPosts,
                   })
                 );
               }
@@ -2246,6 +2587,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             }
           }
         } catch (err) {
+          addDiagLog('ERR', err?.message || String(err));
           setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           startBtn.disabled = false;
@@ -2258,7 +2600,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(unsaveLabel);
       dock.appendChild(startBtn);
       dock.appendChild(stopBtn);
-      dock.appendChild(statusNote);
+      dock.appendChild(summaryBar);
+      dock.appendChild(statusRow);
+      dock.appendChild(logBox);
     } else if (mode === 'story') {
       const singleBtn = makeDockBtn(t('downloadThisSlide'), true);
       const allBtn = makeDockBtn(t('allSlides'), false);

@@ -22,6 +22,7 @@ import privateStudioImg from '../assets/images/ig_private_studio_1796999338592.j
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 import {
   buildAutoSavePath,
+  formatSavedBatchSummary,
   type AppLanguage,
   type FolderSettings,
   type InstagramMediaItem,
@@ -200,7 +201,7 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
         'Klik Unduh Tersimpan. Ekstensi memproses per postingan dan baru meng-unsave setelah semua slide selesai diunduh (dengan jalur cadangan tombol Bookmark asli).',
       ],
       localNote:
-        'Memakai verifikasi selesai per postingan, jeda aman 700ms, serta dukungan API + fallback klik Bookmark asli Instagram.',
+        'Dilengkapi ringkasan live (Akan diunduh, Terunduh, Ter-unsave), tombol Lihat/Salin Log diagnostik, jeda aman 700ms, serta dukungan API + fallback klik Bookmark asli Instagram.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
@@ -292,7 +293,7 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
         'Click Download Saved. Posts are processed one by one and unsaved only after every slide finishes downloading (with automatic native Bookmark fallback).',
       ],
       localNote:
-        'Per-post download verification, 700ms pacing, and 3-layer API + native Bookmark fallback keep auto-unsave reliable and rate-limit safe.',
+        'Includes live Queued/Downloaded/Unsaved counters, a copyable diagnostic log viewer, 700ms pacing, and 3-layer API + native Bookmark fallback.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
@@ -385,7 +386,9 @@ export function ExtensionGuideView({
   const [savedLimit, setSavedLimit] = useState<number>(4);
   const [savedAutoUnsave, setSavedAutoUnsave] = useState<boolean>(true);
   const [unsavedIds, setUnsavedIds] = useState<string[]>([]);
+  const [savedCompletedCount, setSavedCompletedCount] = useState<number>(0);
   const [savedStatus, setSavedStatus] = useState<string>('');
+  const [showSavedLogDemo, setShowSavedLogDemo] = useState<boolean>(false);
   const [lastReceipt, setLastReceipt] = useState<string>('');
 
   const iconPreviewUrl = useMemo(() => pngBytesToDataUrl(generateExtensionPngIcon(128)), []);
@@ -465,30 +468,50 @@ export function ExtensionGuideView({
     setTimeout(() => setReelFeedback(''), 2400);
   };
 
+  const savedTargetPosts =
+    savedLimit === 0 ? savedGridItems.length : Math.min(savedLimit, savedGridItems.length);
+  const savedTargetFiles = savedTargetPosts + Math.min(2, savedTargetPosts);
+  const savedDoneFiles =
+    savedCompletedCount === 0
+      ? 0
+      : savedCompletedCount + Math.min(2, savedCompletedCount);
+  const savedBatchSummary = formatSavedBatchSummary(
+    {
+      targetPosts: savedTargetPosts,
+      targetFiles: savedTargetFiles,
+      downloadedPosts: savedCompletedCount,
+      downloadedFiles: savedDoneFiles,
+      unsavedPosts: unsavedIds.length,
+      autoUnsave: savedAutoUnsave,
+    },
+    language
+  );
+
   const handleTriggerSavedDemo = () => {
-    const count =
-      savedLimit === 0 ? savedGridItems.length : Math.min(savedLimit, savedGridItems.length);
+    const count = savedTargetPosts;
+    const filesCount = savedTargetFiles;
     const picked = savedGridItems.slice(0, count).map((item) => item.id);
+    setSavedCompletedCount(count);
     if (savedAutoUnsave) {
       setUnsavedIds(picked);
       setSavedStatus(
         isEn
-          ? `Done! ${count} HD files downloaded & ${count}/${count} posts auto-unsaved.`
-          : `Selesai! ${count} file HD diunduh & ${count}/${count} postingan di-unsave otomatis.`
+          ? `Done! ${filesCount} HD files downloaded & ${count}/${count} posts auto-unsaved.`
+          : `Selesai! ${filesCount} file HD diunduh & ${count}/${count} postingan di-unsave otomatis.`
       );
     } else {
       setUnsavedIds([]);
       setSavedStatus(
         isEn
-          ? `Done! ${count} HD files downloaded (bookmarks preserved).`
-          : `Selesai! ${count} file HD diunduh (bookmark tetap dipertahankan).`
+          ? `Done! ${filesCount} HD files downloaded (bookmarks preserved).`
+          : `Selesai! ${filesCount} file HD diunduh (bookmark tetap dipertahankan).`
       );
     }
     const path = `Downloads/${buildAutoSavePath(SAMPLE_ITEMS.saved, settings)}`;
     setLastReceipt(
       isEn
-        ? `Simulated Saved batch (${count} posts) -> ${path}`
-        : `Simulasi batch Tersimpan (${count} post) -> ${path}`
+        ? `Simulated Saved batch (${count} posts, ${filesCount} files) -> ${path}`
+        : `Simulasi batch Tersimpan (${count} post, ${filesCount} file) -> ${path}`
     );
   };
 
@@ -510,7 +533,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.5.1</span>
+              <span>v1.5.2</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -945,11 +968,40 @@ export function ExtensionGuideView({
                         <Download className="w-3.5 h-3.5" />
                         <span>{isEn ? 'Download Saved' : 'Unduh Tersimpan'}</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSavedLogDemo((prev) => !prev)}
+                        className="h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        {showSavedLogDemo
+                          ? isEn
+                            ? 'Hide Log (3)'
+                            : 'Tutup Log (3)'
+                          : isEn
+                          ? 'Show Log (3)'
+                          : 'Lihat Log (3)'}
+                      </button>
                     </div>
+
+                    <div
+                      data-testid="saved-batch-summary"
+                      className="text-[11px] font-mono text-slate-200/95 bg-white/[0.06] border border-white/10 rounded-xl px-2.5 py-1.5 leading-snug"
+                    >
+                      {savedBatchSummary}
+                    </div>
+
                     {savedStatus && (
                       <div className="text-[11px] text-emerald-300 leading-snug">
                         {savedStatus}
                       </div>
+                    )}
+
+                    {showSavedLogDemo && (
+                      <pre className="text-[10px] font-mono text-slate-300 bg-black/55 border border-white/10 rounded-xl p-2 overflow-x-auto leading-relaxed">
+{`[SCAN] Queued ${savedTargetPosts} posts (${savedTargetFiles} HD files)
+[DL] Post 1/${savedTargetPosts} verified complete -> Downloads/${settings.baseFolder || 'Rusty Squirrel'}/
+[UNSAVE:DOM] Action bar matched Bookmark ribbon -> unsaved (removed=true)`}
+                      </pre>
                     )}
                   </div>
 
@@ -962,6 +1014,7 @@ export function ExtensionGuideView({
                         type="button"
                         onClick={() => {
                           setUnsavedIds([]);
+                          setSavedCompletedCount(0);
                           setSavedStatus('');
                         }}
                         className="text-[#E1306C] hover:underline cursor-pointer"

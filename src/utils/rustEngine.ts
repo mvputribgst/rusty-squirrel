@@ -539,3 +539,35 @@ export function computeFloatingDockPlacement(
   return { anchor: 'top-right', top: '16px', right: '20px' };
 }
 
+export interface SavedBatchProgressMetrics {
+  targetPosts: number;
+  targetFiles: number;
+  downloadedPosts: number;
+  downloadedFiles: number;
+  unsavedPosts: number;
+  autoUnsave: boolean;
+}
+
+/**
+ * Mirrors content.js::formatSavedBatchSummary.
+ * Formats the persistent Saved Posts progress summary showing queued, downloaded,
+ * and unsaved counts so users always see clear real-time progress.
+ */
+export function formatSavedBatchSummary(
+  metrics: SavedBatchProgressMetrics,
+  lang: AppLanguage = 'id'
+): string {
+  const isEn = lang === 'en';
+  if (isEn) {
+    const base = `Queued: ${metrics.targetPosts} posts (${metrics.targetFiles} files) · Downloaded: ${metrics.downloadedFiles}/${metrics.targetFiles} files (${metrics.downloadedPosts}/${metrics.targetPosts} posts)`;
+    return metrics.autoUnsave
+      ? `${base} · Unsaved: ${metrics.unsavedPosts}/${metrics.targetPosts} posts`
+      : base;
+  }
+  const base = `Akan diunduh: ${metrics.targetPosts} post (${metrics.targetFiles} file) · Terunduh: ${metrics.downloadedFiles}/${metrics.targetFiles} file (${metrics.downloadedPosts}/${metrics.targetPosts} post)`;
+  return metrics.autoUnsave
+    ? `${base} · Ter-unsave: ${metrics.unsavedPosts}/${metrics.targetPosts} post`
+    : base;
+}
+
+

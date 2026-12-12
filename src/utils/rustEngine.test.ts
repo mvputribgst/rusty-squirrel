@@ -12,6 +12,7 @@ import {
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  formatSavedBatchSummary,
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
   pickMostVisibleMediaIndex,
@@ -381,10 +382,70 @@ test('groupMediaItemsByParentPost, isUnsaveApiResponseOk, and computeFloatingDoc
   });
 });
 
-test('extension generator v1.5.1 emits 3-layer auto-unsave, draggable top-right dock, bilingual UI, and valid JS', () => {
+test('formatSavedBatchSummary renders Indonesian and English progress metrics accurately', () => {
+  const idWithUnsave = formatSavedBatchSummary(
+    {
+      targetPosts: 10,
+      targetFiles: 14,
+      downloadedPosts: 4,
+      downloadedFiles: 6,
+      unsavedPosts: 3,
+      autoUnsave: true,
+    },
+    'id'
+  );
+  assert.equal(
+    idWithUnsave,
+    'Akan diunduh: 10 post (14 file) · Terunduh: 6/14 file (4/10 post) · Ter-unsave: 3/10 post'
+  );
+
+  const idNoUnsave = formatSavedBatchSummary(
+    {
+      targetPosts: 5,
+      targetFiles: 5,
+      downloadedPosts: 5,
+      downloadedFiles: 5,
+      unsavedPosts: 0,
+      autoUnsave: false,
+    },
+    'id'
+  );
+  assert.equal(idNoUnsave, 'Akan diunduh: 5 post (5 file) · Terunduh: 5/5 file (5/5 post)');
+
+  const enWithUnsave = formatSavedBatchSummary(
+    {
+      targetPosts: 8,
+      targetFiles: 12,
+      downloadedPosts: 2,
+      downloadedFiles: 3,
+      unsavedPosts: 2,
+      autoUnsave: true,
+    },
+    'en'
+  );
+  assert.equal(
+    enWithUnsave,
+    'Queued: 8 posts (12 files) · Downloaded: 3/12 files (2/8 posts) · Unsaved: 2/8 posts'
+  );
+
+  const enNoUnsave = formatSavedBatchSummary(
+    {
+      targetPosts: 3,
+      targetFiles: 4,
+      downloadedPosts: 0,
+      downloadedFiles: 0,
+      unsavedPosts: 0,
+      autoUnsave: false,
+    },
+    'en'
+  );
+  assert.equal(enNoUnsave, 'Queued: 3 posts (4 files) · Downloaded: 0/4 files (0/3 posts)');
+});
+
+test('extension generator v1.5.2 emits safe modal bookmark targeting, progress counters, copyable diagnostic log, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.5.1');
+  assert.equal(manifest.version, '1.5.2');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -416,6 +477,11 @@ test('extension generator v1.5.1 emits 3-layer auto-unsave, draggable top-right 
   assert.ok(contentJs.includes('computeFloatingDockPlacement'));
   assert.ok(contentJs.includes('createDragHandle'));
   assert.ok(contentJs.includes('groupItemsByParentPost'));
+  assert.ok(contentJs.includes('addDiagLog'));
+  assert.ok(contentJs.includes('isBookmarkSvgGeometry'));
+  assert.ok(contentJs.includes('findActivePostDialog'));
+  assert.ok(contentJs.includes('summaryWithUnsave'));
+  assert.ok(contentJs.includes('copyLog'));
 
   for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(

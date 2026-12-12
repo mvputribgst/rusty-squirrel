@@ -46,12 +46,12 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3">
-      <div className="max-w-[1140px] mx-auto liquid-glass rounded-2xl h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-8">
+      <div className="max-w-[1140px] mx-auto liquid-glass rounded-2xl h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4 xl:gap-6 min-w-0">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => onSelectTab('guide')}
-          className="inline-flex items-center gap-2 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C] rounded-lg"
+          className="inline-flex items-center gap-2 text-left whitespace-nowrap shrink-0 min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C] rounded-lg"
         >
           <img
             src={brandIconUrl}
@@ -60,15 +60,15 @@ export function TopBar({
             height={28}
             className="w-7 h-7 rounded-[9px] shrink-0"
           />
-          <span className="font-display text-[15px] sm:text-[16px] font-bold tracking-tight text-slate-900 dark:text-white">
+          <span className="font-display text-[14px] sm:text-[16px] font-bold tracking-tight text-slate-900 dark:text-white">
             Rusty Squirrel
           </span>
         </button>
 
-        {/* Zone 2: Clean Single-Line Navigation Links */}
+        {/* Zone 2: Clean Single-Line Navigation Links (lg+ so 768px-1023px never clips CTA) */}
         <nav
           aria-label={isEn ? 'Main navigation' : 'Navigasi utama'}
-          className="hidden md:flex items-center gap-6"
+          className="hidden lg:flex items-center gap-4 xl:gap-6 min-w-0"
         >
           {navLinks.map((item) => {
             const active = activeTab === item.id;
@@ -128,9 +128,9 @@ export function TopBar({
           <button
             type="button"
             onClick={onDownloadExtension}
-            className="ig-primary-btn h-8 sm:h-9 px-2.5 sm:px-4 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+            className="ig-primary-btn h-8 sm:h-9 px-2.5 sm:px-3.5 lg:px-4 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5 shrink-0" />
             {isEn ? (
               <span>
                 Get<span className="hidden sm:inline"> Extension</span>
@@ -155,18 +155,18 @@ export function TopBar({
                 : 'Buka menu navigasi'
             }
             aria-expanded={mobileMenuOpen}
-            className="md:hidden w-8 h-8 rounded-full liquid-glass-control inline-flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
+            className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full liquid-glass-control inline-flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
           >
             {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Liquid Glass Menu Sheet */}
+      {/* Compact / Tablet / Mobile Liquid Glass Menu Sheet */}
       {mobileMenuOpen && (
         <nav
           aria-label={isEn ? 'Mobile navigation' : 'Navigasi mobile'}
-          className="md:hidden max-w-[1140px] mx-auto mt-2 liquid-glass-strong rounded-2xl p-2 flex flex-col gap-1"
+          className="lg:hidden max-w-[1140px] mx-auto mt-2 liquid-glass-strong rounded-2xl p-2 flex flex-col gap-1"
         >
           {navLinks.map((item) => {
             const active = activeTab === item.id;
