@@ -38,7 +38,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.5.0',
+      version: '1.5.1',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings page, post limit & verified auto-unsave. Rust/WASM core, zero external servers.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
@@ -509,7 +509,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function waitForDownloadComplete(downloadId, timeoutMs = 25000) {
+function waitForDownloadComplete(downloadId, timeoutMs = 30000) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok) => {
@@ -517,7 +517,15 @@ function waitForDownloadComplete(downloadId, timeoutMs = 25000) {
       settled = true;
       chrome.downloads.onChanged.removeListener(onChanged);
       clearTimeout(timer);
+      clearInterval(poller);
       resolve(ok);
+    };
+    const checkState = () => {
+      chrome.downloads.search({ id: downloadId }, (found) => {
+        const state = found?.[0]?.state;
+        if (state === 'complete') finish(true);
+        else if (state === 'interrupted') finish(false);
+      });
     };
     const onChanged = (delta) => {
       if (delta.id !== downloadId || !delta.state) return;
@@ -525,12 +533,9 @@ function waitForDownloadComplete(downloadId, timeoutMs = 25000) {
       else if (delta.state.current === 'interrupted') finish(false);
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
+    const poller = setInterval(checkState, 500);
     chrome.downloads.onChanged.addListener(onChanged);
-    chrome.downloads.search({ id: downloadId }, (found) => {
-      const state = found?.[0]?.state;
-      if (state === 'complete') finish(true);
-      else if (state === 'interrupted') finish(false);
-    });
+    checkState();
   });
 }
 
@@ -601,16 +606,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.5 — Runs 100% locally inside your instagram.com tab.
+  const contentJs = `// Rusty Squirrel Content Script v1.5.1 — Runs 100% locally inside your instagram.com tab.
 // Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
 // (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
-// Saved Posts (/saved/all-posts/ + verified auto-unsave), and bilingual ID/EN floating docks.
+// Saved Posts (/saved/all-posts/ + 3-layer verified auto-unsave), and draggable non-overlapping ID/EN docks.
 
 (() => {
   const IG_APP_ID = '936619743392459';
+  const IG_ASBD_ID = '129477';
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const BTN_ATTR = 'data-rusty-squirrel-injected';
   const DOCK_ID = 'rusty-squirrel-story-dock';
+  const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v2_';
   const userIdCache = new Map();
   let stopScrollRequested = false;
   let activeLang = '${lang}';
@@ -618,6 +625,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const EXT_I18N = {
     id: {
       postBtnTitle: 'Unduh HD dengan Rusty Squirrel',
+      dragDockTitle: 'Tahan & geser posisi dock',
       loading: 'Memuat...',
       loadingHd: 'Memuat HD...',
       saved: 'Tersimpan',
@@ -639,10 +647,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       noSavedFound: 'Tidak ada postingan tersimpan yang berhasil dimuat.',
       downloadingVerify: 'Mengunduh {count} file HD & memverifikasi sebelum unsave...',
       downloadingFiles: 'Mengunduh {count} file HD ke folder Rusty Squirrel...',
+      processingPost: 'Post {current}/{total}: {files} file tersimpan · {unsaved} di-unsave...',
+      processingDownloadOnly: 'Post {current}/{total}: {files} file HD tersimpan...',
       downloadFailed: 'Gagal mengunduh: {error}',
       unknownError: 'kesalahan tidak diketahui',
       unsavingStatus: '{count} file tersimpan. Meng-unsave {total} postingan...',
       savedAndUnsaved: 'Selesai! {count} file diunduh & {unsaved}/{total} postingan di-unsave.',
+      savedPartialUnsave: 'Selesai: {count} file diunduh, {unsaved}/{total} di-unsave (HTTP {status}).',
+      savedRateLimited: 'Dihentikan sementara: {count} file diunduh, {unsaved}/{total} di-unsave — Instagram membatasi permintaan (HTTP 429).',
       savedDone: 'Selesai! {count} file HD berhasil diunduh.',
       errorOccurred: 'Terjadi kendala: {error}',
       downloadThisSlide: 'Unduh Slide Ini',
@@ -651,6 +663,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     },
     en: {
       postBtnTitle: 'Download HD with Rusty Squirrel',
+      dragDockTitle: 'Drag to reposition dock',
       loading: 'Loading...',
       loadingHd: 'Loading HD...',
       saved: 'Saved',
@@ -672,10 +685,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       noSavedFound: 'No saved posts could be loaded.',
       downloadingVerify: 'Downloading {count} HD files & verifying before unsave...',
       downloadingFiles: 'Downloading {count} HD files to Rusty Squirrel folder...',
+      processingPost: 'Post {current}/{total}: {files} files saved · {unsaved} unsaved...',
+      processingDownloadOnly: 'Post {current}/{total}: {files} HD files saved...',
       downloadFailed: 'Download failed: {error}',
       unknownError: 'unknown error',
       unsavingStatus: '{count} files saved. Unsaving {total} posts...',
       savedAndUnsaved: 'Done! {count} files downloaded & {unsaved}/{total} posts unsaved.',
+      savedPartialUnsave: 'Finished: {count} files downloaded, {unsaved}/{total} unsaved (HTTP {status}).',
+      savedRateLimited: 'Paused: {count} files downloaded, {unsaved}/{total} unsaved — Instagram rate-limited unsave (HTTP 429).',
       savedDone: 'Done! {count} HD files downloaded.',
       errorOccurred: 'Something went wrong: {error}',
       downloadThisSlide: 'Download This Slide',
@@ -721,15 +738,68 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function getCsrfToken() {
-    return document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';
+    const fromCookie = document.cookie.match(/(?:^|;\\s*)csrftoken=([^;]+)/)?.[1];
+    if (fromCookie) return decodeURIComponent(fromCookie);
+    try {
+      for (const script of document.querySelectorAll('script')) {
+        const txt = script.textContent || '';
+        const match = txt.match(/"csrf_token"\\s*:\\s*"([^"]+)"/);
+        if (match?.[1]) return match[1];
+      }
+    } catch {
+      // Ignore DOM scan failures
+    }
+    return '';
+  }
+
+  function getWwwClaim() {
+    try {
+      return (
+        window.sessionStorage?.getItem('www-claim-v2') ||
+        window.localStorage?.getItem('www-claim-v2') ||
+        '0'
+      );
+    } catch {
+      return '0';
+    }
+  }
+
+  let cachedRolloutHash = '';
+  function getRolloutHash() {
+    if (cachedRolloutHash) return cachedRolloutHash;
+    try {
+      for (const script of document.querySelectorAll('script')) {
+        const txt = script.textContent || '';
+        const m = txt.match(/"rollout_hash"\\s*:\\s*"([^"]+)"/) || txt.match(/"rev"\\s*:\\s*(\\d+)/);
+        if (m?.[1]) {
+          cachedRolloutHash = m[1];
+          return cachedRolloutHash;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return '';
   }
 
   function igHeaders() {
     return {
       'x-ig-app-id': IG_APP_ID,
       'x-csrftoken': getCsrfToken(),
+      'x-ig-www-claim': getWwwClaim(),
       'x-requested-with': 'XMLHttpRequest',
     };
+  }
+
+  function igPostHeaders() {
+    const headers = {
+      ...igHeaders(),
+      'x-asbd-id': IG_ASBD_ID,
+      'content-type': 'application/x-www-form-urlencoded',
+    };
+    const ajaxHash = getRolloutHash();
+    if (ajaxHash) headers['x-instagram-ajax'] = ajaxHash;
+    return headers;
   }
 
   // Dekode shortcode publik (11 karakter) & privat (38-39 karakter -> selalu potong 11 karakter awal)
@@ -785,6 +855,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         id: \`\${m.pk || m.id || shortcode}_\${i + 1}\`,
         pk: String(m.pk || itemPk || ''),
         parentMediaId: itemPk,
+        fullMediaId: String(item.id || itemPk || ''),
         shortcode,
         slideIndex: mediaNodes.length > 1 ? i + 1 : 0,
         username,
@@ -1178,56 +1249,313 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, 'saved');
   }
 
-  async function unsaveSinglePost(mediaId) {
-    if (!mediaId) return false;
-    const endpoints = [
-      \`https://www.instagram.com/api/v1/web/save/\${encodeURIComponent(mediaId)}/unsave/\`,
-      \`https://www.instagram.com/web/save/\${encodeURIComponent(mediaId)}/unsave/\`,
-    ];
-    for (const endpoint of endpoints) {
-      try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            ...igHeaders(),
-            'content-type': 'application/x-www-form-urlencoded',
-          },
-          body: '',
+  function groupItemsByParentPost(items) {
+    const map = new Map();
+    for (const item of items || []) {
+      const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
+      if (!pid) continue;
+      const existing = map.get(pid);
+      if (existing) {
+        existing.items.push(item);
+        if (!existing.shortcode && item.shortcode) existing.shortcode = item.shortcode;
+        if (!existing.fullMediaId && item.fullMediaId) existing.fullMediaId = item.fullMediaId;
+      } else {
+        map.set(pid, {
+          parentMediaId: pid,
+          fullMediaId: String(item.fullMediaId || pid),
+          shortcode: String(item.shortcode || ''),
+          items: [item],
         });
-        if (res.ok) return true;
-        if (res.status !== 404) return false;
-      } catch {
-        // Coba endpoint cadangan
       }
     }
+    return Array.from(map.values());
+  }
+
+  function isUnsaveApiResponseOk(status, contentType, bodyText) {
+    if (status < 200 || status >= 300) return false;
+    if (String(contentType || '').toLowerCase().includes('text/html')) return false;
+    const trimmed = String(bodyText || '').trim();
+    if (!trimmed) return true;
+    if (trimmed.startsWith('<')) return false;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed?.status === 'ok') return true;
+      if (parsed?.status === 'fail') return false;
+      if (Array.isArray(parsed?.errors) && parsed.errors.length > 0) return false;
+      return Boolean(parsed?.data);
+    } catch {
+      return false;
+    }
+  }
+
+  function getSvgAccessibleLabel(svg) {
+    if (!svg) return '';
+    const direct = svg.getAttribute('aria-label') || '';
+    if (direct) return direct.trim();
+    const titleEl = svg.querySelector('title');
+    return (titleEl?.textContent || '').trim();
+  }
+
+  function isBookmarkSavedControl(btn) {
+    const svg = btn?.querySelector?.('svg');
+    if (!svg) return false;
+    const label = getSvgAccessibleLabel(svg).toLowerCase();
+    if (/^(remove|hapus|unsave|unsaved|hapus dari tersimpan|remove from saved)$/.test(label)) {
+      return true;
+    }
+    if (/^(save|simpan|save to collection|simpan ke koleksi)$/.test(label)) {
+      return false;
+    }
+    // Geometric check on Instagram Bookmark SVG: unsaved uses <polygon fill="none">, saved uses filled <path>
+    const hasHollowPolygon = Boolean(svg.querySelector('polygon[fill="none"]'));
+    if (hasHollowPolygon) return false;
+    const pathEl = svg.querySelector('path');
+    if (pathEl && pathEl.getAttribute('fill') !== 'none') return true;
     return false;
   }
 
-  async function unsaveMediaList(parentIds) {
-    const uniqueIds = [...new Set((parentIds || []).filter(Boolean))];
+  function findBookmarkButtonInDialog(dialog) {
+    if (!dialog) return null;
+    // 1. Direct match by accessible SVG label (English: Remove/Save, Indonesian: Hapus/Simpan)
+    const allBtns = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter(
+      (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg')
+    );
+    for (const btn of allBtns) {
+      const label = getSvgAccessibleLabel(btn.querySelector('svg')).toLowerCase();
+      if (/^(remove|hapus|unsave|save|simpan)$/.test(label)) {
+        return btn;
+      }
+    }
+    // 2. Action-bar structural match: last SVG button inside the post action <section> (>=3 SVGs)
+    const sections = Array.from(dialog.querySelectorAll('section'));
+    const actionSection = sections.find((sec) => sec.querySelectorAll('svg').length >= 3);
+    if (actionSection) {
+      const controls = Array.from(actionSection.querySelectorAll('button, [role="button"]')).filter(
+        (b) => !b.dataset?.rustySquirrelBtn && b.querySelector('svg')
+      );
+      if (controls.length > 0) return controls[controls.length - 1];
+    }
+    return null;
+  }
+
+  async function closeNativePostModal(startedUrl) {
+    const dialog = document.querySelector('div[role="dialog"]');
+    if (!dialog) return;
+    const closeSvg = Array.from(document.querySelectorAll('svg[aria-label]')).find((svg) => {
+      const l = (svg.getAttribute('aria-label') || '').trim().toLowerCase();
+      return l === 'close' || l === 'tutup';
+    });
+    const closeBtn = closeSvg?.closest('button, [role="button"]');
+    if (closeBtn) {
+      closeBtn.click();
+    } else {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
+      );
+    }
+    for (let i = 0; i < 12; i++) {
+      await sleep(100);
+      if (!document.querySelector('div[role="dialog"]')) return;
+    }
+    if (startedUrl && window.location.href !== startedUrl) {
+      window.history.back();
+      await sleep(300);
+    }
+  }
+
+  function markSavedTileUnsaved(shortcode) {
+    if (!shortcode) return;
+    const safePrefix = String(shortcode).slice(0, 11);
+    const links = Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]'));
+    for (const link of links) {
+      if (link.href.includes(\`/\${safePrefix}\`)) {
+        link.style.opacity = '0.35';
+        link.style.transition = 'opacity 0.25s ease';
+      }
+    }
+  }
+
+  // Layer 3 Fallback: triggers Instagram's own live Polaris GraphQL mutation via native post modal Bookmark click
+  async function unsaveViaNativePostModal(shortcode) {
+    if (!shortcode) return false;
+    const safePrefix = String(shortcode).slice(0, 11);
+    const tileLink = Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')).find(
+      (a) => a.href.includes(\`/\${safePrefix}\`)
+    );
+    if (!tileLink) return false;
+
+    const startedUrl = window.location.href;
+    const savedScrollY = window.scrollY;
+    tileLink.click();
+
+    let bookmarkBtn = null;
+    for (let attempt = 0; attempt < 26; attempt++) {
+      await sleep(125);
+      const dialog = document.querySelector('div[role="dialog"]');
+      if (dialog) {
+        bookmarkBtn = findBookmarkButtonInDialog(dialog);
+        if (bookmarkBtn) break;
+      }
+    }
+
+    if (!bookmarkBtn) {
+      await closeNativePostModal(startedUrl);
+      window.scrollTo(0, savedScrollY);
+      return false;
+    }
+
+    // If already unsaved, count as success without accidentally re-saving it
+    if (!isBookmarkSavedControl(bookmarkBtn)) {
+      await closeNativePostModal(startedUrl);
+      window.scrollTo(0, savedScrollY);
+      return true;
+    }
+
+    bookmarkBtn.click();
+
+    let verifiedUnsaved = false;
+    for (let check = 0; check < 18; check++) {
+      await sleep(125);
+      const dialog = document.querySelector('div[role="dialog"]');
+      const currentBtn = findBookmarkButtonInDialog(dialog) || bookmarkBtn;
+      if (!isBookmarkSavedControl(currentBtn)) {
+        verifiedUnsaved = true;
+        break;
+      }
+    }
+
+    await closeNativePostModal(startedUrl);
+    window.scrollTo(0, savedScrollY);
+    return verifiedUnsaved;
+  }
+
+  // 3-Layer Resilient Unsave:
+  // Layer 1: /api/v1/media/<id>/unsave/ (with x-ig-www-claim & x-asbd-id + JSON status === 'ok' check)
+  // Layer 2: /api/v1/web/save/<id>/unsave/ & /web/save/<id>/unsave/ (never bails early on 400/403/405)
+  // Layer 3: Native Instagram Polaris modal Bookmark click (fires IG's own live GraphQL usePolarisSaveMutation)
+  async function unsaveSinglePost(target) {
+    const info =
+      typeof target === 'string'
+        ? { mediaId: target, fullMediaId: target, shortcode: '' }
+        : {
+            mediaId: String(target?.parentMediaId || target?.mediaId || '').trim(),
+            fullMediaId: String(target?.fullMediaId || target?.parentMediaId || target?.mediaId || '').trim(),
+            shortcode: String(target?.shortcode || '').trim(),
+            collectionId: target?.collectionId || null,
+          };
+
+    if (!info.mediaId && !info.shortcode) {
+      return { ok: false, method: 'none', lastStatus: 0, rateLimited: false };
+    }
+
+    const candidateIds = [...new Set([info.mediaId, info.fullMediaId].filter(Boolean))];
+    const endpoints = [];
+    for (const cid of candidateIds) {
+      const enc = encodeURIComponent(cid);
+      endpoints.push(\`https://www.instagram.com/api/v1/media/\${enc}/unsave/\`);
+    }
+    if (info.mediaId) {
+      const encPk = encodeURIComponent(info.mediaId);
+      endpoints.push(\`https://www.instagram.com/api/v1/web/save/\${encPk}/unsave/\`);
+      endpoints.push(\`https://www.instagram.com/web/save/\${encPk}/unsave/\`);
+    }
+
+    let lastStatus = 0;
+    for (const endpoint of endpoints) {
+      try {
+        const body =
+          info.collectionId && endpoint.includes('/api/v1/media/')
+            ? \`removed_collection_ids=\${encodeURIComponent(JSON.stringify([String(info.collectionId)]))}\`
+            : '';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          headers: igPostHeaders(),
+          body,
+        });
+        lastStatus = res.status;
+        if (res.status === 429) {
+          return { ok: false, method: 'api', lastStatus: 429, rateLimited: true };
+        }
+        const text = await res.text();
+        if (isUnsaveApiResponseOk(res.status, res.headers.get('content-type') || '', text)) {
+          markSavedTileUnsaved(info.shortcode);
+          return { ok: true, method: 'api', lastStatus: res.status, rateLimited: false };
+        }
+      } catch {
+        // Try next candidate endpoint
+      }
+    }
+
+    // Layer 3: Fallback to native Polaris modal Bookmark click if REST endpoints were rejected
+    if (info.shortcode) {
+      try {
+        const domOk = await unsaveViaNativePostModal(info.shortcode);
+        if (domOk) {
+          markSavedTileUnsaved(info.shortcode);
+          return { ok: true, method: 'dom', lastStatus: 200, rateLimited: false };
+        }
+      } catch {
+        // Ignore DOM fallback errors
+      }
+    }
+
+    return { ok: false, method: 'none', lastStatus, rateLimited: false };
+  }
+
+  async function unsaveMediaList(rawTargets) {
+    const normalizedTargets = [];
+    const seen = new Set();
+    for (const entry of rawTargets || []) {
+      const obj =
+        typeof entry === 'string'
+          ? { parentMediaId: entry, fullMediaId: entry, shortcode: '' }
+          : entry;
+      const key = String(obj?.parentMediaId || obj?.mediaId || obj?.shortcode || '').trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      normalizedTargets.push(obj);
+    }
+
     let unsavedCount = 0;
+    let rateLimited = false;
+    let lastStatus = 0;
     const failedIds = [];
 
-    for (let i = 0; i < uniqueIds.length; i++) {
+    for (let i = 0; i < normalizedTargets.length; i++) {
       if (stopScrollRequested) break;
-      const pid = uniqueIds[i];
-      const ok = await unsaveSinglePost(pid);
-      if (ok) unsavedCount++;
-      else failedIds.push(pid);
+      const target = normalizedTargets[i];
+      const res = await unsaveSinglePost(target);
+      if (res.lastStatus) lastStatus = res.lastStatus;
+      if (res.ok) {
+        unsavedCount++;
+      } else {
+        failedIds.push(target.parentMediaId || target.shortcode || '');
+      }
 
       chrome.runtime.sendMessage({
         type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
         phase: 'unsave',
         processed: i + 1,
-        total: uniqueIds.length,
+        total: normalizedTargets.length,
         unsavedCount,
       });
 
-      if (i < uniqueIds.length - 1) await sleep(700);
+      if (res.rateLimited) {
+        rateLimited = true;
+        break;
+      }
+
+      if (i < normalizedTargets.length - 1) await sleep(700);
     }
 
-    return { unsavedCount, totalRequested: uniqueIds.length, failedIds };
+    return {
+      unsavedCount,
+      totalRequested: normalizedTargets.length,
+      failedIds,
+      rateLimited,
+      lastStatus,
+    };
   }
 
   function pickMostVisibleMediaIndex(boxes, viewportHeight) {
@@ -1483,6 +1811,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       window.matchMedia('(prefers-color-scheme: dark)').matches;
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.dataset.rustySquirrelBtn = '1';
     btn.title = t('postBtnTitle');
     btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
     btn.style.cssText = isDark
@@ -1593,7 +1922,110 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
   }
 
-  // Dock Liquid Glass mengambang di pojok kanan bawah untuk Story, Highlight, Reels layar penuh, & Postingan Tersimpan (/saved/)
+  function computeFloatingDockPlacement(mode, viewportWidth) {
+    if (viewportWidth < 768) {
+      return { anchor: 'bottom-bar', bottom: '68px', left: '12px', right: '12px' };
+    }
+    // Stories overlay has a top-right Close (X) button and no bottom-right Messages widget
+    if (mode === 'story') {
+      return { anchor: 'bottom-right', bottom: '20px', right: '20px' };
+    }
+    // /saved/ and /reels/ have Instagram's floating bottom-right Messages widget -> anchor top-right cleanly
+    return { anchor: 'top-right', top: '16px', right: '20px' };
+  }
+
+  function applyDockPosition(dock, mode) {
+    try {
+      const raw = window.sessionStorage?.getItem(DOCK_POS_PREFIX + mode);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (typeof saved?.left === 'number' && typeof saved?.top === 'number') {
+          const maxLeft = Math.max(8, window.innerWidth - 180);
+          const maxTop = Math.max(8, window.innerHeight - 64);
+          dock.style.left = \`\${Math.min(Math.max(8, saved.left), maxLeft)}px\`;
+          dock.style.top = \`\${Math.min(Math.max(8, saved.top), maxTop)}px\`;
+          dock.style.right = 'auto';
+          dock.style.bottom = 'auto';
+          dock.dataset.customPos = '1';
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const placement = computeFloatingDockPlacement(mode, window.innerWidth || 1280);
+    dock.dataset.customPos = '0';
+    dock.style.top = placement.top || 'auto';
+    dock.style.bottom = placement.bottom || 'auto';
+    dock.style.left = placement.left || 'auto';
+    dock.style.right = placement.right || 'auto';
+  }
+
+  function createDragHandle(dock, mode) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.title = t('dragDockTitle');
+    handle.setAttribute('aria-label', t('dragDockTitle'));
+    handle.innerHTML =
+      '<svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="2.5" r="1.2"/><circle cx="8.5" cy="2.5" r="1.2"/><circle cx="3.5" cy="7" r="1.2"/><circle cx="8.5" cy="7" r="1.2"/><circle cx="3.5" cy="11.5" r="1.2"/><circle cx="8.5" cy="11.5" r="1.2"/></svg>';
+    handle.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:28px;padding:0;border:none;border-radius:8px;background:transparent;color:rgba(248,250,252,0.52);cursor:grab;flex-shrink:0;touch-action:none;';
+
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    handle.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const rect = dock.getBoundingClientRect();
+      dragging = true;
+      offsetX = ev.clientX - rect.left;
+      offsetY = ev.clientY - rect.top;
+      handle.style.cursor = 'grabbing';
+      handle.setPointerCapture?.(ev.pointerId);
+      dock.style.left = \`\${rect.left}px\`;
+      dock.style.top = \`\${rect.top}px\`;
+      dock.style.right = 'auto';
+      dock.style.bottom = 'auto';
+      dock.dataset.customPos = '1';
+    });
+
+    handle.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      const rect = dock.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+      const nextLeft = Math.min(Math.max(8, ev.clientX - offsetX), maxLeft);
+      const nextTop = Math.min(Math.max(8, ev.clientY - offsetY), maxTop);
+      dock.style.left = \`\${nextLeft}px\`;
+      dock.style.top = \`\${nextTop}px\`;
+    });
+
+    const stopDrag = (ev) => {
+      if (!dragging) return;
+      dragging = false;
+      handle.style.cursor = 'grab';
+      handle.releasePointerCapture?.(ev.pointerId);
+      try {
+        const rect = dock.getBoundingClientRect();
+        window.sessionStorage?.setItem(
+          DOCK_POS_PREFIX + mode,
+          JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) })
+        );
+      } catch {
+        // Ignore
+      }
+    };
+
+    handle.addEventListener('pointerup', stopDrag);
+    handle.addEventListener('pointercancel', stopDrag);
+    return handle;
+  }
+
+  // Dock Liquid Glass mengambang bebas tabrakan (kanan atas pada /saved/ & /reels/ agar tidak menimpa Messages,
+  // kanan bawah pada Story/Highlight, serta bisa digeser bebas dengan drag handle)
   function syncFloatingMediaDock() {
     const href = window.location.href;
     const path = window.location.pathname;
@@ -1620,7 +2052,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     dock.dataset.mode = mode;
     dock.dataset.lang = activeLang;
     dock.style.cssText =
-      'position:fixed;right:20px;bottom:20px;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:18px;background:rgba(15,17,24,0.84);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:520px;';
+      'position:fixed;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px 8px 8px;border-radius:18px;background:rgba(15,17,24,0.88);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(540px,calc(100vw - 24px));';
+
+    applyDockPosition(dock, mode);
+    dock.appendChild(createDragHandle(dock, mode));
 
     const makeDockBtn = (text, primary) => {
       const b = document.createElement('button');
@@ -1664,7 +2099,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       const statusNote = document.createElement('div');
       statusNote.style.cssText =
-        'width:100%;font-size:11px;color:#94a3b8;line-height:1.35;display:none;';
+        'width:100%;font-size:11px;color:#cbd5e1;line-height:1.4;display:none;padding-left:4px;';
 
       const setStatus = (msg) => {
         statusNote.textContent = msg;
@@ -1680,6 +2115,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
         const shouldUnsave = Boolean(unsaveCheck.checked);
         const span = startBtn.querySelector('span');
+        stopScrollRequested = false;
         startBtn.disabled = true;
         stopBtn.style.display = 'inline-flex';
         if (span) span.textContent = t('scanning');
@@ -1697,6 +2133,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           if (items.length === 0) {
             setStatus(t('noSavedFound'));
           } else {
+            const postGroups = groupItemsByParentPost(items);
+            let totalFilesSaved = 0;
+            let totalUnsaved = 0;
+            let totalEligibleUnsave = 0;
+            let lastErrorStatus = 0;
+            let hitRateLimit = false;
+
             if (span) span.textContent = t('downloading');
             setStatus(
               shouldUnsave
@@ -1704,37 +2147,102 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 : t('downloadingFiles', { count: items.length })
             );
 
-            const dlRes = await new Promise((resolve) => {
-              chrome.runtime.sendMessage(
-                {
-                  type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                  items,
-                  options: { verifyCompletion: shouldUnsave },
-                },
-                (response) => resolve(response)
-              );
-            });
+            // Process post-by-post so MV3 Service Worker never times out & each post unsaves right after verification
+            for (let idx = 0; idx < postGroups.length; idx++) {
+              if (stopScrollRequested) break;
+              const group = postGroups[idx];
 
-            if (!dlRes?.ok) {
-              setStatus(t('downloadFailed', { error: dlRes?.error || t('unknownError') }));
-            } else if (shouldUnsave && (dlRes.completedParentIds || []).length > 0) {
-              if (span) span.textContent = t('unsavingBtn');
+              const dlRes = await new Promise((resolve) => {
+                chrome.runtime.sendMessage(
+                  {
+                    type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                    items: group.items,
+                    options: { verifyCompletion: shouldUnsave },
+                  },
+                  (response) => {
+                    if (chrome.runtime.lastError) {
+                      resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    } else {
+                      resolve(response);
+                    }
+                  }
+                );
+              });
+
+              if (dlRes?.ok) {
+                totalFilesSaved += dlRes.succeededCount || 0;
+                const postCompleted = (dlRes.completedParentIds || []).includes(group.parentMediaId);
+
+                if (shouldUnsave && postCompleted && !stopScrollRequested) {
+                  totalEligibleUnsave++;
+                  if (span) span.textContent = t('unsavingBtn');
+                  const unsaveRes = await unsaveSinglePost({
+                    parentMediaId: group.parentMediaId,
+                    fullMediaId: group.fullMediaId,
+                    shortcode: group.shortcode,
+                    collectionId: savedTarget?.collectionId || null,
+                  });
+                  if (unsaveRes.ok) {
+                    totalUnsaved++;
+                  } else if (unsaveRes.lastStatus) {
+                    lastErrorStatus = unsaveRes.lastStatus;
+                  }
+                  if (unsaveRes.rateLimited) {
+                    hitRateLimit = true;
+                  }
+                }
+              }
+
               setStatus(
-                t('unsavingStatus', {
-                  count: dlRes.succeededCount,
-                  total: dlRes.completedParentIds.length,
-                })
+                shouldUnsave
+                  ? t('processingPost', {
+                      current: idx + 1,
+                      total: postGroups.length,
+                      files: totalFilesSaved,
+                      unsaved: totalUnsaved,
+                    })
+                  : t('processingDownloadOnly', {
+                      current: idx + 1,
+                      total: postGroups.length,
+                      files: totalFilesSaved,
+                    })
               );
-              const unsaveRes = await unsaveMediaList(dlRes.completedParentIds);
-              setStatus(
-                t('savedAndUnsaved', {
-                  count: dlRes.succeededCount,
-                  unsaved: unsaveRes.unsavedCount,
-                  total: unsaveRes.totalRequested,
-                })
-              );
+
+              if (hitRateLimit) break;
+              if (idx < postGroups.length - 1 && !stopScrollRequested) {
+                await sleep(shouldUnsave ? 700 : 350);
+              }
+            }
+
+            if (shouldUnsave) {
+              if (hitRateLimit) {
+                setStatus(
+                  t('savedRateLimited', {
+                    count: totalFilesSaved,
+                    unsaved: totalUnsaved,
+                    total: totalEligibleUnsave || postGroups.length,
+                  })
+                );
+              } else if (totalUnsaved < totalEligibleUnsave && lastErrorStatus) {
+                setStatus(
+                  t('savedPartialUnsave', {
+                    count: totalFilesSaved,
+                    unsaved: totalUnsaved,
+                    total: totalEligibleUnsave,
+                    status: lastErrorStatus,
+                  })
+                );
+              } else {
+                setStatus(
+                  t('savedAndUnsaved', {
+                    count: totalFilesSaved,
+                    unsaved: totalUnsaved,
+                    total: totalEligibleUnsave || postGroups.length,
+                  })
+                );
+              }
             } else {
-              setStatus(t('savedDone', { count: dlRes.succeededCount }));
+              setStatus(t('savedDone', { count: totalFilesSaved }));
             }
           }
         } catch (err) {
@@ -1824,6 +2332,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     syncFloatingMediaDock();
   };
 
+  window.addEventListener('resize', () => {
+    const dock = document.getElementById(DOCK_ID);
+    if (dock && dock.dataset.customPos !== '1' && dock.dataset.mode) {
+      applyDockPosition(dock, dock.dataset.mode);
+    }
+  });
+
   const observer = new MutationObserver(runInjectors);
   observer.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('popstate', runInjectors);
@@ -1846,7 +2361,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return true;
     }
     if (message?.type === 'RUSTY_SQUIRREL_UNSAVE_MEDIA') {
-      unsaveMediaList(message.parentIds || [])
+      unsaveMediaList(message.targets || message.parentIds || [])
         .then((data) => sendResponse({ ok: true, data }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
@@ -2369,13 +2884,95 @@ downloadBtn.addEventListener('click', async () => {
       : t('downloadingBatch', { count: chosen.length })
   );
 
+  // Build rich parent-post metadata so Layer 3 native fallback also has shortcode & fullMediaId
+  const parentMetaMap = new Map();
+  for (const item of chosen) {
+    const pid = String(item.parentMediaId || item.pk || '').trim();
+    if (!pid) continue;
+    if (!parentMetaMap.has(pid)) {
+      parentMetaMap.set(pid, {
+        parentMediaId: pid,
+        fullMediaId: String(item.fullMediaId || pid),
+        shortcode: String(item.shortcode || ''),
+        items: [],
+      });
+    }
+    parentMetaMap.get(pid).items.push(item);
+  }
+
+  if (shouldUnsave && parentMetaMap.size > 0) {
+    const tab = await getActiveInstagramTab();
+    const groups = Array.from(parentMetaMap.values());
+    let downloadedCount = 0;
+    let unsavedCount = 0;
+    let eligibleCount = 0;
+
+    for (let i = 0; i < groups.length; i++) {
+      const grp = groups[i];
+      const dlRes = await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          {
+            type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+            items: grp.items,
+            options: { verifyCompletion: true },
+          },
+          (resp) => {
+            if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+            else resolve(resp);
+          }
+        );
+      });
+
+      if (dlRes?.ok) {
+        downloadedCount += dlRes.succeededCount ?? 0;
+        if ((dlRes.completedParentIds || []).includes(grp.parentMediaId) && tab) {
+          eligibleCount++;
+          setStatus(t('unsavingPosts', { count: downloadedCount, total: groups.length }));
+          const unsaveRes = await new Promise((resolve) => {
+            chrome.tabs.sendMessage(
+              tab.id,
+              {
+                type: 'RUSTY_SQUIRREL_UNSAVE_MEDIA',
+                targets: [
+                  {
+                    parentMediaId: grp.parentMediaId,
+                    fullMediaId: grp.fullMediaId,
+                    shortcode: grp.shortcode,
+                  },
+                ],
+              },
+              (resp) => {
+                if (chrome.runtime.lastError) resolve({ ok: false });
+                else resolve(resp);
+              }
+            );
+          });
+          if (unsaveRes?.ok) {
+            unsavedCount += unsaveRes.data?.unsavedCount || 0;
+            if (unsaveRes.data?.rateLimited) break;
+          }
+        }
+      }
+    }
+
+    setStatus(
+      t('doneWithUnsave', {
+        count: downloadedCount,
+        unsaved: unsavedCount,
+        total: eligibleCount || groups.length,
+      })
+    );
+    updateDownloadButton();
+    return;
+  }
+
   chrome.runtime.sendMessage(
     {
       type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
       items: chosen,
-      options: { verifyCompletion: shouldUnsave },
+      options: { verifyCompletion: false },
     },
-    async (res) => {
+    (res) => {
       if (!res?.ok) {
         setStatus(t('downloadFailed', { error: res?.error || t('unknownError') }));
         updateDownloadButton();
@@ -2383,34 +2980,6 @@ downloadBtn.addEventListener('click', async () => {
       }
 
       const downloadedCount = res.succeededCount ?? (res.results || []).length;
-      const completedParentIds = res.completedParentIds || [];
-
-      if (shouldUnsave && completedParentIds.length > 0) {
-        const tab = await getActiveInstagramTab();
-        if (tab) {
-          setStatus(t('unsavingPosts', { count: downloadedCount, total: completedParentIds.length }));
-          chrome.tabs.sendMessage(
-            tab.id,
-            { type: 'RUSTY_SQUIRREL_UNSAVE_MEDIA', parentIds: completedParentIds },
-            (unsaveRes) => {
-              if (unsaveRes?.ok) {
-                setStatus(
-                  t('doneWithUnsave', {
-                    count: downloadedCount,
-                    unsaved: unsaveRes.data.unsavedCount,
-                    total: unsaveRes.data.totalRequested,
-                  })
-                );
-              } else {
-                setStatus(t('unsaveFailed', { count: downloadedCount }));
-              }
-              updateDownloadButton();
-            }
-          );
-          return;
-        }
-      }
-
       setStatus(t('doneSimple', { count: downloadedCount }));
       updateDownloadButton();
     }

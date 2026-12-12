@@ -437,3 +437,105 @@ export function calculateSelectionStats(
 
   return { count, totalBytes, photos, videos };
 }
+
+export interface ParentPostBatchItem {
+  id: string;
+  parentMediaId?: string;
+  fullMediaId?: string;
+  pk?: string;
+  shortcode?: string;
+}
+
+export interface ParentPostBatchGroup<T extends ParentPostBatchItem> {
+  parentMediaId: string;
+  fullMediaId: string;
+  shortcode: string;
+  items: T[];
+}
+
+/**
+ * Mirrors content.js::groupItemsByParentPost.
+ * Groups carousel slides under their parent Instagram post so MV3 downloads
+ * and auto-unsave execute post-by-post without hitting Service Worker timeouts.
+ */
+export function groupMediaItemsByParentPost<T extends ParentPostBatchItem>(
+  items: T[]
+): ParentPostBatchGroup<T>[] {
+  const groups = new Map<string, ParentPostBatchGroup<T>>();
+
+  for (const item of items) {
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
+    if (!pid) continue;
+    const existing = groups.get(pid);
+    if (existing) {
+      existing.items.push(item);
+      if (!existing.shortcode && item.shortcode) existing.shortcode = item.shortcode;
+      if (!existing.fullMediaId && item.fullMediaId) existing.fullMediaId = item.fullMediaId;
+    } else {
+      groups.set(pid, {
+        parentMediaId: pid,
+        fullMediaId: String(item.fullMediaId || pid),
+        shortcode: String(item.shortcode || ''),
+        items: [item],
+      });
+    }
+  }
+
+  return Array.from(groups.values());
+}
+
+/**
+ * Mirrors content.js::isUnsaveApiResponseOk.
+ * Ensures Instagram actually confirmed unsave (JSON status: "ok"), preventing
+ * false positives when Instagram redirects to an HTML page or returns status: "fail".
+ */
+export function isUnsaveApiResponseOk(
+  status: number,
+  contentType: string,
+  bodyText: string
+): boolean {
+  if (status < 200 || status >= 300) return false;
+  const ct = contentType.toLowerCase();
+  if (ct.includes('text/html')) return false;
+  const trimmed = bodyText.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('<')) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as { status?: string; errors?: unknown[]; data?: unknown };
+    if (parsed.status === 'ok') return true;
+    if (parsed.status === 'fail') return false;
+    if (Array.isArray(parsed.errors) && parsed.errors.length > 0) return false;
+    return Boolean(parsed.data);
+  } catch {
+    return false;
+  }
+}
+
+export type FloatingDockMode = 'saved' | 'story' | 'reel';
+
+export interface FloatingDockPlacement {
+  anchor: 'top-right' | 'bottom-right' | 'bottom-bar';
+  top?: string;
+  bottom?: string;
+  right?: string;
+  left?: string;
+}
+
+/**
+ * Mirrors content.js::computeFloatingDockPlacement.
+ * Avoids Instagram's desktop bottom-right floating "Messages" widget on /saved/ and /reels/,
+ * while staying clear of the top-right Close (X) button inside /stories/ and /stories/highlights/.
+ */
+export function computeFloatingDockPlacement(
+  mode: FloatingDockMode,
+  viewportWidth: number
+): FloatingDockPlacement {
+  if (viewportWidth < 768) {
+    return { anchor: 'bottom-bar', bottom: '68px', left: '12px', right: '12px' };
+  }
+  if (mode === 'story') {
+    return { anchor: 'bottom-right', bottom: '20px', right: '20px' };
+  }
+  return { anchor: 'top-right', top: '16px', right: '20px' };
+}
+

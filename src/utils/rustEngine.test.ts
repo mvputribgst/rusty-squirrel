@@ -5,12 +5,15 @@ import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
   calculateSelectionStats,
+  computeFloatingDockPlacement,
   extractHighlightIdFromUrl,
   extractSavedPageTargetFromUrl,
   extractShortcodeFromUrl,
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  groupMediaItemsByParentPost,
+  isUnsaveApiResponseOk,
   pickMostVisibleMediaIndex,
   resolveActiveSlideIndexFromRatios,
   sanitizePathSegment,
@@ -334,10 +337,54 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   }
 });
 
-test('extension generator v1.5.0 emits full English & Indonesian localization and valid JS', () => {
+test('groupMediaItemsByParentPost, isUnsaveApiResponseOk, and computeFloatingDockPlacement behave accurately', () => {
+  const groups = groupMediaItemsByParentPost([
+    { id: '1_1', parentMediaId: '3001', fullMediaId: '3001_99', shortcode: 'AAA111' },
+    { id: '1_2', parentMediaId: '3001', fullMediaId: '3001_99', shortcode: 'AAA111' },
+    { id: '2_1', parentMediaId: '3002', fullMediaId: '3002_88', shortcode: 'BBB222' },
+  ]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].items.length, 2);
+  assert.equal(groups[0].shortcode, 'AAA111');
+  assert.equal(groups[1].fullMediaId, '3002_88');
+
+  // Strict unsave response verification rejects HTML login pages & JSON status: fail
+  assert.equal(isUnsaveApiResponseOk(200, 'application/json', '{"status":"ok"}'), true);
+  assert.equal(isUnsaveApiResponseOk(200, 'application/json', '{"status":"fail","message":"rate_limit"}'), false);
+  assert.equal(isUnsaveApiResponseOk(200, 'text/html; charset=utf-8', '<!doctype html><html>Login</html>'), false);
+  assert.equal(isUnsaveApiResponseOk(400, 'application/json', '{"status":"fail"}'), false);
+  assert.equal(isUnsaveApiResponseOk(200, 'application/json', '{"data":{"unsave":true}}'), true);
+
+  // Floating dock avoids bottom-right Messages widget on /saved/ and /reels/ on desktop
+  assert.deepEqual(computeFloatingDockPlacement('saved', 1440), {
+    anchor: 'top-right',
+    top: '16px',
+    right: '20px',
+  });
+  assert.deepEqual(computeFloatingDockPlacement('reel', 1440), {
+    anchor: 'top-right',
+    top: '16px',
+    right: '20px',
+  });
+  // Story overlay has top-right Close X and no Messages widget -> stays bottom-right
+  assert.deepEqual(computeFloatingDockPlacement('story', 1440), {
+    anchor: 'bottom-right',
+    bottom: '20px',
+    right: '20px',
+  });
+  // Mobile narrow viewport sits cleanly above bottom nav bar
+  assert.deepEqual(computeFloatingDockPlacement('saved', 390), {
+    anchor: 'bottom-bar',
+    bottom: '68px',
+    left: '12px',
+    right: '12px',
+  });
+});
+
+test('extension generator v1.5.1 emits 3-layer auto-unsave, draggable top-right dock, bilingual UI, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.5.0');
+  assert.equal(manifest.version, '1.5.1');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -355,12 +402,20 @@ test('extension generator v1.5.0 emits full English & Indonesian localization an
   const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
   assert.ok(popupJs.includes('POPUP_I18N'));
   assert.ok(popupJs.includes("let activeLang = 'en'"));
+  assert.ok(popupJs.includes('RUSTY_SQUIRREL_UNSAVE_MEDIA'));
 
   const contentJs = enFiles.find((f) => f.path === 'content.js')!.content;
   assert.ok(contentJs.includes('EXT_I18N'));
   assert.ok(contentJs.includes('Download This Slide'));
   assert.ok(contentJs.includes('Download HD Reel'));
   assert.ok(contentJs.includes('Download Saved'));
+  assert.ok(contentJs.includes('/api/v1/media/'));
+  assert.ok(contentJs.includes('x-ig-www-claim'));
+  assert.ok(contentJs.includes('unsaveViaNativePostModal'));
+  assert.ok(contentJs.includes('isUnsaveApiResponseOk'));
+  assert.ok(contentJs.includes('computeFloatingDockPlacement'));
+  assert.ok(contentJs.includes('createDragHandle'));
+  assert.ok(contentJs.includes('groupItemsByParentPost'));
 
   for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(

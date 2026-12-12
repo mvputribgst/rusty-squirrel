@@ -178,7 +178,7 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       whereItAppears: '/reels/ (feed vertikal layar penuh) dan /reel/<shortcode>/',
       howToUse: [
         'Gulir tab Reels seperti biasa hingga menemukan video yang ingin disimpan.',
-        'Klik Unduh Reel HD di dock pojok kanan bawah.',
+        'Klik Unduh Reel HD di dock kanan atas (bebas dari widget Pesan di kanan bawah, dan bisa digeser).',
         'Berkas MP4 beresolusi tertinggi lengkap dengan audio langsung tersimpan ke subfolder reels.',
       ],
       localNote:
@@ -192,15 +192,15 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       urlBar: 'https://www.instagram.com/rusty_user/saved/all-posts/',
       headline: 'Unduh massal arsip tersimpan + unsave otomatis',
       summary:
-        'Buka halaman All Posts atau koleksi tersimpan Anda, tentukan berapa banyak postingan yang ingin diambil (0 untuk semua), dan aktifkan unsave otomatis bila ingin membersihkan bookmark.',
+        'Buka halaman All Posts atau koleksi tersimpan Anda. Dock melayang di kanan atas (aman dari widget Pesan Instagram & bisa digeser) memungkinkan Anda memilih batas postingan dan mengaktifkan unsave otomatis.',
       whereItAppears: '/<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
       howToUse: [
         'Buka tab Saved -> All Posts atau koleksi tersimpan tertentu di akun Instagram Anda.',
         'Isi angka Jumlah postingan (misal 20, atau 0 untuk semua) lalu centang Unsave otomatis jika diinginkan.',
-        'Klik Unduh Tersimpan. Ekstensi baru meng-unsave sebuah postingan setelah semua slide-nya dipastikan selesai terunduh.',
+        'Klik Unduh Tersimpan. Ekstensi memproses per postingan dan baru meng-unsave setelah semua slide selesai diunduh (dengan jalur cadangan tombol Bookmark asli).',
       ],
       localNote:
-        'Jeda aman 350ms antar berkas dan 700ms antar permintaan unsave melindungi akun Anda dari batas permintaan Instagram.',
+        'Memakai verifikasi selesai per postingan, jeda aman 700ms, serta dukungan API + fallback klik Bookmark asli Instagram.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
@@ -270,7 +270,7 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       whereItAppears: '/reels/ (fullscreen vertical feed) and /reel/<shortcode>/',
       howToUse: [
         'Scroll through the Reels tab as usual until you find a video worth keeping.',
-        'Click Download HD Reel in the bottom-right floating dock.',
+        'Click Download HD Reel in the top-right draggable dock (clear of Instagram’s bottom-right Messages widget).',
         'The highest-resolution MP4 with audio saves straight into your reels subfolder.',
       ],
       localNote:
@@ -284,15 +284,15 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       urlBar: 'https://www.instagram.com/rusty_user/saved/all-posts/',
       headline: 'Bulk archive saved posts + verified auto-unsave',
       summary:
-        'Open your All Posts page or any saved collection, pick how many posts to archive (0 for all), and optionally enable auto-unsave to tidy up your Instagram bookmarks.',
+        'Open your All Posts page or any saved collection. The top-right draggable dock stays clear of Instagram’s Messages widget and lets you set a post limit plus verified auto-unsave.',
       whereItAppears: '/<username>/saved/all-posts/ and /saved/<collection>/<id>/',
       howToUse: [
         'Navigate to Saved -> All Posts or a specific collection on your Instagram profile.',
         'Set the post Limit (e.g. 20, or 0 for all) and check Auto-unsave if desired.',
-        'Click Download Saved. A post is only unsaved after Chrome/Brave confirms every slide finished downloading.',
+        'Click Download Saved. Posts are processed one by one and unsaved only after every slide finishes downloading (with automatic native Bookmark fallback).',
       ],
       localNote:
-        'Safe 350ms pacing between files and 700ms between unsave calls keeps your account safe from Instagram rate limits.',
+        'Per-post download verification, 700ms pacing, and 3-layer API + native Bookmark fallback keep auto-unsave reliable and rate-limit safe.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
@@ -510,7 +510,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.5.0</span>
+              <span>v1.5.1</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -896,7 +896,63 @@ export function ExtensionGuideView({
 
               {/* 4. SAVED POSTS VIEW */}
               {activeSurface === 'saved' && (
-                <div className="relative w-full h-full flex flex-col justify-between gap-4">
+                <div className="relative w-full h-full flex flex-col justify-start gap-4">
+                  {/* Authentic Top-Right Draggable Saved Posts Dock (clear of IG bottom-right Messages widget) */}
+                  <div className="self-end w-full sm:w-auto max-w-full p-2.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 text-slate-100 shadow-2xl space-y-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span
+                        className="inline-flex items-center justify-center text-white/45 select-none"
+                        title={isEn ? 'Draggable dock handle' : 'Pegangan geser dock'}
+                        aria-hidden="true"
+                      >
+                        <svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor">
+                          <circle cx="3.5" cy="2.5" r="1.2" />
+                          <circle cx="8.5" cy="2.5" r="1.2" />
+                          <circle cx="3.5" cy="7" r="1.2" />
+                          <circle cx="8.5" cy="7" r="1.2" />
+                          <circle cx="3.5" cy="11.5" r="1.2" />
+                          <circle cx="8.5" cy="11.5" r="1.2" />
+                        </svg>
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
+                        <span>{isEn ? 'Limit' : 'Jumlah'}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          value={savedLimit}
+                          onChange={(e) => setSavedLimit(Math.max(0, Number(e.target.value) || 0))}
+                          aria-label={isEn ? 'Saved post count limit' : 'Jumlah postingan tersimpan'}
+                          className="w-14 h-7 px-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold text-center"
+                        />
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={savedAutoUnsave}
+                          onChange={(e) => setSavedAutoUnsave(e.target.checked)}
+                          className="accent-[#E1306C] w-3.5 h-3.5"
+                        />
+                        <span>{isEn ? 'Auto-unsave' : 'Unsave otomatis'}</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={handleTriggerSavedDemo}
+                        className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Download Saved' : 'Unduh Tersimpan'}</span>
+                      </button>
+                    </div>
+                    {savedStatus && (
+                      <div className="text-[11px] text-emerald-300 leading-snug">
+                        {savedStatus}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
                       <span className="font-semibold text-slate-900 dark:text-white">
@@ -937,48 +993,6 @@ export function ExtensionGuideView({
                         );
                       })}
                     </div>
-                  </div>
-
-                  {/* Authentic Floating Saved Posts Dock */}
-                  <div className="self-end w-full sm:w-auto max-w-full p-2.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 text-slate-100 shadow-2xl space-y-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
-                        <span>{isEn ? 'Limit' : 'Jumlah'}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={500}
-                          value={savedLimit}
-                          onChange={(e) => setSavedLimit(Math.max(0, Number(e.target.value) || 0))}
-                          aria-label={isEn ? 'Saved post count limit' : 'Jumlah postingan tersimpan'}
-                          className="w-14 h-7 px-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold text-center"
-                        />
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={savedAutoUnsave}
-                          onChange={(e) => setSavedAutoUnsave(e.target.checked)}
-                          className="accent-[#E1306C] w-3.5 h-3.5"
-                        />
-                        <span>{isEn ? 'Auto-unsave' : 'Unsave otomatis'}</span>
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={handleTriggerSavedDemo}
-                        className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Download Saved' : 'Unduh Tersimpan'}</span>
-                      </button>
-                    </div>
-                    {savedStatus && (
-                      <div className="text-[11px] text-emerald-300 leading-snug">
-                        {savedStatus}
-                      </div>
-                    )}
                   </div>
                 </div>
               )}
