@@ -5,6 +5,7 @@ import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
   calculateSelectionStats,
+  computeDownloadStats,
   computeFloatingDockPlacement,
   extractHighlightIdFromUrl,
   extractSavedPageTargetFromUrl,
@@ -15,12 +16,15 @@ import {
   formatSavedBatchSummary,
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
+  mergeDownloadHistory,
   pickMostVisibleMediaIndex,
   resolveActiveSlideIndexFromRatios,
   sanitizePathSegment,
   selectHighestResolution,
   shortcodeToMediaId,
+  shouldPreserveFloatingDock,
   validateFolderSettings,
+  type DownloadHistoryEntry,
   type InstagramMediaItem,
   type MediaCandidate,
 } from './rustEngine';
@@ -442,19 +446,129 @@ test('formatSavedBatchSummary renders Indonesian and English progress metrics ac
   assert.equal(enNoUnsave, 'Queued: 3 posts (4 files) · Downloaded: 0/4 files (0/3 posts)');
 });
 
-test('extension generator v1.5.2 emits safe modal bookmark targeting, progress counters, copyable diagnostic log, and valid JS', () => {
+test('shouldPreserveFloatingDock prevents Saved dock reset during post modal open/close & active batch', () => {
+  // Active batch navigating to /p/<sc>/ or /reel/<sc>/ modal -> MUST preserve Saved dock
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'saved',
+      nextMode: null,
+      savedBatchRunning: true,
+      hasOpenPostDialog: true,
+      pathname: '/p/DD9xK2pL8mQ/',
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'saved',
+      nextMode: 'reel',
+      savedBatchRunning: true,
+      hasOpenPostDialog: true,
+      pathname: '/reel/RL_Kyoto92/',
+    }),
+    true
+  );
+  // Idle user viewing a post modal over /saved/ -> preserve Saved dock
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'saved',
+      nextMode: null,
+      savedBatchRunning: false,
+      hasOpenPostDialog: true,
+      pathname: '/p/DD9xK2pL8mQ/',
+    }),
+    true
+  );
+  // Idle user navigating away to Home / profile (no post modal) -> allow removal
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'saved',
+      nextMode: null,
+      savedBatchRunning: false,
+      hasOpenPostDialog: false,
+      pathname: '/nadia.arsitektur/',
+    }),
+    false
+  );
+  // Non-saved docks follow normal routing
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'reel',
+      nextMode: null,
+      savedBatchRunning: false,
+      hasOpenPostDialog: true,
+      pathname: '/p/DD9xK2pL8mQ/',
+    }),
+    false
+  );
+});
+
+test('mergeDownloadHistory and computeDownloadStats deduplicate, cap, and aggregate local stats accurately', () => {
+  const e1: DownloadHistoryEntry = {
+    id: 'dl-1',
+    timestamp: '2026-12-12T04:00:00.000Z',
+    username: 'nadia.arsitektur',
+    category: 'saved',
+    shortcode: 'AAA111',
+    parentMediaId: '1001',
+    format: 'photo',
+    filename: 'Rusty Squirrel/nadia.arsitektur/tersimpan/a.jpg',
+    source: 'saved',
+    unsaved: true,
+  };
+  const e2: DownloadHistoryEntry = {
+    id: 'dl-2',
+    timestamp: '2026-12-12T04:05:00.000Z',
+    username: 'nadia.arsitektur',
+    category: 'reel',
+    shortcode: 'BBB222',
+    parentMediaId: '1002',
+    format: 'video',
+    filename: 'Rusty Squirrel/nadia.arsitektur/reels/b.mp4',
+    source: 'reel',
+    unsaved: false,
+  };
+
+  const merged = mergeDownloadHistory([e1], [e2, e1], 2);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, 'dl-2');
+  assert.equal(merged[1].id, 'dl-1');
+
+  const stats = computeDownloadStats([e1, e2]);
+  assert.equal(stats.totalFiles, 2);
+  assert.equal(stats.totalPhotos, 1);
+  assert.equal(stats.totalVideos, 1);
+  assert.equal(stats.totalUnsaved, 1);
+  assert.equal(stats.byCategory.saved, 1);
+  assert.equal(stats.byCategory.reel, 1);
+  assert.equal(stats.byUsername['nadia.arsitektur'], 2);
+  assert.equal(stats.lastDownloadAt, '2026-12-12T04:05:00.000Z');
+});
+
+test('extension generator v1.5.3 emits modal-safe Saved dock, persistent logs, local download history/stats, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.5.2');
+  assert.equal(manifest.version, '1.5.3');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
   assert.ok(optionsHtml.includes('id="language"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
+  assert.ok(optionsHtml.includes('id="diagLogOutput"'));
+  assert.ok(optionsHtml.includes('id="historyList"'));
+  assert.ok(optionsHtml.includes('id="statTotalFiles"'));
 
   const optionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('OPTIONS_I18N'));
   assert.ok(optionsJs.includes('"language": "en"'));
+  assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
+  assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
+  assert.ok(optionsJs.includes('loadLocalRecords'));
+
+  const bgJs = enFiles.find((f) => f.path === 'background.js')!.content;
+  assert.ok(bgJs.includes('recordDownloadHistoryAndStats'));
+  assert.ok(bgJs.includes('recordUnsaveInHistory'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_UNSAVE'));
 
   const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
   assert.ok(popupHtml.includes('Scan This Page'));
@@ -475,6 +589,10 @@ test('extension generator v1.5.2 emits safe modal bookmark targeting, progress c
   assert.ok(contentJs.includes('unsaveViaNativePostModal'));
   assert.ok(contentJs.includes('isUnsaveApiResponseOk'));
   assert.ok(contentJs.includes('computeFloatingDockPlacement'));
+  assert.ok(contentJs.includes('shouldPreserveFloatingDock'));
+  assert.ok(contentJs.includes('persistDiagLogs'));
+  assert.ok(contentJs.includes('hydratePersistedSavedState'));
+  assert.ok(contentJs.includes('rustySquirrelLastSavedBatch'));
   assert.ok(contentJs.includes('createDragHandle'));
   assert.ok(contentJs.includes('groupItemsByParentPost'));
   assert.ok(contentJs.includes('addDiagLog'));

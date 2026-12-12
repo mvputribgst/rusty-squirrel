@@ -201,25 +201,25 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
         'Klik Unduh Tersimpan. Ekstensi memproses per postingan dan baru meng-unsave setelah semua slide selesai diunduh (dengan jalur cadangan tombol Bookmark asli).',
       ],
       localNote:
-        'Dilengkapi ringkasan live (Akan diunduh, Terunduh, Ter-unsave), tombol Lihat/Salin Log diagnostik, jeda aman 700ms, serta dukungan API + fallback klik Bookmark asli Instagram.',
+        'Dilengkapi ringkasan live (Akan diunduh, Terunduh, Ter-unsave) & log diagnostik yang tersimpan lokal (tetap utuh walau modal terbuka-tertutup), plus dukungan API & fallback klik Bookmark asli.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
       id: 'popup',
       label: 'Popup & Pengaturan',
-      shortDesc: 'Auto-scroll profil, bahasa ID/EN & folder lokal',
+      shortDesc: 'Auto-scroll profil, riwayat unduhan, log & folder lokal',
       urlBar: 'chrome-extension://rusty-squirrel/popup.html',
-      headline: 'Kontrol massal & pengaturan folder kapan saja',
+      headline: 'Kontrol massal, riwayat unduhan & log lokal kapan saja',
       summary:
-        'Klik ikon tupai Rusty Squirrel di toolbar Chrome atau Brave untuk memindai halaman aktif, menjalankan Auto-Scroll profil panjang, memilih media tertentu, atau membuka halaman Pengaturan.',
+        'Klik ikon tupai Rusty Squirrel di toolbar Chrome atau Brave untuk memindai halaman aktif, menjalankan Auto-Scroll profil panjang, atau membuka Pengaturan untuk melihat statistik unduhan & menyalin log diagnostik tersimpan.',
       whereItAppears: 'Bilah ekstensi Chrome & Brave di kanan atas browser.',
       howToUse: [
         'Klik ikon Rusty Squirrel di toolbar saat membuka tab instagram.com.',
         'Gunakan Pindai Halaman Ini atau Auto-Scroll Profil untuk memilih media secara selektif sebelum mengunduh.',
-        'Klik tombol Pengaturan di kanan atas popup untuk mengubah bahasa (ID/EN), folder utama, format nama file, dan opsi default kapan saja.',
+        'Klik tombol Pengaturan di kanan atas popup untuk mengubah bahasa (ID/EN), folder utama, melihat statistik/riwayat unduhan lokal, atau menyalin log diagnostik.',
       ],
       localNote:
-        'Semua preferensi disimpan di chrome.storage.local tanpa akun tambahan atau sinkronisasi ke server pihak ketiga.',
+        'Preferensi, riwayat unduhan, dan log diagnostik tersimpan di chrome.storage.local tanpa akun tambahan atau sinkronisasi ke server pihak ketiga.',
       sampleItem: SAMPLE_ITEMS.popup,
     },
   ],
@@ -293,25 +293,25 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
         'Click Download Saved. Posts are processed one by one and unsaved only after every slide finishes downloading (with automatic native Bookmark fallback).',
       ],
       localNote:
-        'Includes live Queued/Downloaded/Unsaved counters, a copyable diagnostic log viewer, 700ms pacing, and 3-layer API + native Bookmark fallback.',
+        'Includes live Queued/Downloaded/Unsaved counters and a locally persisted diagnostic log that never resets when post modals open and close.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
       id: 'popup',
       label: 'Popup & Settings',
-      shortDesc: 'Profile auto-scroll, EN/ID language & folders',
+      shortDesc: 'Auto-scroll, local stats/history, logs & folders',
       urlBar: 'chrome-extension://rusty-squirrel/popup.html',
-      headline: 'Selective bulk controls & local settings anytime',
+      headline: 'Selective bulk controls, local stats & persisted logs',
       summary:
-        'Click the Rusty Squirrel icon in your Chrome or Brave toolbar to scan the current tab, auto-scroll long profiles, hand-pick HD files, or jump straight to the Settings page.',
+        'Click the Rusty Squirrel icon in your Chrome or Brave toolbar to scan the current tab, auto-scroll long profiles, or open Settings to view local download stats/history and copy saved diagnostic logs.',
       whereItAppears: 'Chrome & Brave extensions toolbar at the top-right of your browser.',
       howToUse: [
         'Click the Rusty Squirrel squirrel icon in the toolbar while on instagram.com.',
         'Use Scan This Page or Auto-Scroll Profile to preview and selectively pick media before downloading.',
-        'Click Settings in the popup header to change language (English/Indonesian), base folder, naming template, and defaults anytime.',
+        'Click Settings in the popup header to change language (EN/ID), base folder, inspect local download history/stats, or copy saved diagnostic logs.',
       ],
       localNote:
-        'Every preference stays in chrome.storage.local with zero external accounts or cloud sync.',
+        'Preferences, download history, and diagnostic logs stay in chrome.storage.local with zero external accounts or cloud sync.',
       sampleItem: SAMPLE_ITEMS.popup,
     },
   ],
@@ -533,7 +533,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.5.2</span>
+              <span>v1.5.3</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>

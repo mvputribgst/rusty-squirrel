@@ -38,10 +38,10 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.5.2',
+      version: '1.5.3',
       description: isEn
-        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings page, post limit & verified auto-unsave. Rust/WASM core, zero external servers.'
-        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
+        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings, download history/stats, persistent diagnostic logs & verified auto-unsave.'
+        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, pengaturan lokal, riwayat & statistik unduhan, log diagnostik permanen & unsave otomatis.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -539,11 +539,108 @@ function waitForDownloadComplete(downloadId, timeoutMs = 30000) {
   });
 }
 
+const HISTORY_KEY = 'rustySquirrelDownloadHistory';
+const STATS_KEY = 'rustySquirrelStats';
+const MAX_HISTORY_ENTRIES = 2000;
+
+async function recordDownloadHistoryAndStats(additions) {
+  if (!Array.isArray(additions) || additions.length === 0) return;
+  try {
+    const stored = await chrome.storage.local.get([HISTORY_KEY, STATS_KEY]);
+    const existing = Array.isArray(stored[HISTORY_KEY]) ? stored[HISTORY_KEY] : [];
+    const prevStats = stored[STATS_KEY] || {};
+
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...additions, ...existing]) {
+      if (!item || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+      if (merged.length >= MAX_HISTORY_ENTRIES) break;
+    }
+
+    const nextStats = {
+      totalFiles: Number(prevStats.totalFiles) || 0,
+      totalPhotos: Number(prevStats.totalPhotos) || 0,
+      totalVideos: Number(prevStats.totalVideos) || 0,
+      totalUnsaved: Number(prevStats.totalUnsaved) || 0,
+      byCategory: { ...(prevStats.byCategory || {}) },
+      byUsername: { ...(prevStats.byUsername || {}) },
+      lastDownloadAt: prevStats.lastDownloadAt || null,
+    };
+
+    for (const entry of additions) {
+      nextStats.totalFiles += 1;
+      if (entry.format === 'video') nextStats.totalVideos += 1;
+      else nextStats.totalPhotos += 1;
+      if (entry.unsaved) nextStats.totalUnsaved += 1;
+      const cat = entry.category || 'media';
+      nextStats.byCategory[cat] = (nextStats.byCategory[cat] || 0) + 1;
+      const user = entry.username || 'instagram';
+      nextStats.byUsername[user] = (nextStats.byUsername[user] || 0) + 1;
+      if (!nextStats.lastDownloadAt || entry.timestamp > nextStats.lastDownloadAt) {
+        nextStats.lastDownloadAt = entry.timestamp;
+      }
+    }
+
+    await chrome.storage.local.set({
+      [HISTORY_KEY]: merged,
+      [STATS_KEY]: nextStats,
+    });
+  } catch {
+    // Ignore local storage quota errors
+  }
+}
+
+async function recordUnsaveInHistory(parentMediaId, shortcode) {
+  try {
+    const stored = await chrome.storage.local.get([HISTORY_KEY, STATS_KEY]);
+    const existing = Array.isArray(stored[HISTORY_KEY]) ? stored[HISTORY_KEY] : [];
+    const prevStats = stored[STATS_KEY] || {
+      totalFiles: 0,
+      totalPhotos: 0,
+      totalVideos: 0,
+      totalUnsaved: 0,
+      byCategory: {},
+      byUsername: {},
+      lastDownloadAt: null,
+    };
+
+    const pid = String(parentMediaId || '').trim();
+    const sc = String(shortcode || '').trim();
+    let updated = false;
+    const nextHistory = existing.map((entry) => {
+      if (
+        !entry.unsaved &&
+        ((pid && entry.parentMediaId === pid) || (sc && entry.shortcode === sc))
+      ) {
+        updated = true;
+        return { ...entry, unsaved: true };
+      }
+      return entry;
+    });
+
+    const nextStats = {
+      ...prevStats,
+      totalUnsaved: (Number(prevStats.totalUnsaved) || 0) + 1,
+    };
+
+    await chrome.storage.local.set({
+      ...(updated ? { [HISTORY_KEY]: nextHistory } : {}),
+      [STATS_KEY]: nextStats,
+    });
+  } catch {
+    // Ignore local storage errors
+  }
+}
+
 async function downloadMediaList(items, options = {}) {
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const config = { ...DEFAULT_CONFIG, ...(stored.rustySquirrelConfig || {}) };
   const verifyCompletion = Boolean(options.verifyCompletion);
+  const source = String(options.source || 'extension');
   const results = [];
+  const completedHistoryEntries = [];
   const parentTotals = new Map();
   const parentSuccess = new Map();
 
@@ -567,8 +664,20 @@ async function downloadMediaList(items, options = {}) {
       });
       const completed = verifyCompletion ? await waitForDownloadComplete(downloadId) : true;
       results.push({ id: item.id, parentMediaId: pid, downloadId, filename, completed });
-      if (completed && pid) {
-        parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+      if (completed) {
+        if (pid) parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+        completedHistoryEntries.push({
+          id: \`\${Date.now()}_\${downloadId}_\${i}\`,
+          timestamp: new Date().toISOString(),
+          username: String(item.username || 'instagram'),
+          category: String(item.category || 'media'),
+          shortcode: String(item.shortcode || ''),
+          parentMediaId: String(pid),
+          format: item.format === 'video' ? 'video' : 'photo',
+          filename,
+          source,
+          unsaved: false,
+        });
       }
     } catch (err) {
       results.push({ id: item.id, parentMediaId: pid, filename, completed: false, error: err?.message });
@@ -576,6 +685,10 @@ async function downloadMediaList(items, options = {}) {
     if (i < items.length - 1) {
       await sleep(350);
     }
+  }
+
+  if (completedHistoryEntries.length > 0) {
+    await recordDownloadHistoryAndStats(completedHistoryEntries);
   }
 
   // Hanya tandai parentMediaId siap di-unsave jika SELURUH slide postingannya benar-benar selesai diunduh
@@ -602,14 +715,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
+  if (message?.type === 'RUSTY_SQUIRREL_RECORD_UNSAVE') {
+    recordUnsaveInHistory(message.parentMediaId, message.shortcode)
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   return false;
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.5.2 — Runs 100% locally inside your instagram.com tab.
+  const contentJs = `// Rusty Squirrel Content Script v1.5.3 — Runs 100% locally inside your instagram.com tab.
 // Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
 // (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
-// Saved Posts (/saved/all-posts/ + 3-layer verified auto-unsave + diagnostic log), and draggable ID/EN docks.
+// Saved Posts (/saved/all-posts/ + modal-safe dock + persistent local logs/stats), and draggable ID/EN docks.
 
 (() => {
   const IG_APP_ID = '936619743392459';
@@ -618,18 +737,89 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const BTN_ATTR = 'data-rusty-squirrel-injected';
   const DOCK_ID = 'rusty-squirrel-story-dock';
   const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v2_';
+  const DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
+  const LAST_BATCH_KEY = 'rustySquirrelLastSavedBatch';
+  const MAX_DIAG_LOGS = 250;
   const userIdCache = new Map();
   let stopScrollRequested = false;
+  let savedBatchRunning = false;
   let activeLang = '${lang}';
   const diagLogs = [];
+  let lastSavedBatchState = null;
   let onDiagLogUpdate = null;
+  let onSavedBatchHydrate = null;
+  let diagPersistTimer = null;
+
+  function persistDiagLogs(immediate = false) {
+    const flush = () => {
+      diagPersistTimer = null;
+      try {
+        chrome.storage?.local?.set({ [DIAG_LOG_KEY]: diagLogs.slice(-MAX_DIAG_LOGS) });
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    if (immediate) {
+      if (diagPersistTimer) clearTimeout(diagPersistTimer);
+      flush();
+      return;
+    }
+    if (diagPersistTimer) clearTimeout(diagPersistTimer);
+    diagPersistTimer = setTimeout(flush, 120);
+  }
+
+  function persistLastSavedBatch(metrics, status) {
+    lastSavedBatchState = {
+      metrics: metrics ? { ...metrics } : null,
+      status: String(status || ''),
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      chrome.storage?.local?.set({ [LAST_BATCH_KEY]: lastSavedBatchState });
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function hydratePersistedSavedState() {
+    try {
+      chrome.storage?.local?.get([DIAG_LOG_KEY, LAST_BATCH_KEY], (stored) => {
+        if (!stored) return;
+        if (Array.isArray(stored[DIAG_LOG_KEY]) && diagLogs.length === 0 && stored[DIAG_LOG_KEY].length > 0) {
+          diagLogs.push(...stored[DIAG_LOG_KEY].slice(-MAX_DIAG_LOGS));
+          if (typeof onDiagLogUpdate === 'function') {
+            try {
+              onDiagLogUpdate(diagLogs);
+            } catch {
+              // Ignore
+            }
+          }
+        }
+        if (stored[LAST_BATCH_KEY] && !lastSavedBatchState) {
+          lastSavedBatchState = stored[LAST_BATCH_KEY];
+          if (typeof onSavedBatchHydrate === 'function') {
+            try {
+              onSavedBatchHydrate(lastSavedBatchState);
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      });
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  hydratePersistedSavedState();
 
   function addDiagLog(tag, message) {
     const now = new Date();
     const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
     const line = \`[\${ts}] [\${tag}] \${message}\`;
     diagLogs.push(line);
-    if (diagLogs.length > 160) diagLogs.shift();
+    if (diagLogs.length > MAX_DIAG_LOGS) diagLogs.shift();
+    persistDiagLogs(false);
     try {
       console.log('[Rusty Squirrel]', line);
     } catch {
@@ -646,6 +836,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   function clearDiagLogs() {
     diagLogs.length = 0;
+    persistDiagLogs(true);
     if (typeof onDiagLogUpdate === 'function') {
       try {
         onDiagLogUpdate(diagLogs);
@@ -688,6 +879,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       logHide: 'Tutup Log ({count})',
       copyLog: 'Salin Log',
       copiedLog: 'Log Tersalin!',
+      clearLog: 'Hapus',
       downloadFailed: 'Gagal mengunduh: {error}',
       unknownError: 'kesalahan tidak diketahui',
       unsavingStatus: '{count} file tersimpan. Meng-unsave {total} postingan...',
@@ -732,6 +924,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       logHide: 'Hide Log ({count})',
       copyLog: 'Copy Log',
       copiedLog: 'Log Copied!',
+      clearLog: 'Clear',
       downloadFailed: 'Download failed: {error}',
       unknownError: 'unknown error',
       unsavingStatus: '{count} files saved. Unsaving {total} posts...',
@@ -758,9 +951,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
     const nextLang = stored?.rustySquirrelConfig?.language;
     if (nextLang === 'en' || nextLang === 'id') {
+      const changed = nextLang !== activeLang;
       activeLang = nextLang;
       const existingDock = document.getElementById(DOCK_ID);
-      if (existingDock) {
+      if (changed && existingDock && !savedBatchRunning) {
         existingDock.remove();
         syncFloatingMediaDock();
       }
@@ -2087,7 +2281,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             : [];
 
           if (items.length > 0) {
-            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
+            chrome.runtime.sendMessage({
+              type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+              items,
+              options: { source: 'post' },
+            });
             if (label) label.textContent = t('savedCount', { count: items.length });
           } else if (label) {
             label.textContent = t('failed');
@@ -2216,6 +2414,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return handle;
   }
 
+  function shouldPreserveFloatingDock(existingMode, nextMode, isBatchRunning, hasDialog, pathname) {
+    if (existingMode !== 'saved') return false;
+    if (isBatchRunning) return true;
+    if (hasDialog && /^\\/(?:p|reel)\\//.test(pathname || '')) return true;
+    return false;
+  }
+
   // Dock Liquid Glass mengambang bebas tabrakan (kanan atas pada /saved/ & /reels/ agar tidak menimpa Messages,
   // kanan bawah pada Story/Highlight, serta bisa digeser bebas dengan drag handle)
   function syncFloatingMediaDock() {
@@ -2229,13 +2434,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       path.startsWith('/reels/') ||
       (path.startsWith('/reel/') && !hasInjectedArticleBtn);
     const existing = document.getElementById(DOCK_ID);
+    const nextMode = isSavedPage ? 'saved' : isStoryOrHighlight ? 'story' : isFullscreenReel ? 'reel' : null;
 
-    if (!isSavedPage && !isStoryOrHighlight && !isFullscreenReel) {
+    // Jangan pernah menghancurkan atau me-reset dock Saved saat modal postingan (/p/... atau /reel/...)
+    // terbuka sementara atau saat batch Saved sedang berjalan!
+    if (
+      existing &&
+      shouldPreserveFloatingDock(
+        existing.dataset.mode || null,
+        nextMode,
+        savedBatchRunning,
+        Boolean(findActivePostDialog()),
+        path
+      )
+    ) {
+      return;
+    }
+
+    if (!nextMode) {
       if (existing) existing.remove();
       return;
     }
 
-    const mode = isSavedPage ? 'saved' : isStoryOrHighlight ? 'story' : 'reel';
+    const mode = nextMode;
     if (existing && existing.dataset.mode === mode && existing.dataset.lang === activeLang) return;
     if (existing) existing.remove();
 
@@ -2315,11 +2536,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       copyLogBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
+      const clearLogBtn = document.createElement('button');
+      clearLogBtn.type = 'button';
+      clearLogBtn.textContent = t('clearLog');
+      clearLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
       const logBox = document.createElement('pre');
       logBox.style.cssText =
         'width:100%;max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;display:none;';
 
       let logVisible = false;
+      let currentSummaryMetrics = null;
+      let currentStatusText = '';
+
       const renderDiagLogs = (lines) => {
         const count = lines.length;
         logActions.style.display = count > 0 ? 'inline-flex' : 'none';
@@ -2328,6 +2558,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           : t('logShow', { count });
         logBox.textContent = lines.join('\\n');
         logBox.style.display = logVisible && count > 0 ? 'block' : 'none';
+        statusRow.style.display = currentStatusText || count > 0 ? 'flex' : 'none';
         if (logVisible) logBox.scrollTop = logBox.scrollHeight;
       };
       onDiagLogUpdate = renderDiagLogs;
@@ -2365,15 +2596,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
       });
 
+      clearLogBtn.addEventListener('click', () => {
+        clearDiagLogs();
+        currentSummaryMetrics = null;
+        currentStatusText = '';
+        summaryBar.style.display = 'none';
+        summaryBar.textContent = '';
+        statusNote.textContent = '';
+        statusRow.style.display = 'none';
+        persistLastSavedBatch(null, '');
+      });
+
       logActions.appendChild(toggleLogBtn);
       logActions.appendChild(copyLogBtn);
+      logActions.appendChild(clearLogBtn);
       statusRow.appendChild(statusNote);
       statusRow.appendChild(logActions);
 
-      const setSummary = (metrics) => {
+      const setSummary = (metrics, persist = true) => {
+        currentSummaryMetrics = metrics ? { ...metrics } : null;
         if (!metrics) {
           summaryBar.style.display = 'none';
           summaryBar.textContent = '';
+          if (persist) persistLastSavedBatch(null, currentStatusText);
           return;
         }
         summaryBar.textContent = metrics.autoUnsave
@@ -2391,12 +2636,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               donePosts: metrics.donePosts,
             });
         summaryBar.style.display = 'block';
+        if (persist) persistLastSavedBatch(currentSummaryMetrics, currentStatusText);
       };
 
-      const setStatus = (msg) => {
-        statusNote.textContent = msg;
-        statusRow.style.display = msg || diagLogs.length > 0 ? 'flex' : 'none';
+      const setStatus = (msg, persist = true) => {
+        currentStatusText = String(msg || '');
+        statusNote.textContent = currentStatusText;
+        statusRow.style.display = currentStatusText || diagLogs.length > 0 ? 'flex' : 'none';
+        if (persist) persistLastSavedBatch(currentSummaryMetrics, currentStatusText);
       };
+
+      const applyHydratedBatch = (savedState) => {
+        if (!savedState) return;
+        if (savedState.metrics) setSummary(savedState.metrics, false);
+        if (savedState.status) setStatus(savedState.status, false);
+      };
+      onSavedBatchHydrate = applyHydratedBatch;
+
+      // Segera tampilkan ringkasan & log terakhir yang tersimpan di lokal agar tidak hilang saat refresh/modal
+      if (lastSavedBatchState) applyHydratedBatch(lastSavedBatchState);
+      if (diagLogs.length > 0) renderDiagLogs(diagLogs);
+      hydratePersistedSavedState();
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
@@ -2408,6 +2668,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
         const shouldUnsave = Boolean(unsaveCheck.checked);
         const span = startBtn.querySelector('span');
+        savedBatchRunning = true;
         stopScrollRequested = false;
         clearDiagLogs();
         setSummary(null);
@@ -2416,7 +2677,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.5.2 path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.5.3 path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -2480,7 +2741,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   {
                     type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
                     items: group.items,
-                    options: { verifyCompletion: shouldUnsave },
+                    options: { verifyCompletion: shouldUnsave, source: 'saved' },
                   },
                   (response) => {
                     if (chrome.runtime.lastError) {
@@ -2527,6 +2788,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   if (unsaveRes.ok) {
                     totalUnsaved++;
                     addDiagLog('UNSAVE', \`Post \${idx + 1}/\${targetPosts} SUCCESS via \${unsaveRes.method}\`);
+                    try {
+                      chrome.runtime.sendMessage({
+                        type: 'RUSTY_SQUIRREL_RECORD_UNSAVE',
+                        parentMediaId: group.parentMediaId,
+                        shortcode: group.shortcode,
+                      });
+                    } catch {
+                      // Ignore
+                    }
                   } else {
                     if (unsaveRes.lastStatus) lastErrorStatus = unsaveRes.lastStatus;
                     addDiagLog(
@@ -2590,6 +2860,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           addDiagLog('ERR', err?.message || String(err));
           setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
+          savedBatchRunning = false;
+          persistDiagLogs(true);
           startBtn.disabled = false;
           stopBtn.style.display = 'none';
           if (span) span.textContent = t('downloadSaved');
@@ -2624,7 +2896,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             : pickCurrentStorySlide(items, target?.mediaId || null);
 
           if (toDownload.length > 0) {
-            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items: toDownload });
+            chrome.runtime.sendMessage({
+              type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+              items: toDownload,
+              options: { source: target?.kind === 'highlight' ? 'highlight' : 'story' },
+            });
             if (span) span.textContent = t('savedCount', { count: toDownload.length });
           } else if (span) {
             span.textContent = t('notFound');
@@ -2649,7 +2925,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         try {
           const items = await fetchActiveReelItems();
           if (items.length > 0) {
-            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
+            chrome.runtime.sendMessage({
+              type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+              items,
+              options: { source: 'reel' },
+            });
             if (span) span.textContent = t('saved');
           } else if (span) {
             span.textContent = t('loadFailed');
@@ -3258,7 +3538,7 @@ downloadBtn.addEventListener('click', async () => {
           {
             type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
             items: grp.items,
-            options: { verifyCompletion: true },
+            options: { verifyCompletion: true, source: 'popup' },
           },
           (resp) => {
             if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
@@ -3292,7 +3572,15 @@ downloadBtn.addEventListener('click', async () => {
             );
           });
           if (unsaveRes?.ok) {
-            unsavedCount += unsaveRes.data?.unsavedCount || 0;
+            const addedUnsaved = unsaveRes.data?.unsavedCount || 0;
+            unsavedCount += addedUnsaved;
+            if (addedUnsaved > 0) {
+              chrome.runtime.sendMessage({
+                type: 'RUSTY_SQUIRREL_RECORD_UNSAVE',
+                parentMediaId: grp.parentMediaId,
+                shortcode: grp.shortcode,
+              });
+            }
             if (unsaveRes.data?.rateLimited) break;
           }
         }
@@ -3314,7 +3602,7 @@ downloadBtn.addEventListener('click', async () => {
     {
       type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
       items: chosen,
-      options: { verifyCompletion: false },
+      options: { verifyCompletion: false, source: 'popup' },
     },
     (res) => {
       if (!res?.ok) {
@@ -3481,6 +3769,61 @@ themeToggle.addEventListener('click', async () => {
           </div>
         </div>
       </form>
+
+      <div class="card-stack records-stack">
+        <section class="glass-card">
+          <div class="section-head">
+            <div>
+              <h2 data-i18n="statsSection">Statistik & Riwayat Unduhan Lokal</h2>
+              <p class="section-sub" data-i18n="statsSub">Tersimpan 100% lokal di browser Anda (chrome.storage.local) sebagai arsip & dasar statistik.</p>
+            </div>
+            <div class="mini-actions">
+              <button id="exportHistoryBtn" type="button" class="btn-secondary btn-sm" data-i18n="exportHistory">Ekspor JSON</button>
+              <button id="clearHistoryBtn" type="button" class="btn-secondary btn-sm" data-i18n="clearHistory">Hapus Riwayat</button>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-tile">
+              <span class="stat-label" data-i18n="statTotal">Total File</span>
+              <strong id="statTotalFiles" class="stat-value">0</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label" data-i18n="statPhotos">Foto</span>
+              <strong id="statTotalPhotos" class="stat-value">0</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label" data-i18n="statVideos">Video</span>
+              <strong id="statTotalVideos" class="stat-value">0</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label" data-i18n="statUnsaved">Ter-unsave</span>
+              <strong id="statTotalUnsaved" class="stat-value">0</strong>
+            </div>
+          </div>
+
+          <div id="historyList" class="history-list"></div>
+        </section>
+
+        <section class="glass-card">
+          <div class="section-head">
+            <div>
+              <h2 data-i18n="diagSection">Log Diagnostik Tersimpan</h2>
+              <p class="section-sub" data-i18n="diagSub">Log tetap tersimpan meskipun modal Instagram tertutup atau tab ditutup. Aman tanpa cookie/token.</p>
+            </div>
+            <div class="mini-actions">
+              <button id="refreshLogsBtn" type="button" class="btn-secondary btn-sm" data-i18n="refreshLogs">Muat Ulang</button>
+              <button id="copyLogsBtn" type="button" class="btn-primary btn-sm" data-i18n="copyLogs">Salin Log</button>
+              <button id="clearLogsBtn" type="button" class="btn-secondary btn-sm" data-i18n="clearLogs">Hapus Log</button>
+            </div>
+          </div>
+          <div id="lastBatchBox" class="preview-box hidden">
+            <span class="preview-label" data-i18n="lastBatchLabel">Ringkasan batch tersimpan terakhir</span>
+            <code id="lastBatchSummary"></code>
+          </div>
+          <pre id="diagLogOutput" class="log-pre"></pre>
+        </section>
+      </div>
     </div>
     <script type="module" src="options.js"></script>
   </body>
@@ -3700,6 +4043,117 @@ button {
   color: var(--text);
   border: 1px solid var(--border);
 }
+.btn-sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.records-stack {
+  margin-top: 22px;
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.section-head h2 {
+  margin-bottom: 2px;
+}
+.section-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mini-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 640px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.stat-tile {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stat-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.history-main {
+  min-width: 0;
+  flex: 1;
+}
+.history-file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.history-empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 8px 2px;
+}
+.log-pre {
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: #05070b;
+  color: #cbd5e1;
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 `;
 
   const optionsJs = `const DEFAULT_CONFIG = ${defaultConfigJson};
@@ -3744,6 +4198,24 @@ const OPTIONS_I18N = {
     errTraversal: 'Gunakan jalur folder relatif yang aman tanpa ".." atau huruf drive.',
     savedMsg: 'Pengaturan berhasil disimpan secara lokal.',
     resetMsg: 'Pengaturan dikembalikan ke standar Rusty Squirrel.',
+    statsSection: 'Statistik & Riwayat Unduhan Lokal',
+    statsSub: 'Tersimpan 100% lokal di browser Anda (chrome.storage.local) sebagai arsip & dasar statistik.',
+    exportHistory: 'Ekspor JSON',
+    clearHistory: 'Hapus Riwayat',
+    statTotal: 'Total File',
+    statPhotos: 'Foto',
+    statVideos: 'Video',
+    statUnsaved: 'Ter-unsave',
+    historyEmpty: 'Belum ada riwayat unduhan lokal tercatat.',
+    unsavedTag: 'di-unsave',
+    diagSection: 'Log Diagnostik Tersimpan',
+    diagSub: 'Log tetap tersimpan meskipun modal Instagram tertutup atau tab ditutup. Aman tanpa cookie/token.',
+    refreshLogs: 'Muat Ulang',
+    copyLogs: 'Salin Log',
+    copiedLogs: 'Log Tersalin!',
+    clearLogs: 'Hapus Log',
+    lastBatchLabel: 'Ringkasan batch tersimpan terakhir',
+    diagEmpty: 'Belum ada log diagnostik tersimpan. Jalankan unduh Postingan Tersimpan untuk merekam log.',
   },
   en: {
     pageTitle: 'Settings — Rusty Squirrel',
@@ -3784,6 +4256,24 @@ const OPTIONS_I18N = {
     errTraversal: 'Use a safe relative folder path without ".." or drive letters.',
     savedMsg: 'Settings saved locally.',
     resetMsg: 'Settings restored to Rusty Squirrel defaults.',
+    statsSection: 'Local Download Stats & History',
+    statsSub: 'Stored 100% locally in your browser (chrome.storage.local) for records & future analytics.',
+    exportHistory: 'Export JSON',
+    clearHistory: 'Clear History',
+    statTotal: 'Total Files',
+    statPhotos: 'Photos',
+    statVideos: 'Videos',
+    statUnsaved: 'Unsaved',
+    historyEmpty: 'No local download history recorded yet.',
+    unsavedTag: 'unsaved',
+    diagSection: 'Saved Diagnostic Log',
+    diagSub: 'Logs persist even after Instagram post modals close or tabs reload. Privacy-safe (no cookies/tokens).',
+    refreshLogs: 'Refresh',
+    copyLogs: 'Copy Log',
+    copiedLogs: 'Log Copied!',
+    clearLogs: 'Clear Log',
+    lastBatchLabel: 'Latest Saved Posts batch summary',
+    diagEmpty: 'No diagnostic logs recorded yet. Run a Saved Posts batch to capture logs.',
   },
 };
 
@@ -3951,7 +4441,189 @@ resetBtn.addEventListener('click', async () => {
   saveStatus.textContent = t('resetMsg');
 });
 
-init();
+const statTotalFiles = document.getElementById('statTotalFiles');
+const statTotalPhotos = document.getElementById('statTotalPhotos');
+const statTotalVideos = document.getElementById('statTotalVideos');
+const statTotalUnsaved = document.getElementById('statTotalUnsaved');
+const historyListEl = document.getElementById('historyList');
+const exportHistoryBtn = document.getElementById('exportHistoryBtn');
+const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+const lastBatchBox = document.getElementById('lastBatchBox');
+const lastBatchSummary = document.getElementById('lastBatchSummary');
+const diagLogOutput = document.getElementById('diagLogOutput');
+const refreshLogsBtn = document.getElementById('refreshLogsBtn');
+const copyLogsBtn = document.getElementById('copyLogsBtn');
+const clearLogsBtn = document.getElementById('clearLogsBtn');
+
+let cachedDiagLogs = [];
+
+function formatBatchSummaryForOptions(batch) {
+  if (!batch?.metrics) return batch?.status || '';
+  const m = batch.metrics;
+  const isEn = getLang() === 'en';
+  const base = isEn
+    ? \`Queued: \${m.targetPosts} posts (\${m.targetFiles} files) · Downloaded: \${m.doneFiles}/\${m.targetFiles} files (\${m.donePosts}/\${m.targetPosts} posts)\`
+    : \`Akan diunduh: \${m.targetPosts} post (\${m.targetFiles} file) · Terunduh: \${m.doneFiles}/\${m.targetFiles} file (\${m.donePosts}/\${m.targetPosts} post)\`;
+  const full = m.autoUnsave
+    ? isEn
+      ? \`\${base} · Unsaved: \${m.unsaved}/\${m.targetPosts} posts\`
+      : \`\${base} · Ter-unsave: \${m.unsaved}/\${m.targetPosts} post\`
+    : base;
+  return batch.status ? \`\${full} — \${batch.status}\` : full;
+}
+
+async function loadLocalRecords() {
+  const stored = await chrome.storage.local.get([
+    'rustySquirrelStats',
+    'rustySquirrelDownloadHistory',
+    'rustySquirrelDiagLogs',
+    'rustySquirrelLastSavedBatch',
+  ]);
+
+  const stats = stored?.rustySquirrelStats || {};
+  const history = Array.isArray(stored?.rustySquirrelDownloadHistory)
+    ? stored.rustySquirrelDownloadHistory
+    : [];
+  const logs = Array.isArray(stored?.rustySquirrelDiagLogs) ? stored.rustySquirrelDiagLogs : [];
+  const lastBatch = stored?.rustySquirrelLastSavedBatch || null;
+  cachedDiagLogs = logs;
+
+  if (statTotalFiles) statTotalFiles.textContent = String(Number(stats.totalFiles) || 0);
+  if (statTotalPhotos) statTotalPhotos.textContent = String(Number(stats.totalPhotos) || 0);
+  if (statTotalVideos) statTotalVideos.textContent = String(Number(stats.totalVideos) || 0);
+  if (statTotalUnsaved) statTotalUnsaved.textContent = String(Number(stats.totalUnsaved) || 0);
+
+  if (historyListEl) {
+    historyListEl.textContent = '';
+    if (history.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'history-empty';
+      empty.textContent = t('historyEmpty');
+      historyListEl.appendChild(empty);
+    } else {
+      for (const item of history.slice(0, 25)) {
+        const row = document.createElement('div');
+        row.className = 'history-item';
+        const main = document.createElement('div');
+        main.className = 'history-main';
+        const fileEl = document.createElement('div');
+        fileEl.className = 'history-file';
+        fileEl.textContent = item.filename || item.shortcode || item.id;
+        const metaEl = document.createElement('div');
+        metaEl.className = 'history-meta';
+        const when = item.timestamp ? new Date(item.timestamp).toLocaleString() : '';
+        metaEl.textContent = \`@\${item.username || 'instagram'} · \${item.category || 'media'} · \${(item.format || 'photo').toUpperCase()}\${item.unsaved ? ' · ' + t('unsavedTag') : ''} · \${when}\`;
+        main.appendChild(fileEl);
+        main.appendChild(metaEl);
+        row.appendChild(main);
+        historyListEl.appendChild(row);
+      }
+    }
+  }
+
+  const batchText = formatBatchSummaryForOptions(lastBatch);
+  if (lastBatchBox && lastBatchSummary) {
+    lastBatchSummary.textContent = batchText;
+    lastBatchBox.classList.toggle('hidden', !batchText);
+  }
+
+  if (diagLogOutput) {
+    diagLogOutput.textContent = logs.length > 0 ? logs.join('\\n') : t('diagEmpty');
+  }
+}
+
+exportHistoryBtn?.addEventListener('click', async () => {
+  const stored = await chrome.storage.local.get([
+    'rustySquirrelStats',
+    'rustySquirrelDownloadHistory',
+  ]);
+  const payload = JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      stats: stored?.rustySquirrelStats || {},
+      history: stored?.rustySquirrelDownloadHistory || [],
+    },
+    null,
+    2
+  );
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = \`rusty-squirrel-history-\${new Date().toISOString().slice(0, 10)}.json\`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+clearHistoryBtn?.addEventListener('click', async () => {
+  await chrome.storage.local.set({
+    rustySquirrelDownloadHistory: [],
+    rustySquirrelStats: {
+      totalFiles: 0,
+      totalPhotos: 0,
+      totalVideos: 0,
+      totalUnsaved: 0,
+      byCategory: {},
+      byUsername: {},
+      lastDownloadAt: null,
+    },
+  });
+  await loadLocalRecords();
+});
+
+refreshLogsBtn?.addEventListener('click', () => {
+  loadLocalRecords();
+});
+
+copyLogsBtn?.addEventListener('click', async () => {
+  if (cachedDiagLogs.length === 0) return;
+  const text = cachedDiagLogs.join('\\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    copyLogsBtn.textContent = t('copiedLogs');
+    setTimeout(() => {
+      copyLogsBtn.textContent = t('copyLogs');
+    }, 1800);
+  } catch {
+    // Fallback copy via textarea
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    copyLogsBtn.textContent = t('copiedLogs');
+    setTimeout(() => {
+      copyLogsBtn.textContent = t('copyLogs');
+    }, 1800);
+  }
+});
+
+clearLogsBtn?.addEventListener('click', async () => {
+  await chrome.storage.local.set({
+    rustySquirrelDiagLogs: [],
+    rustySquirrelLastSavedBatch: null,
+  });
+  await loadLocalRecords();
+});
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (
+    changes.rustySquirrelStats ||
+    changes.rustySquirrelDownloadHistory ||
+    changes.rustySquirrelDiagLogs ||
+    changes.rustySquirrelLastSavedBatch
+  ) {
+    loadLocalRecords();
+  }
+});
+
+languageSelect?.addEventListener('change', () => {
+  loadLocalRecords();
+});
+
+init().then(() => loadLocalRecords());
 `;
 
   const readmeMd = isEn

@@ -570,4 +570,93 @@ export function formatSavedBatchSummary(
     : base;
 }
 
+export interface DockPreservationParams {
+  existingMode: FloatingDockMode | null;
+  nextMode: FloatingDockMode | null;
+  savedBatchRunning: boolean;
+  hasOpenPostDialog: boolean;
+  pathname: string;
+}
 
+/**
+ * Mirrors content.js::shouldPreserveFloatingDock.
+ * Prevents Instagram's SPA router (/saved/all-posts/ -> /p/<sc>/ modal -> /saved/all-posts/)
+ * from tearing down and resetting the Saved Posts dock while a batch is active or a post modal is open.
+ */
+export function shouldPreserveFloatingDock(params: DockPreservationParams): boolean {
+  if (params.existingMode !== 'saved') return false;
+  if (params.savedBatchRunning) return true;
+  if (params.hasOpenPostDialog && /^\/(?:p|reel)\//.test(params.pathname || '')) {
+    return true;
+  }
+  return false;
+}
+
+export interface DownloadHistoryEntry {
+  id: string;
+  timestamp: string;
+  username: string;
+  category: string;
+  shortcode: string;
+  parentMediaId: string;
+  format: 'photo' | 'video';
+  filename: string;
+  source: string;
+  unsaved: boolean;
+}
+
+export interface CumulativeDownloadStats {
+  totalFiles: number;
+  totalPhotos: number;
+  totalVideos: number;
+  totalUnsaved: number;
+  byCategory: Record<string, number>;
+  byUsername: Record<string, number>;
+  lastDownloadAt: string | null;
+}
+
+export function mergeDownloadHistory(
+  existing: DownloadHistoryEntry[],
+  additions: DownloadHistoryEntry[],
+  maxEntries = 2000
+): DownloadHistoryEntry[] {
+  const seen = new Set<string>();
+  const merged: DownloadHistoryEntry[] = [];
+  for (const item of [...additions, ...existing]) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+    if (merged.length >= maxEntries) break;
+  }
+  return merged;
+}
+
+export function computeDownloadStats(
+  additions: DownloadHistoryEntry[],
+  previous?: Partial<CumulativeDownloadStats>
+): CumulativeDownloadStats {
+  const stats: CumulativeDownloadStats = {
+    totalFiles: previous?.totalFiles ?? 0,
+    totalPhotos: previous?.totalPhotos ?? 0,
+    totalVideos: previous?.totalVideos ?? 0,
+    totalUnsaved: previous?.totalUnsaved ?? 0,
+    byCategory: { ...(previous?.byCategory || {}) },
+    byUsername: { ...(previous?.byUsername || {}) },
+    lastDownloadAt: previous?.lastDownloadAt ?? null,
+  };
+
+  for (const entry of additions) {
+    stats.totalFiles += 1;
+    if (entry.format === 'video') stats.totalVideos += 1;
+    else stats.totalPhotos += 1;
+    if (entry.unsaved) stats.totalUnsaved += 1;
+    const cat = entry.category || 'media';
+    stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
+    const user = entry.username || 'instagram';
+    stats.byUsername[user] = (stats.byUsername[user] || 0) + 1;
+    if (!stats.lastDownloadAt || entry.timestamp > stats.lastDownloadAt) {
+      stats.lastDownloadAt = entry.timestamp;
+    }
+  }
+  return stats;
+}
