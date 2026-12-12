@@ -177,6 +177,50 @@ export function resolveActiveSlideIndexFromRatios(ratios: number[]): number {
   return Math.min(completed, ratios.length - 1);
 }
 
+export interface ViewportMediaBox {
+  top: number;
+  bottom: number;
+  playing?: boolean;
+}
+
+/**
+ * Picks the index of the media card/video most centered and visible in the viewport,
+ * giving a tie-break preference to actively playing videos in fullscreen Reels feeds.
+ */
+export function pickMostVisibleMediaIndex(
+  boxes: ViewportMediaBox[],
+  viewportHeight: number
+): number {
+  if (!Array.isArray(boxes) || boxes.length === 0 || viewportHeight <= 0) return -1;
+
+  const viewportCenter = viewportHeight / 2;
+  let bestIndex = -1;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < boxes.length; i++) {
+    const { top, bottom, playing } = boxes[i];
+    const height = bottom - top;
+    if (height <= 0) continue;
+
+    const visibleTop = Math.max(0, top);
+    const visibleBottom = Math.min(viewportHeight, bottom);
+    const visibleHeight = visibleBottom - visibleTop;
+    if (visibleHeight <= 0) continue;
+
+    const visibleRatio = visibleHeight / Math.min(height, viewportHeight);
+    const center = (top + bottom) / 2;
+    const centerCloseness = 1 - Math.min(1, Math.abs(center - viewportCenter) / viewportHeight);
+    const score = visibleRatio * 2 + centerCloseness + (playing ? 0.65 : 0);
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+
+  return bestIndex;
+}
+
 /**
  * Mirrors rust-core/src/media_ranker.rs::select_highest_resolution.
  * Scores candidates by pixel area, then bitrate, then file size to guarantee

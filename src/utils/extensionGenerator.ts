@@ -32,7 +32,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.4.1',
+      version: '1.4.2',
       description:
         'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
@@ -1118,6 +1118,125 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return { unsavedCount, totalRequested: uniqueIds.length, failedIds };
   }
 
+  function pickMostVisibleMediaIndex(boxes, viewportHeight) {
+    if (!Array.isArray(boxes) || boxes.length === 0 || viewportHeight <= 0) return -1;
+    const viewportCenter = viewportHeight / 2;
+    let bestIndex = -1;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < boxes.length; i++) {
+      const { top, bottom, playing } = boxes[i];
+      const height = bottom - top;
+      if (height <= 0) continue;
+      const visibleHeight = Math.min(viewportHeight, bottom) - Math.max(0, top);
+      if (visibleHeight <= 0) continue;
+
+      const visibleRatio = visibleHeight / Math.min(height, viewportHeight);
+      const center = (top + bottom) / 2;
+      const centerCloseness = 1 - Math.min(1, Math.abs(center - viewportCenter) / viewportHeight);
+      const score = visibleRatio * 2 + centerCloseness + (playing ? 0.65 : 0);
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = i;
+      }
+    }
+    return bestIndex;
+  }
+
+  function extractReelShortcodeFromUrl(url) {
+    const match = String(url || '').match(/\\/(?:reel|reels|p)\\/([^/?#]+)/);
+    const sc = match?.[1] || '';
+    if (!sc || ['audio', 'videos', 'all-posts'].includes(sc.toLowerCase())) return '';
+    return sc;
+  }
+
+  function findActiveVideoElement() {
+    const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width >= 160 && r.height >= 200;
+    });
+    if (videos.length === 0) return null;
+    const boxes = videos.map((v) => {
+      const r = v.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, playing: !v.paused && v.readyState >= 2 };
+    });
+    const idx = pickMostVisibleMediaIndex(boxes, window.innerHeight || 900);
+    return idx >= 0 ? videos[idx] : videos[0];
+  }
+
+  // Mendeteksi shortcode Reel yang sedang aktif (baik dari URL, kartu video di tengah layar, maupun tautan terlihat)
+  function findActiveReelShortcode() {
+    const fromUrl = extractReelShortcodeFromUrl(window.location.href);
+    if (fromUrl) return fromUrl;
+
+    const activeVideo = findActiveVideoElement();
+    if (activeVideo) {
+      let node = activeVideo.parentElement;
+      for (let depth = 0; depth < 10 && node && node !== document.body; depth++) {
+        const anchors = Array.from(
+          node.querySelectorAll('a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"]')
+        );
+        for (const a of anchors) {
+          const sc = extractReelShortcodeFromUrl(a.href);
+          if (sc) return sc;
+        }
+        node = node.parentElement;
+      }
+    }
+
+    const visibleLinks = Array.from(
+      document.querySelectorAll('a[href*="/reel/"], a[href*="/reels/"]')
+    ).filter((a) => {
+      const sc = extractReelShortcodeFromUrl(a.href);
+      const r = a.getBoundingClientRect();
+      return Boolean(sc) && r.width > 0 && r.height > 0;
+    });
+    if (visibleLinks.length > 0) {
+      const boxes = visibleLinks.map((a) => {
+        const r = a.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom };
+      });
+      const idx = pickMostVisibleMediaIndex(boxes, window.innerHeight || 900);
+      if (idx >= 0) return extractReelShortcodeFromUrl(visibleLinks[idx].href);
+    }
+
+    return '';
+  }
+
+  async function fetchActiveReelItems() {
+    const sc = findActiveReelShortcode();
+    if (sc) {
+      const items = await fetchMediaInfoById(shortcodeToMediaId(sc), 'reel');
+      if (items.length > 0) return items;
+    }
+
+    // Cadangan langsung bila video non-blob terpasang di elemen <video> aktif
+    const activeVideo = findActiveVideoElement();
+    const directSrc = activeVideo?.currentSrc || activeVideo?.src || '';
+    if (directSrc.startsWith('https://') && !directSrc.startsWith('blob:')) {
+      return [
+        {
+          id: \`reel_dom_\${Date.now()}\`,
+          pk: '',
+          parentMediaId: '',
+          shortcode: sc || \`reel_\${Date.now().toString().slice(-6)}\`,
+          slideIndex: 0,
+          username: detectActiveUsername(),
+          category: 'reel',
+          format: 'video',
+          url: directSrc,
+          thumbnailUrl: activeVideo.poster || directSrc,
+          width: activeVideo.videoWidth || 1080,
+          height: activeVideo.videoHeight || 1920,
+          takenAt: new Date().toISOString().slice(0, 10),
+        },
+      ];
+    }
+
+    return [];
+  }
+
   function collectVisiblePostLinks(limit = 18) {
     const seen = new Set();
     document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').forEach((a) => {
@@ -1129,6 +1248,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   async function scanCurrentView(options = {}) {
     const href = window.location.href;
+    const path = window.location.pathname;
     const username = detectActiveUsername();
     const maxPosts = Number(options.maxPosts) >= 0 ? Number(options.maxPosts) : 20;
 
@@ -1149,13 +1269,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (items.length > 0) return { username: items[0].username || storyTarget.username, items };
     }
 
-    // 3. Postingan atau Reel tunggal (/p/<sc>/ atau /reel/<sc>/)
+    // 3. Postingan atau Reel tunggal (/p/<sc>/, /reel/<sc>/, atau feed layar penuh /reels/)
     const postMatch = href.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/);
-    if (postMatch?.[1]) {
+    if (postMatch?.[1] && !['audio', 'videos'].includes(postMatch[1].toLowerCase())) {
       const mediaId = shortcodeToMediaId(postMatch[1]);
       const category = href.includes('/reel') ? 'reel' : 'post';
       const items = await fetchMediaInfoById(mediaId, category);
       if (items.length > 0) return { username: items[0].username || username, items };
+    }
+    if (path === '/reels' || path.startsWith('/reels/') || path.startsWith('/reel/')) {
+      const reelItems = await fetchActiveReelItems();
+      if (reelItems.length > 0) return { username: reelItems[0].username || username, items: reelItems };
     }
 
     // 4. Halaman profil / tab Reels (resolusi tautan awal sesuai batas post via /api/v1/media/<id>/info/)
@@ -1363,7 +1487,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const path = window.location.pathname;
     const isSavedPage = Boolean(parseSavedPageUrl(href));
     const isStoryOrHighlight = path.startsWith('/stories/');
-    const isFullscreenReel = path.startsWith('/reels/') && !document.querySelector('article');
+    const hasInjectedArticleBtn = Boolean(document.querySelector(\`article[\${BTN_ATTR}="1"]\`));
+    const isFullscreenReel =
+      path === '/reels' ||
+      path.startsWith('/reels/') ||
+      (path.startsWith('/reel/') && !hasInjectedArticleBtn);
     const existing = document.getElementById(DOCK_ID);
 
     if (!isSavedPage && !isStoryOrHighlight && !isFullscreenReel) {
@@ -1547,8 +1675,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const span = reelBtn.querySelector('span');
         if (span) span.textContent = 'Memuat HD...';
         try {
-          const sc = window.location.href.match(/\\/(?:reel|reels)\\/([^/?#]+)/)?.[1];
-          const items = sc ? await fetchMediaInfoById(shortcodeToMediaId(sc), 'reel') : [];
+          const items = await fetchActiveReelItems();
           if (items.length > 0) {
             chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
             if (span) span.textContent = 'Tersimpan';

@@ -11,6 +11,7 @@ import {
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  pickMostVisibleMediaIndex,
   resolveActiveSlideIndexFromRatios,
   sanitizePathSegment,
   selectHighestResolution,
@@ -79,6 +80,32 @@ test('resolveActiveSlideIndexFromRatios identifies active Story/Highlight slide 
   assert.equal(resolveActiveSlideIndexFromRatios([1, 0.99, 0]), 1);
   assert.equal(resolveActiveSlideIndexFromRatios([1, 1, 0]), 2);
   assert.equal(resolveActiveSlideIndexFromRatios([1, 1, 1]), 2);
+});
+
+test('pickMostVisibleMediaIndex picks centered and playing fullscreen Reel card', () => {
+  assert.equal(pickMostVisibleMediaIndex([], 900), -1);
+  assert.equal(
+    pickMostVisibleMediaIndex(
+      [
+        { top: -850, bottom: -50, playing: false },
+        { top: 40, bottom: 860, playing: true },
+        { top: 920, bottom: 1740, playing: false },
+      ],
+      900
+    ),
+    1
+  );
+  // Two cards partially visible; prefer the one playing & more centered
+  assert.equal(
+    pickMostVisibleMediaIndex(
+      [
+        { top: -400, bottom: 320, playing: false },
+        { top: 340, bottom: 1060, playing: true },
+      ],
+      900
+    ),
+    1
+  );
 });
 
 test('selectHighestResolution picks maximum pixel area then bitrate', () => {
@@ -280,6 +307,8 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   assert.ok(contentScript.content.includes('detectActiveSlideIndexFromDom'));
   assert.ok(contentScript.content.includes('captureVisibleStoryDomFallback'));
   assert.ok(contentScript.content.includes('extractCdnFilenameToken'));
+  assert.ok(contentScript.content.includes('findActiveReelShortcode'));
+  assert.ok(contentScript.content.includes('fetchActiveReelItems'));
 
   const bgScript = files.find((f) => f.path === 'background.js');
   assert.ok(bgScript);
