@@ -4,9 +4,12 @@ import { SIMULATED_PROFILES } from '../data/mockProfiles';
 import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
+  buildZipBundleFilename,
+  normalizeRelativeFolderParts,
   validateFolderSettings,
   type AppLanguage,
   type ConflictAction,
+  type DownloadMode,
   type FilenameTemplate,
   type FolderSettings,
 } from '../utils/rustEngine';
@@ -139,6 +142,58 @@ export function FolderSettingsView({
                   : 'Chrome & Brave menyimpan otomatis tanpa dialog pop-up ke subfolder ini.'}
               </p>
             )}
+          </div>
+
+          <div className="space-y-2 pt-5 border-t border-black/[0.06] dark:border-white/[0.08]">
+            <label
+              htmlFor="download-mode"
+              className="block text-sm font-medium text-slate-900 dark:text-white"
+            >
+              {isEn ? 'Download Mode (Optional)' : 'Mode Unduhan (Opsional)'}
+            </label>
+            <select
+              id="download-mode"
+              value={draft.downloadMode || 'browser'}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  downloadMode: e.target.value as DownloadMode,
+                }))
+              }
+              className="w-full h-11 px-4 rounded-2xl liquid-glass-control text-sm text-slate-900 dark:text-white bg-white dark:bg-[#171923] focus-visible:outline-2 focus-visible:outline-[#E1306C]"
+            >
+              <option value="browser">
+                {isEn
+                  ? 'Standard Browser — Normal Chrome/Brave downloads (Default)'
+                  : 'Standar Browser — Unduhan Chrome/Brave biasa (Default)'}
+              </option>
+              <option value="direct_folder">
+                {isEn
+                  ? 'Direct Folder Write — Bypass Save As dialogs completely'
+                  : 'Tulis Langsung ke Folder — Lewati dialog Save As sepenuhnya'}
+              </option>
+              <option value="zip_bundle">
+                {isEn
+                  ? 'Single .zip Bundle — Combine batches so Save As opens once'
+                  : 'Bundel 1 File .zip — Gabungkan batch agar dialog muncul 1x saja'}
+              </option>
+            </select>
+            <p
+              data-testid="download-mode-hint"
+              className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed"
+            >
+              {draft.downloadMode === 'direct_folder'
+                ? isEn
+                  ? 'Pick a destination folder once on Instagram (File System Access API). Afterward, HD files write straight to disk with zero browser Save As dialogs.'
+                  : 'Pilih folder tujuan sekali di Instagram (File System Access API). Setelah diizinkan, semua file HD langsung ditulis ke disk tanpa dialog Save As sama sekali.'
+                : draft.downloadMode === 'zip_bundle'
+                  ? isEn
+                    ? 'Packs multi-slide posts or Saved batches into 1 .zip archive (auto-splitting every ~40 MB if very large) so Chrome/Brave only asks Save As once per batch.'
+                    : 'Menggabungkan carousel atau batch Tersimpan ke 1 arsip .zip (otomatis terpecah per ~40 MB jika sangat besar) sehingga dialog Save As hanya muncul 1x per batch.'
+                  : isEn
+                    ? 'Default behavior: each file is saved via Chrome/Brave download manager into your configured Downloads subfolder.'
+                    : 'Perilaku bawaan: setiap file disimpan melalui manajer unduhan Chrome/Brave ke subfolder Downloads pilihan Anda.'}
+            </p>
           </div>
 
           <fieldset className="space-y-3.5 pt-5 border-t border-black/[0.06] dark:border-white/[0.08]">
@@ -358,14 +413,46 @@ export function FolderSettingsView({
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            {isEn
-              ? 'Exact destination paths Chrome & Brave will use for each Instagram media category.'
-              : 'Lokasi otomatis tempat Chrome & Brave menyimpan setiap jenis konten Instagram.'}
+            {draft.downloadMode === 'direct_folder'
+              ? isEn
+                ? 'Subfolder layout written directly inside the folder you authorize via File System Access API.'
+                : 'Struktur subfolder yang langsung ditulis di dalam folder lokal pilihan Anda lewat File System Access API.'
+              : draft.downloadMode === 'zip_bundle'
+                ? isEn
+                  ? 'Single-file downloads use the paths below; multi-slide & Saved batches are packed into 1 .zip archive.'
+                  : 'Unduhan 1 file memakai jalur di bawah; carousel & batch Tersimpan digabung menjadi 1 arsip .zip.'
+                : isEn
+                  ? 'Exact destination paths Chrome & Brave will use for each Instagram media category.'
+                  : 'Lokasi otomatis tempat Chrome & Brave menyimpan setiap jenis konten Instagram.'}
           </p>
+
+          {draft.downloadMode === 'zip_bundle' && (
+            <div
+              data-testid="zip-bundle-preview"
+              className="p-3.5 rounded-2xl bg-[#E1306C]/[0.07] dark:bg-[#E1306C]/[0.14] border border-[#E1306C]/25 space-y-1"
+            >
+              <div className="text-xs font-semibold text-[#E1306C] dark:text-pink-300">
+                {isEn ? 'Batch / Carousel .zip Archive (1x Save As)' : 'Arsip .zip Batch / Carousel (1x Save As)'}
+              </div>
+              <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all">
+                Downloads/{(draft.baseFolder || 'Rusty Squirrel').trim()}/
+                {buildZipBundleFilename('saved', 'nadia.arsitektur', 5, '2026-12-11')}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-3" data-testid="path-preview-list">
             {sampleItems.map(({ label, item }) => {
               const previewPath = buildAutoSavePath(item, draft);
+              const normalized = normalizeRelativeFolderParts(
+                previewPath,
+                (draft.baseFolder || 'Rusty Squirrel').trim()
+              );
+              const directRelative = [...normalized.dirs, normalized.filename].join('/');
+              const renderedPath =
+                draft.downloadMode === 'direct_folder'
+                  ? `${isEn ? '[Chosen Folder]' : '[Folder Pilihan]'}/${directRelative}`
+                  : `Downloads/${previewPath}`;
               return (
                 <div
                   key={label}
@@ -375,7 +462,7 @@ export function FolderSettingsView({
                     {label}
                   </div>
                   <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
-                    Downloads/{previewPath}
+                    {renderedPath}
                   </div>
                 </div>
               );

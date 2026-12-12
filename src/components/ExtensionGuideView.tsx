@@ -533,7 +533,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.5.4</span>
+              <span>v1.6.0</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>

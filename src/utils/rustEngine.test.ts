@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
+  buildZipBundleFilename,
   calculateSelectionStats,
   computeDownloadStats,
   computeFloatingDockPlacement,
@@ -17,6 +18,7 @@ import {
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
   mergeDownloadHistory,
+  normalizeRelativeFolderParts,
   pickMostVisibleMediaIndex,
   resolveActiveSlideIndexFromRatios,
   resolveExactMediaPk,
@@ -574,14 +576,56 @@ test('resolveExactMediaPk prevents IEEE-754 float64 precision loss on 19-digit I
   );
 });
 
-test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal bookmark click, persistent logs/history, and valid JS', () => {
+test('optional download mode defaults, zip bundle naming, and relative folder normalization work accurately', () => {
+  // Default downloadMode MUST stay standard browser so existing workflow is unchanged unless user opts in
+  assert.equal(DEFAULT_FOLDER_SETTINGS.downloadMode, 'browser');
+
+  assert.equal(
+    buildZipBundleFilename('saved', 'nadia.arsitektur', 5, '2026-12-11'),
+    'rusty_squirrel_saved_nadia.arsitektur_2026-12-11_5files.zip'
+  );
+  assert.equal(
+    buildZipBundleFilename('popup', 'studio.kriya', 24, '2026-12-11', 2, 3),
+    'rusty_squirrel_popup_studio.kriya_2026-12-11_24files_part2.zip'
+  );
+  assert.equal(
+    buildZipBundleFilename('post', 'user/bad:name', 1, '2026-12-11'),
+    'rusty_squirrel_post_user_bad_name_2026-12-11_1files.zip'
+  );
+
+  // When chosen local folder matches baseFolder, avoid duplicate nested folder segment
+  assert.deepEqual(
+    normalizeRelativeFolderParts(
+      'Rusty Squirrel/nadia.arsitektur/postingan/photo.jpg',
+      'Rusty Squirrel'
+    ),
+    { dirs: ['nadia.arsitektur', 'postingan'], filename: 'photo.jpg' }
+  );
+  assert.deepEqual(
+    normalizeRelativeFolderParts(
+      'Rusty Squirrel/nadia.arsitektur/postingan/photo.jpg',
+      'Instagram Backup'
+    ),
+    { dirs: ['Rusty Squirrel', 'nadia.arsitektur', 'postingan'], filename: 'photo.jpg' }
+  );
+  // Path traversal segments are stripped safely
+  assert.deepEqual(
+    normalizeRelativeFolderParts('../secret/Rusty Squirrel/a.jpg', 'Rusty Squirrel'),
+    { dirs: ['secret', 'Rusty Squirrel'], filename: 'a.jpg' }
+  );
+});
+
+test('extension generator v1.6.0 emits optional Direct Folder & ZIP Bundle modes, exact 64-bit PK unsave, persistent logs/history, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.5.4');
+  assert.equal(manifest.version, '1.6.0');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
   assert.ok(optionsHtml.includes('id="language"'));
+  assert.ok(optionsHtml.includes('id="downloadMode"'));
+  assert.ok(optionsHtml.includes('value="direct_folder"'));
+  assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
   assert.ok(optionsHtml.includes('id="diagLogOutput"'));
   assert.ok(optionsHtml.includes('id="historyList"'));
@@ -590,6 +634,8 @@ test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal b
   const optionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('OPTIONS_I18N'));
   assert.ok(optionsJs.includes('"language": "en"'));
+  assert.ok(optionsJs.includes('"downloadMode": "browser"'));
+  assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
   assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
   assert.ok(optionsJs.includes('loadLocalRecords'));
@@ -598,6 +644,10 @@ test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal b
   assert.ok(bgJs.includes('recordDownloadHistoryAndStats'));
   assert.ok(bgJs.includes('recordUnsaveInHistory'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_UNSAVE'));
+  assert.ok(bgJs.includes('downloadMediaAsZipBundle'));
+  assert.ok(bgJs.includes('buildZipArchiveBytes'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_FETCH_MEDIA_BASE64'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_LOCAL_DOWNLOAD'));
 
   const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
   assert.ok(popupHtml.includes('Scan This Page'));
@@ -606,6 +656,8 @@ test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal b
   const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
   assert.ok(popupJs.includes('POPUP_I18N'));
   assert.ok(popupJs.includes("let activeLang = 'en'"));
+  assert.ok(popupJs.includes("let activeDownloadMode = 'browser'"));
+  assert.ok(popupJs.includes('RUSTY_SQUIRREL_DIRECT_WRITE_IF_GRANTED'));
   assert.ok(popupJs.includes('RUSTY_SQUIRREL_UNSAVE_MEDIA'));
 
   const contentJs = enFiles.find((f) => f.path === 'content.js')!.content;
@@ -619,6 +671,10 @@ test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal b
   assert.ok(contentJs.includes('sortInnermostControls'));
   assert.ok(contentJs.includes('triggerSingleReactClick'));
   assert.ok(contentJs.includes('unsaveViaNativePostModal'));
+  assert.ok(contentJs.includes('sessionRestUnsaveDead'));
+  assert.ok(contentJs.includes('ensureDirectFolderHandle'));
+  assert.ok(contentJs.includes('writeItemsToDirectFolder'));
+  assert.ok(contentJs.includes('RUSTY_SQUIRREL_DIRECT_WRITE_IF_GRANTED'));
   assert.ok(contentJs.includes('isUnsaveApiResponseOk'));
   assert.ok(contentJs.includes('computeFloatingDockPlacement'));
   assert.ok(contentJs.includes('shouldPreserveFloatingDock'));
@@ -637,6 +693,22 @@ test('extension generator v1.5.4 emits exact 64-bit PK unsave, innermost modal b
     assert.doesNotThrow(
       () => new vm.Script(jsFile.content, { filename: `en/${jsFile.path}` }),
       `Generated EN JS syntax error in ${jsFile.path}`
+    );
+  }
+
+  // Also validate generated JS when initialized with direct_folder & zip_bundle defaults
+  const directIdFiles = generateExtensionFiles({
+    ...DEFAULT_FOLDER_SETTINGS,
+    language: 'id',
+    downloadMode: 'direct_folder',
+  });
+  assert.ok(
+    directIdFiles.find((f) => f.path === 'options.js')!.content.includes('"downloadMode": "direct_folder"')
+  );
+  for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
+    assert.doesNotThrow(
+      () => new vm.Script(jsFile.content, { filename: `direct/${jsFile.path}` }),
+      `Generated direct_folder JS syntax error in ${jsFile.path}`
     );
   }
 });

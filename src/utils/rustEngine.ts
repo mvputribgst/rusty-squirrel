@@ -7,6 +7,7 @@ export type FilenameTemplate =
   | 'username_shortcode'
   | 'shortcode_only';
 export type ConflictAction = 'uniquify' | 'overwrite';
+export type DownloadMode = 'browser' | 'direct_folder' | 'zip_bundle';
 
 export interface MediaCandidate {
   id: string;
@@ -42,6 +43,7 @@ export interface FolderSettings {
   groupHighlightSubfolder: boolean;
   filenameTemplate: FilenameTemplate;
   conflictAction: ConflictAction;
+  downloadMode: DownloadMode;
   alwaysSelectHighestHd: boolean;
   defaultDarkMode: boolean;
   language: AppLanguage;
@@ -54,6 +56,7 @@ export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
   groupHighlightSubfolder: true,
   filenameTemplate: 'username_date_shortcode',
   conflictAction: 'uniquify',
+  downloadMode: 'browser',
   alwaysSelectHighestHd: true,
   defaultDarkMode: true,
   language: 'id',
@@ -697,4 +700,57 @@ export function resolveExactMediaPk(input: RawMediaPkInput): string {
   }
   return '';
 }
+
+/**
+ * Mirrors background.js::buildZipBundleFilename.
+ * Generates a clean, OS-safe archive filename for single-.zip batch downloads.
+ */
+export function buildZipBundleFilename(
+  source: string,
+  username: string,
+  itemCount: number,
+  dateStr?: string,
+  partIndex = 1,
+  totalParts = 1
+): string {
+  const safeSource = sanitizePathSegment(source || 'batch') || 'batch';
+  const safeUser = sanitizePathSegment(username || 'instagram') || 'instagram';
+  const safeDate = sanitizePathSegment(dateStr || new Date().toISOString().slice(0, 10)) || '2026-12-12';
+  const count = Math.max(1, Math.floor(itemCount || 1));
+  const partSuffix = totalParts > 1 ? `_part${partIndex}` : '';
+  return `rusty_squirrel_${safeSource}_${safeUser}_${safeDate}_${count}files${partSuffix}.zip`;
+}
+
+/**
+ * Mirrors content.js::normalizeRelativeFolderParts.
+ * Splits a relative auto-save path into nested directory segments and filename,
+ * deduplicating the leading baseFolder segment if it already matches the picked folder name.
+ */
+export function normalizeRelativeFolderParts(
+  fullRelativePath: string,
+  chosenFolderName?: string
+): { dirs: string[]; filename: string } {
+  const parts = String(fullRelativePath || '')
+    .split(/[\\/]/)
+    .map((seg) => seg.trim())
+    .filter((seg) => Boolean(seg) && seg !== '.' && seg !== '..');
+
+  if (parts.length === 0) {
+    return { dirs: [], filename: 'media.jpg' };
+  }
+
+  const filename = parts.pop()!;
+  const dirs = [...parts];
+
+  if (
+    chosenFolderName &&
+    dirs.length > 0 &&
+    dirs[0].toLowerCase() === chosenFolderName.trim().toLowerCase()
+  ) {
+    dirs.shift();
+  }
+
+  return { dirs, filename };
+}
+
 
