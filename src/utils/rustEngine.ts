@@ -1,3 +1,4 @@
+export type AppLanguage = 'id' | 'en';
 export type MediaCategory = 'post' | 'story' | 'highlight' | 'reel' | 'saved';
 export type MediaFormat = 'photo' | 'video';
 export type FilenameTemplate =
@@ -43,6 +44,7 @@ export interface FolderSettings {
   conflictAction: ConflictAction;
   alwaysSelectHighestHd: boolean;
   defaultDarkMode: boolean;
+  language: AppLanguage;
 }
 
 export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
@@ -54,6 +56,7 @@ export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
   conflictAction: 'uniquify',
   alwaysSelectHighestHd: true,
   defaultDarkMode: true,
+  language: 'id',
 };
 
 export interface FolderValidationResult {
@@ -275,15 +278,24 @@ export function sanitizeFolderSegment(input: string): string {
   return cleaned.slice(0, 64);
 }
 
-export function validateFolderSettings(settings: FolderSettings): FolderValidationResult {
+export function validateFolderSettings(
+  settings: FolderSettings,
+  lang: AppLanguage = settings.language ?? 'id'
+): FolderValidationResult {
+  const isEn = lang === 'en';
   const raw = settings.baseFolder.trim();
   if (!raw) {
-    return { valid: false, error: 'Nama folder utama wajib diisi.' };
+    return {
+      valid: false,
+      error: isEn ? 'Base folder name is required.' : 'Nama folder utama wajib diisi.',
+    };
   }
   if (raw.includes('..') || raw.startsWith('/') || raw.startsWith('\\')) {
     return {
       valid: false,
-      error: 'Gunakan path relatif di dalam folder Unduhan browser (tanpa ".." atau "/" di awal).',
+      error: isEn
+        ? 'Use a relative path inside your browser Downloads folder (no ".." or leading "/").'
+        : 'Gunakan path relatif di dalam folder Unduhan browser (tanpa ".." atau "/" di awal).',
     };
   }
   const segments = raw
@@ -294,7 +306,9 @@ export function validateFolderSettings(settings: FolderSettings): FolderValidati
   if (segments.length === 0) {
     return {
       valid: false,
-      error: 'Nama folder hanya boleh menggunakan huruf, angka, spasi, tanda hubung, atau garis bawah.',
+      error: isEn
+        ? 'Folder name may only contain letters, numbers, spaces, hyphens, or underscores.'
+        : 'Nama folder hanya boleh menggunakan huruf, angka, spasi, tanda hubung, atau garis bawah.',
     };
   }
   return { valid: true };

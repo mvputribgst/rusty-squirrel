@@ -7,12 +7,24 @@ import { TopBar, type WorkspaceTab } from './components/TopBar';
 import { buildExtensionZipEntries } from './utils/extensionGenerator';
 import {
   DEFAULT_FOLDER_SETTINGS,
+  type AppLanguage,
   type FolderSettings,
 } from './utils/rustEngine';
 import { createZipArchive, triggerBrowserDownload } from './utils/zipBuilder';
 
 const STORAGE_SETTINGS_KEY = 'rusty_squirrel_folder_settings_v2';
 const STORAGE_THEME_KEY = 'rusty_squirrel_theme_dark_v1';
+const STORAGE_LANG_KEY = 'rusty_squirrel_lang_v1';
+
+function loadInitialLanguage(): AppLanguage {
+  try {
+    const raw = localStorage.getItem(STORAGE_LANG_KEY);
+    if (raw === 'en' || raw === 'id') return raw;
+    return 'id';
+  } catch {
+    return 'id';
+  }
+}
 
 function loadInitialSettings(): FolderSettings {
   try {
@@ -52,15 +64,23 @@ function loadInitialDarkMode(): boolean {
   }
 }
 
-function formatCurrentTime(): string {
+function formatCurrentTime(language: AppLanguage): string {
   const now = new Date();
-  return now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return now.toLocaleTimeString(language === 'en' ? 'en-US' : 'id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('guide');
   const [darkMode, setDarkMode] = useState<boolean>(loadInitialDarkMode);
-  const [settings, setSettings] = useState<FolderSettings>(loadInitialSettings);
+  const [language, setLanguage] = useState<AppLanguage>(loadInitialLanguage);
+  const [settings, setSettings] = useState<FolderSettings>(() => ({
+    ...loadInitialSettings(),
+    language: loadInitialLanguage(),
+  }));
   const [inspectFilePath, setInspectFilePath] = useState<string | null>(null);
   const [lastBuildInfo, setLastBuildInfo] = useState<{
     filename: string;
@@ -86,29 +106,44 @@ export default function App() {
     return () => cancelAnimationFrame(raf1);
   }, [darkMode]);
 
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title =
+      language === 'en'
+        ? 'Rusty Squirrel — Local Instagram HD Downloader for Chrome & Brave'
+        : 'Rusty Squirrel — Pengunduh Media Instagram Lokal untuk Chrome & Brave';
+    try {
+      localStorage.setItem(STORAGE_LANG_KEY, language);
+    } catch {
+      // Ignore storage quota restrictions
+    }
+    setSettings((prev) => (prev.language === language ? prev : { ...prev, language }));
+  }, [language]);
+
   const handleSelectTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSaveSettings = (next: FolderSettings) => {
-    setSettings(next);
+    const synced: FolderSettings = { ...next, language };
+    setSettings(synced);
     try {
-      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(next));
+      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(synced));
     } catch {
       // Ignore storage quota restrictions
     }
   };
 
   const handleDownloadExtension = () => {
-    const entries = buildExtensionZipEntries(settings);
+    const entries = buildExtensionZipEntries({ ...settings, language });
     const zipBytes = createZipArchive(entries);
     const filename = 'rusty-squirrel-chrome-brave-extension.zip';
     triggerBrowserDownload(new Blob([zipBytes], { type: 'application/zip' }), filename);
     setLastBuildInfo({
       filename,
       fileCount: entries.length,
-      timestamp: formatCurrentTime(),
+      timestamp: formatCurrentTime(language),
     });
     handleSelectTab('package');
   };
@@ -117,6 +152,8 @@ export default function App() {
     setInspectFilePath(filePath);
     handleSelectTab('source');
   };
+
+  const effectiveSettings: FolderSettings = { ...settings, language };
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#F3F4F8] dark:bg-[#07080B] text-slate-900 dark:text-slate-100">
@@ -136,13 +173,16 @@ export default function App() {
           onSelectTab={handleSelectTab}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((prev) => !prev)}
+          language={language}
+          onToggleLanguage={() => setLanguage((prev) => (prev === 'id' ? 'en' : 'id'))}
           onDownloadExtension={handleDownloadExtension}
         />
 
         <main className="flex-1 w-full max-w-[1140px] mx-auto px-3 sm:px-6 pt-6 sm:pt-8">
           {activeTab === 'guide' && (
             <ExtensionGuideView
-              settings={settings}
+              settings={effectiveSettings}
+              language={language}
               onDownloadExtension={handleDownloadExtension}
               onOpenFolderSettings={() => handleSelectTab('folder')}
               onOpenInstallGuide={() => handleSelectTab('package')}
@@ -150,12 +190,17 @@ export default function App() {
           )}
 
           {activeTab === 'folder' && (
-            <FolderSettingsView settings={settings} onSaveSettings={handleSaveSettings} />
+            <FolderSettingsView
+              settings={effectiveSettings}
+              language={language}
+              onSaveSettings={handleSaveSettings}
+            />
           )}
 
           {activeTab === 'package' && (
             <ExtensionPackagerView
-              settings={settings}
+              settings={effectiveSettings}
+              language={language}
               lastBuildInfo={lastBuildInfo}
               onDownloadExtension={handleDownloadExtension}
               onInspectSource={handleInspectSource}
@@ -163,7 +208,11 @@ export default function App() {
           )}
 
           {activeTab === 'source' && (
-            <RustSourceExplorer settings={settings} initialFilePath={inspectFilePath} />
+            <RustSourceExplorer
+              settings={effectiveSettings}
+              language={language}
+              initialFilePath={inspectFilePath}
+            />
           )}
         </main>
       </div>

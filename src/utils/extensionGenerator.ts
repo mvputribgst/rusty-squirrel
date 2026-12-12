@@ -11,6 +11,9 @@ export interface ExtensionSourceFile {
 }
 
 export function generateExtensionFiles(settings: FolderSettings): ExtensionSourceFile[] {
+  const lang = settings.language === 'en' ? 'en' : 'id';
+  const isEn = lang === 'en';
+
   const defaultConfigJson = JSON.stringify(
     {
       baseFolder: settings.baseFolder.trim() || 'Rusty Squirrel',
@@ -23,6 +26,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       defaultDarkMode: settings.defaultDarkMode,
       defaultSavedLimit: 20,
       defaultAutoUnsave: false,
+      language: lang,
     },
     null,
     2
@@ -31,10 +35,13 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.4.2',
-      description:
-        'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
+      name: isEn
+        ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
+        : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
+      version: '1.5.0',
+      description: isEn
+        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with bilingual EN/ID UI, local Settings page, post limit & verified auto-unsave. Rust/WASM core, zero external servers.'
+        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan dukungan dwibahasa ID/EN, halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -43,7 +50,9 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       ],
       action: {
         default_popup: 'popup.html',
-        default_title: 'Rusty Squirrel — Simpan Media IG Lokal',
+        default_title: isEn
+          ? 'Rusty Squirrel — Save Instagram HD Locally'
+          : 'Rusty Squirrel — Simpan Media IG Lokal',
         default_icon: {
           '16': 'icons/icon16.png',
           '48': 'icons/icon48.png',
@@ -592,11 +601,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 `;
 
-  const contentJs = `// Rusty Squirrel Content Script v1.2 — Berjalan 100% lokal di tab instagram.com Anda.
-// Mendukung Postingan/Carousel/Reels (/api/v1/media/<id>/info/), Story penuh
-// (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/?reel_ids=<user_id>),
-// Highlight (reel_ids=highlight:<id>), akun privat (shortcode 38-39 karakter),
-// tombol sejajar ikon Bookmark pada postingan, serta dock mengambang untuk Story/Highlight/Reels.
+  const contentJs = `// Rusty Squirrel Content Script v1.5 — Runs 100% locally inside your instagram.com tab.
+// Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
+// (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
+// Saved Posts (/saved/all-posts/ + verified auto-unsave), and bilingual ID/EN floating docks.
 
 (() => {
   const IG_APP_ID = '936619743392459';
@@ -605,6 +613,110 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const DOCK_ID = 'rusty-squirrel-story-dock';
   const userIdCache = new Map();
   let stopScrollRequested = false;
+  let activeLang = '${lang}';
+
+  const EXT_I18N = {
+    id: {
+      postBtnTitle: 'Unduh HD dengan Rusty Squirrel',
+      loading: 'Memuat...',
+      loadingHd: 'Memuat HD...',
+      saved: 'Tersimpan',
+      savedCount: 'Tersimpan ({count})',
+      failed: 'Gagal',
+      notFound: 'Tidak Ditemukan',
+      loadFailed: 'Gagal Muat',
+      limitLabel: 'Jumlah',
+      limitTitle: '0 = unduh semua postingan tersimpan',
+      autoUnsave: 'Unsave otomatis',
+      downloadSaved: 'Unduh Tersimpan',
+      stop: 'Hentikan',
+      stopping: 'Menghentikan proses setelah item saat ini...',
+      scanning: 'Memindai...',
+      downloading: 'Mengunduh...',
+      unsavingBtn: 'Meng-unsave...',
+      fetchingLimit: 'Mengambil maksimal {max} postingan tersimpan...',
+      fetchingAll: 'Mengambil seluruh postingan tersimpan...',
+      noSavedFound: 'Tidak ada postingan tersimpan yang berhasil dimuat.',
+      downloadingVerify: 'Mengunduh {count} file HD & memverifikasi sebelum unsave...',
+      downloadingFiles: 'Mengunduh {count} file HD ke folder Rusty Squirrel...',
+      downloadFailed: 'Gagal mengunduh: {error}',
+      unknownError: 'kesalahan tidak diketahui',
+      unsavingStatus: '{count} file tersimpan. Meng-unsave {total} postingan...',
+      savedAndUnsaved: 'Selesai! {count} file diunduh & {unsaved}/{total} postingan di-unsave.',
+      savedDone: 'Selesai! {count} file HD berhasil diunduh.',
+      errorOccurred: 'Terjadi kendala: {error}',
+      downloadThisSlide: 'Unduh Slide Ini',
+      allSlides: 'Semua Slide',
+      downloadReelHd: 'Unduh Reel HD',
+    },
+    en: {
+      postBtnTitle: 'Download HD with Rusty Squirrel',
+      loading: 'Loading...',
+      loadingHd: 'Loading HD...',
+      saved: 'Saved',
+      savedCount: 'Saved ({count})',
+      failed: 'Failed',
+      notFound: 'Not Found',
+      loadFailed: 'Load Failed',
+      limitLabel: 'Limit',
+      limitTitle: '0 = download all saved posts',
+      autoUnsave: 'Auto-unsave',
+      downloadSaved: 'Download Saved',
+      stop: 'Stop',
+      stopping: 'Stopping after the current item...',
+      scanning: 'Scanning...',
+      downloading: 'Downloading...',
+      unsavingBtn: 'Unsaving...',
+      fetchingLimit: 'Fetching up to {max} saved posts...',
+      fetchingAll: 'Fetching all saved posts...',
+      noSavedFound: 'No saved posts could be loaded.',
+      downloadingVerify: 'Downloading {count} HD files & verifying before unsave...',
+      downloadingFiles: 'Downloading {count} HD files to Rusty Squirrel folder...',
+      downloadFailed: 'Download failed: {error}',
+      unknownError: 'unknown error',
+      unsavingStatus: '{count} files saved. Unsaving {total} posts...',
+      savedAndUnsaved: 'Done! {count} files downloaded & {unsaved}/{total} posts unsaved.',
+      savedDone: 'Done! {count} HD files downloaded.',
+      errorOccurred: 'Something went wrong: {error}',
+      downloadThisSlide: 'Download This Slide',
+      allSlides: 'All Slides',
+      downloadReelHd: 'Download HD Reel',
+    },
+  };
+
+  function t(key, vars = {}) {
+    const dict = EXT_I18N[activeLang] || EXT_I18N.id;
+    let str = dict[key] || EXT_I18N.id[key] || key;
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replace(new RegExp(\`\\\\{\${k}\\\\}\`, 'g'), String(v));
+    }
+    return str;
+  }
+
+  chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
+    const nextLang = stored?.rustySquirrelConfig?.language;
+    if (nextLang === 'en' || nextLang === 'id') {
+      activeLang = nextLang;
+      const existingDock = document.getElementById(DOCK_ID);
+      if (existingDock) {
+        existingDock.remove();
+        syncFloatingMediaDock();
+      }
+    }
+  });
+
+  chrome.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes.rustySquirrelConfig?.newValue) return;
+    const nextLang = changes.rustySquirrelConfig.newValue.language;
+    if ((nextLang === 'en' || nextLang === 'id') && nextLang !== activeLang) {
+      activeLang = nextLang;
+      const existingDock = document.getElementById(DOCK_ID);
+      if (existingDock) {
+        existingDock.remove();
+        syncFloatingMediaDock();
+      }
+    }
+  });
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1371,7 +1483,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       window.matchMedia('(prefers-color-scheme: dark)').matches;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.title = 'Unduh HD dengan Rusty Squirrel';
+    btn.title = t('postBtnTitle');
     btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
     btn.style.cssText = isDark
       ? 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);backdrop-filter:blur(10px);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s,transform .15s;'
@@ -1440,7 +1552,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         ev.preventDefault();
         ev.stopPropagation();
         const label = btn.querySelector('span');
-        if (label) label.textContent = 'Memuat...';
+        if (label) label.textContent = t('loading');
         try {
           const postAnchor =
             article.querySelector('a[href*="/p/"], a[href*="/reel/"]') ||
@@ -1455,12 +1567,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
           if (items.length > 0) {
             chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
-            if (label) label.textContent = \`Tersimpan (\${items.length})\`;
+            if (label) label.textContent = t('savedCount', { count: items.length });
           } else if (label) {
-            label.textContent = 'Gagal';
+            label.textContent = t('failed');
           }
         } catch {
-          if (label) label.textContent = 'Gagal';
+          if (label) label.textContent = t('failed');
         }
         setTimeout(() => {
           const l = btn.querySelector('span');
@@ -1500,12 +1612,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     const mode = isSavedPage ? 'saved' : isStoryOrHighlight ? 'story' : 'reel';
-    if (existing && existing.dataset.mode === mode) return;
+    if (existing && existing.dataset.mode === mode && existing.dataset.lang === activeLang) return;
     if (existing) existing.remove();
 
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
     dock.dataset.mode = mode;
+    dock.dataset.lang = activeLang;
     dock.style.cssText =
       'position:fixed;right:20px;bottom:20px;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:18px;background:rgba(15,17,24,0.84);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:520px;';
 
@@ -1524,14 +1637,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       limitLabel.style.cssText =
         'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
       limitLabel.innerHTML =
-        '<span>Jumlah</span><input type="number" min="0" max="500" value="20" title="0 = unduh semua postingan tersimpan" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />';
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="20" title="\${t('limitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
       const unsaveLabel = document.createElement('label');
       unsaveLabel.style.cssText =
         'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
       unsaveLabel.innerHTML =
-        '<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>Unsave otomatis</span>';
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
       const unsaveCheck = unsaveLabel.querySelector('input');
 
       chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
@@ -1545,8 +1658,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
       });
 
-      const startBtn = makeDockBtn('Unduh Tersimpan', true);
-      const stopBtn = makeDockBtn('Hentikan', false);
+      const startBtn = makeDockBtn(t('downloadSaved'), true);
+      const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
       const statusNote = document.createElement('div');
@@ -1560,7 +1673,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
-        setStatus('Menghentikan proses setelah item saat ini...');
+        setStatus(t('stopping'));
       });
 
       startBtn.addEventListener('click', async () => {
@@ -1569,11 +1682,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const span = startBtn.querySelector('span');
         startBtn.disabled = true;
         stopBtn.style.display = 'inline-flex';
-        if (span) span.textContent = 'Memindai...';
+        if (span) span.textContent = t('scanning');
         setStatus(
           maxPosts > 0
-            ? \`Mengambil maksimal \${maxPosts} postingan tersimpan...\`
-            : 'Mengambil seluruh postingan tersimpan...'
+            ? t('fetchingLimit', { max: maxPosts })
+            : t('fetchingAll')
         );
 
         try {
@@ -1582,13 +1695,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const items = scanResult.items || [];
 
           if (items.length === 0) {
-            setStatus('Tidak ada postingan tersimpan yang berhasil dimuat.');
+            setStatus(t('noSavedFound'));
           } else {
-            if (span) span.textContent = 'Mengunduh...';
+            if (span) span.textContent = t('downloading');
             setStatus(
               shouldUnsave
-                ? \`Mengunduh \${items.length} file HD & memverifikasi sebelum unsave...\`
-                : \`Mengunduh \${items.length} file HD ke folder Rusty Squirrel...\`
+                ? t('downloadingVerify', { count: items.length })
+                : t('downloadingFiles', { count: items.length })
             );
 
             const dlRes = await new Promise((resolve) => {
@@ -1603,26 +1716,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             });
 
             if (!dlRes?.ok) {
-              setStatus(\`Gagal mengunduh: \${dlRes?.error || 'kesalahan tidak diketahui'}\`);
+              setStatus(t('downloadFailed', { error: dlRes?.error || t('unknownError') }));
             } else if (shouldUnsave && (dlRes.completedParentIds || []).length > 0) {
-              if (span) span.textContent = 'Meng-unsave...';
+              if (span) span.textContent = t('unsavingBtn');
               setStatus(
-                \`\${dlRes.succeededCount} file tersimpan. Meng-unsave \${dlRes.completedParentIds.length} postingan...\`,
+                t('unsavingStatus', {
+                  count: dlRes.succeededCount,
+                  total: dlRes.completedParentIds.length,
+                })
               );
               const unsaveRes = await unsaveMediaList(dlRes.completedParentIds);
               setStatus(
-                \`Selesai! \${dlRes.succeededCount} file diunduh & \${unsaveRes.unsavedCount}/\${unsaveRes.totalRequested} postingan di-unsave.\`
+                t('savedAndUnsaved', {
+                  count: dlRes.succeededCount,
+                  unsaved: unsaveRes.unsavedCount,
+                  total: unsaveRes.totalRequested,
+                })
               );
             } else {
-              setStatus(\`Selesai! \${dlRes.succeededCount} file HD berhasil diunduh.\`);
+              setStatus(t('savedDone', { count: dlRes.succeededCount }));
             }
           }
         } catch (err) {
-          setStatus(\`Terjadi kendala: \${err?.message || 'gagal memproses'}\`);
+          setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           startBtn.disabled = false;
           stopBtn.style.display = 'none';
-          if (span) span.textContent = 'Unduh Tersimpan';
+          if (span) span.textContent = t('downloadSaved');
         }
       });
 
@@ -1632,13 +1752,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(stopBtn);
       dock.appendChild(statusNote);
     } else if (mode === 'story') {
-      const singleBtn = makeDockBtn('Unduh Slide Ini', true);
-      const allBtn = makeDockBtn('Semua Slide', false);
+      const singleBtn = makeDockBtn(t('downloadThisSlide'), true);
+      const allBtn = makeDockBtn(t('allSlides'), false);
 
       const triggerStoryDownload = async (button, downloadAll) => {
         const span = button.querySelector('span');
-        const originalText = downloadAll ? 'Semua Slide' : 'Unduh Slide Ini';
-        if (span) span.textContent = 'Memuat HD...';
+        const originalKey = downloadAll ? 'allSlides' : 'downloadThisSlide';
+        if (span) span.textContent = t('loadingHd');
         try {
           const target = parseStoryUrl(window.location.href);
           let items = [];
@@ -1653,15 +1773,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
           if (toDownload.length > 0) {
             chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items: toDownload });
-            if (span) span.textContent = \`Tersimpan (\${toDownload.length})\`;
+            if (span) span.textContent = t('savedCount', { count: toDownload.length });
           } else if (span) {
-            span.textContent = 'Tidak Ditemukan';
+            span.textContent = t('notFound');
           }
         } catch {
-          if (span) span.textContent = 'Gagal Muat';
+          if (span) span.textContent = t('loadFailed');
         }
         setTimeout(() => {
-          if (span) span.textContent = originalText;
+          if (span) span.textContent = t(originalKey);
         }, 2400);
       };
 
@@ -1670,23 +1790,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(singleBtn);
       dock.appendChild(allBtn);
     } else {
-      const reelBtn = makeDockBtn('Unduh Reel HD', true);
+      const reelBtn = makeDockBtn(t('downloadReelHd'), true);
       reelBtn.addEventListener('click', async () => {
         const span = reelBtn.querySelector('span');
-        if (span) span.textContent = 'Memuat HD...';
+        if (span) span.textContent = t('loadingHd');
         try {
           const items = await fetchActiveReelItems();
           if (items.length > 0) {
             chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items });
-            if (span) span.textContent = 'Tersimpan';
+            if (span) span.textContent = t('saved');
           } else if (span) {
-            span.textContent = 'Gagal Muat';
+            span.textContent = t('loadFailed');
           }
         } catch {
-          if (span) span.textContent = 'Gagal Muat';
+          if (span) span.textContent = t('loadFailed');
         }
         setTimeout(() => {
-          if (span) span.textContent = 'Unduh Reel HD';
+          if (span) span.textContent = t('downloadReelHd');
         }, 2200);
       });
       dock.appendChild(reelBtn);
@@ -1742,7 +1862,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 `;
 
   const popupHtml = `<!doctype html>
-<html lang="id" class="${settings.defaultDarkMode ? 'dark' : ''}">
+<html lang="${lang}" class="${settings.defaultDarkMode ? 'dark' : ''}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1756,37 +1876,37 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         <span class="brand">Rusty Squirrel</span>
       </div>
       <div class="topbar-actions">
-        <button id="openOptionsBtn" type="button" class="icon-btn" title="Buka halaman pengaturan ekstensi" aria-label="Pengaturan ekstensi">
+        <button id="openOptionsBtn" type="button" class="icon-btn" title="${isEn ? 'Open extension settings' : 'Buka halaman pengaturan ekstensi'}" aria-label="${isEn ? 'Extension settings' : 'Pengaturan ekstensi'}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          <span>Pengaturan</span>
+          <span id="optionsLabel">${isEn ? 'Settings' : 'Pengaturan'}</span>
         </button>
-        <button id="themeToggle" type="button" class="icon-btn" aria-label="Ubah tema">Tema</button>
+        <button id="themeToggle" type="button" class="icon-btn" aria-label="${isEn ? 'Toggle theme' : 'Ubah tema'}">${isEn ? 'Theme' : 'Tema'}</button>
       </div>
     </header>
     <main class="content">
       <div class="toolbar">
-        <button id="scanBtn" type="button" class="btn-primary">Pindai Halaman Ini</button>
-        <button id="autoScrollBtn" type="button" class="btn-secondary">Auto-Scroll Profil</button>
+        <button id="scanBtn" type="button" class="btn-primary">${isEn ? 'Scan This Page' : 'Pindai Halaman Ini'}</button>
+        <button id="autoScrollBtn" type="button" class="btn-secondary">${isEn ? 'Auto-Scroll Profile' : 'Auto-Scroll Profil'}</button>
       </div>
       <div class="options-bar">
         <label class="opt-field">
-          <span>Batas post</span>
-          <input id="limitInput" type="number" min="0" max="500" value="20" title="0 = unduh semua" />
+          <span id="limitLabelText">${isEn ? 'Post limit' : 'Batas post'}</span>
+          <input id="limitInput" type="number" min="0" max="500" value="20" title="${isEn ? '0 = download all' : '0 = unduh semua'}" />
         </label>
         <label class="opt-check">
           <input id="unsaveToggle" type="checkbox" />
-          <span>Unsave setelah diunduh</span>
+          <span id="unsaveLabelText">${isEn ? 'Auto-unsave after download' : 'Unsave setelah diunduh'}</span>
         </label>
       </div>
       <div class="subbar">
-        <button id="selectAllBtn" type="button" class="link-btn">Pilih Semua</button>
-        <button id="stopScrollBtn" type="button" class="link-btn hidden">Hentikan</button>
-        <button id="downloadSelectedBtn" type="button" class="btn-primary compact" disabled>Unduh (0)</button>
+        <button id="selectAllBtn" type="button" class="link-btn">${isEn ? 'Select All' : 'Pilih Semua'}</button>
+        <button id="stopScrollBtn" type="button" class="link-btn hidden">${isEn ? 'Stop' : 'Hentikan'}</button>
+        <button id="downloadSelectedBtn" type="button" class="btn-primary compact" disabled>${isEn ? 'Download (0)' : 'Unduh (0)'}</button>
       </div>
-      <div id="statusText" class="status">Buka postingan, story, highlight, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.</div>
+      <div id="statusText" class="status">${isEn ? 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan.' : 'Buka postingan, story, highlight, reels, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.'}</div>
       <div id="mediaGrid" class="grid"></div>
     </main>
     <script type="module" src="popup.js"></script>
@@ -1960,17 +2080,131 @@ const stopScrollBtn = document.getElementById('stopScrollBtn');
 const selectAllBtn = document.getElementById('selectAllBtn');
 const downloadBtn = document.getElementById('downloadSelectedBtn');
 const openOptionsBtn = document.getElementById('openOptionsBtn');
+const optionsLabel = document.getElementById('optionsLabel');
 const themeToggle = document.getElementById('themeToggle');
+const limitLabelText = document.getElementById('limitLabelText');
 const limitInput = document.getElementById('limitInput');
 const unsaveToggle = document.getElementById('unsaveToggle');
+const unsaveLabelText = document.getElementById('unsaveLabelText');
 const statusText = document.getElementById('statusText');
 const mediaGrid = document.getElementById('mediaGrid');
+
+const POPUP_I18N = {
+  id: {
+    options: 'Pengaturan',
+    optionsTitle: 'Buka halaman pengaturan ekstensi',
+    theme: 'Tema',
+    themeAria: 'Ubah tema',
+    scan: 'Pindai Halaman Ini',
+    autoScroll: 'Auto-Scroll Profil',
+    limitLabel: 'Batas post',
+    limitTitle: '0 = unduh semua',
+    unsaveLabel: 'Unsave setelah diunduh',
+    selectAll: 'Pilih Semua',
+    stop: 'Hentikan',
+    downloadCount: 'Unduh ({count})',
+    idleStatus: 'Buka postingan, story, highlight, reels, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.',
+    openIgFirst: 'Buka halaman instagram.com terlebih dahulu.',
+    scanning: 'Memindai media HD dari sesi login aktif...',
+    reloadTab: 'Muat ulang tab Instagram Anda lalu coba pindai lagi.',
+    foundItems: 'Ditemukan {count} file HD dari @{username}.',
+    startAutoScroll: 'Memulai auto-scroll profil / tab Reels (anti rate-limit)...',
+    autoScrollFailed: 'Gagal memindai profil. Pastikan Anda berada di halaman profil Instagram.',
+    autoScrollDone: 'Selesai! {count} file HD siap dipilih dari @{username}.',
+    progressSaved: 'Memindai Postingan Tersimpan: {posts}{limit} postingan ({media} file HD)...',
+    progressScroll: 'Menggulir profil otomatis... {links} tautan terkumpul.',
+    progressResolve: 'Mengambil URL HD ({processed}/{total}) — {media} media ditemukan...',
+    progressUnsave: 'Meng-unsave otomatis ({processed}/{total}) — {unsaved} berhasil...',
+    downloadingVerify: 'Mengunduh {count} file HD & memverifikasi selesai sebelum unsave...',
+    downloadingBatch: 'Mengunduh {count} file HD berjeda aman ke folder Rusty Squirrel...',
+    downloadFailed: 'Gagal mengunduh: {error}',
+    unknownError: 'kesalahan tidak diketahui',
+    unsavingPosts: '{count} file terunduh. Meng-unsave {total} postingan...',
+    doneWithUnsave: 'Selesai! {count} file HD diunduh & {unsaved}/{total} postingan di-unsave.',
+    unsaveFailed: '{count} file terunduh, tetapi unsave otomatis gagal. Pastikan tab Instagram masih terbuka.',
+    doneSimple: 'Berhasil mengunduh {count} file HD ke folder otomatis.',
+  },
+  en: {
+    options: 'Settings',
+    optionsTitle: 'Open extension settings',
+    theme: 'Theme',
+    themeAria: 'Toggle theme',
+    scan: 'Scan This Page',
+    autoScroll: 'Auto-Scroll Profile',
+    limitLabel: 'Post limit',
+    limitTitle: '0 = download all',
+    unsaveLabel: 'Auto-unsave after download',
+    selectAll: 'Select All',
+    stop: 'Stop',
+    downloadCount: 'Download ({count})',
+    idleStatus: 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan.',
+    openIgFirst: 'Please open an instagram.com tab first.',
+    scanning: 'Scanning HD media using your active session...',
+    reloadTab: 'Reload your Instagram tab and try scanning again.',
+    foundItems: 'Found {count} HD files from @{username}.',
+    startAutoScroll: 'Starting rate-limit-safe profile / Reels auto-scroll...',
+    autoScrollFailed: 'Profile scan failed. Make sure you are on an Instagram profile page.',
+    autoScrollDone: 'Done! {count} HD files ready to select from @{username}.',
+    progressSaved: 'Scanning Saved Posts: {posts}{limit} posts ({media} HD files)...',
+    progressScroll: 'Auto-scrolling profile... {links} links collected.',
+    progressResolve: 'Resolving HD URLs ({processed}/{total}) — {media} media found...',
+    progressUnsave: 'Auto-unsaving ({processed}/{total}) — {unsaved} done...',
+    downloadingVerify: 'Downloading {count} HD files & verifying completion before unsave...',
+    downloadingBatch: 'Downloading {count} HD files with safe pacing to Rusty Squirrel folder...',
+    downloadFailed: 'Download failed: {error}',
+    unknownError: 'unknown error',
+    unsavingPosts: '{count} files saved. Unsaving {total} posts...',
+    doneWithUnsave: 'Done! {count} HD files downloaded & {unsaved}/{total} posts unsaved.',
+    unsaveFailed: '{count} files saved, but auto-unsave failed. Keep the Instagram tab open.',
+    doneSimple: 'Successfully downloaded {count} HD files to your auto-save folder.',
+  },
+};
+
+let activeLang = '${lang}';
+let hasCustomStatus = false;
+
+function t(key, vars = {}) {
+  const dict = POPUP_I18N[activeLang] || POPUP_I18N.id;
+  let str = dict[key] || POPUP_I18N.id[key] || key;
+  for (const [k, v] of Object.entries(vars)) {
+    str = str.replace(new RegExp(\`\\\\{\${k}\\\\}\`, 'g'), String(v));
+  }
+  return str;
+}
+
+function applyPopupLanguage(lang) {
+  activeLang = lang === 'en' ? 'en' : 'id';
+  document.documentElement.lang = activeLang;
+  if (optionsLabel) optionsLabel.textContent = t('options');
+  if (openOptionsBtn) {
+    openOptionsBtn.title = t('optionsTitle');
+    openOptionsBtn.setAttribute('aria-label', t('options'));
+  }
+  if (themeToggle) {
+    themeToggle.textContent = t('theme');
+    themeToggle.setAttribute('aria-label', t('themeAria'));
+  }
+  if (scanBtn) scanBtn.textContent = t('scan');
+  if (autoScrollBtn) autoScrollBtn.textContent = t('autoScroll');
+  if (limitLabelText) limitLabelText.textContent = t('limitLabel');
+  if (limitInput) limitInput.title = t('limitTitle');
+  if (unsaveLabelText) unsaveLabelText.textContent = t('unsaveLabel');
+  if (selectAllBtn) selectAllBtn.textContent = t('selectAll');
+  if (stopScrollBtn) stopScrollBtn.textContent = t('stop');
+  if (!hasCustomStatus && statusText) {
+    statusText.textContent = t('idleStatus');
+  }
+  updateDownloadButton();
+}
 
 async function hydratePopupDefaults() {
   try {
     const stored = await chrome.storage.local.get('rustySquirrelConfig');
     const cfg = stored?.rustySquirrelConfig;
-    if (!cfg) return;
+    if (!cfg) {
+      applyPopupLanguage(activeLang);
+      return;
+    }
     if (typeof cfg.defaultDarkMode === 'boolean') {
       document.documentElement.classList.toggle('dark', cfg.defaultDarkMode);
     }
@@ -1980,12 +2214,19 @@ async function hydratePopupDefaults() {
     if (unsaveToggle && typeof cfg.defaultAutoUnsave === 'boolean') {
       unsaveToggle.checked = cfg.defaultAutoUnsave;
     }
+    applyPopupLanguage(cfg.language || activeLang);
   } catch {
-    // Gunakan nilai bawaan bila storage belum siap
+    applyPopupLanguage(activeLang);
   }
 }
 
 hydratePopupDefaults();
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== 'local' || !changes.rustySquirrelConfig?.newValue) return;
+  const cfg = changes.rustySquirrelConfig.newValue;
+  if (cfg.language) applyPopupLanguage(cfg.language);
+});
 
 openOptionsBtn?.addEventListener('click', () => {
   if (chrome.runtime.openOptionsPage) {
@@ -1998,6 +2239,11 @@ openOptionsBtn?.addEventListener('click', () => {
 let scannedItems = [];
 const selectedIds = new Set();
 
+function setStatus(message) {
+  hasCustomStatus = true;
+  statusText.textContent = message;
+}
+
 function getMaxPostsOption() {
   const val = parseInt(limitInput?.value || '0', 10);
   return Number.isFinite(val) && val > 0 ? val : 0;
@@ -2009,7 +2255,7 @@ function renderGrid() {
     const card = document.createElement('label');
     card.className = 'card';
     card.innerHTML = \`
-      <img src="\${item.thumbnailUrl || item.url}" alt="Pratinjau \${item.shortcode}" />
+      <img src="\${item.thumbnailUrl || item.url}" alt="Preview \${item.shortcode}" />
       <div class="card-meta">
         <span><input type="checkbox" \${selectedIds.has(item.id) ? 'checked' : ''} data-id="\${item.id}" /> \${item.width}x\${item.height}</span>
         <span>\${item.format === 'video' ? 'MP4 HD' : 'JPG HD'}</span>
@@ -2027,14 +2273,14 @@ function renderGrid() {
 }
 
 function updateDownloadButton() {
-  downloadBtn.textContent = \`Unduh (\${selectedIds.size})\`;
+  downloadBtn.textContent = t('downloadCount', { count: selectedIds.size });
   downloadBtn.disabled = selectedIds.size === 0;
 }
 
 async function getActiveInstagramTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !tab.url?.includes('instagram.com')) {
-    statusText.textContent = 'Buka halaman instagram.com terlebih dahulu.';
+    setStatus(t('openIgFirst'));
     return null;
   }
   return tab;
@@ -2044,13 +2290,13 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type !== 'RUSTY_SQUIRREL_SCAN_PROGRESS') return;
   if (msg.phase === 'saved') {
     const targetLabel = msg.limit ? \`/\${msg.limit}\` : '';
-    statusText.textContent = \`Memindai Postingan Tersimpan: \${msg.postsFound}\${targetLabel} postingan (\${msg.mediaFound} file HD)...\`;
+    setStatus(t('progressSaved', { posts: msg.postsFound, limit: targetLabel, media: msg.mediaFound }));
   } else if (msg.phase === 'scroll') {
-    statusText.textContent = \`Menggulir profil otomatis... \${msg.collectedLinks} tautan terkumpul.\`;
+    setStatus(t('progressScroll', { links: msg.collectedLinks }));
   } else if (msg.phase === 'resolve') {
-    statusText.textContent = \`Mengambil URL HD (\${msg.processed}/\${msg.total}) — \${msg.mediaFound} media ditemukan...\`;
+    setStatus(t('progressResolve', { processed: msg.processed, total: msg.total, media: msg.mediaFound }));
   } else if (msg.phase === 'unsave') {
-    statusText.textContent = \`Meng-unsave otomatis (\${msg.processed}/\${msg.total}) — \${msg.unsavedCount} berhasil...\`;
+    setStatus(t('progressUnsave', { processed: msg.processed, total: msg.total, unsaved: msg.unsavedCount }));
   }
 });
 
@@ -2059,20 +2305,20 @@ scanBtn.addEventListener('click', async () => {
   if (!tab) return;
   const maxPosts = getMaxPostsOption();
   stopScrollBtn.classList.remove('hidden');
-  statusText.textContent = 'Memindai media HD dari sesi login aktif...';
+  setStatus(t('scanning'));
   chrome.tabs.sendMessage(
     tab.id,
     { type: 'RUSTY_SQUIRREL_SCAN_PAGE', options: { maxPosts } },
     (res) => {
       stopScrollBtn.classList.add('hidden');
       if (!res?.ok) {
-        statusText.textContent = 'Muat ulang tab Instagram Anda lalu coba pindai lagi.';
+        setStatus(t('reloadTab'));
         return;
       }
       scannedItems = res.data.items || [];
       selectedIds.clear();
       scannedItems.forEach((item) => selectedIds.add(item.id));
-      statusText.textContent = \`Ditemukan \${scannedItems.length} file HD dari @\${res.data.username}.\`;
+      setStatus(t('foundItems', { count: scannedItems.length, username: res.data.username }));
       renderGrid();
     }
   );
@@ -2083,20 +2329,20 @@ autoScrollBtn.addEventListener('click', async () => {
   if (!tab) return;
   const maxPosts = getMaxPostsOption();
   stopScrollBtn.classList.remove('hidden');
-  statusText.textContent = 'Memulai auto-scroll profil / tab Reels (anti rate-limit)...';
+  setStatus(t('startAutoScroll'));
   chrome.tabs.sendMessage(
     tab.id,
     { type: 'RUSTY_SQUIRREL_AUTO_SCROLL_COLLECT', options: { maxPosts } },
     (res) => {
       stopScrollBtn.classList.add('hidden');
       if (!res?.ok) {
-        statusText.textContent = 'Gagal memindai profil. Pastikan Anda berada di halaman profil Instagram.';
+        setStatus(t('autoScrollFailed'));
         return;
       }
       scannedItems = res.data.items || [];
       selectedIds.clear();
       scannedItems.forEach((item) => selectedIds.add(item.id));
-      statusText.textContent = \`Selesai! \${scannedItems.length} file HD siap dipilih dari @\${res.data.username}.\`;
+      setStatus(t('autoScrollDone', { count: scannedItems.length, username: res.data.username }));
       renderGrid();
     }
   );
@@ -2117,9 +2363,11 @@ downloadBtn.addEventListener('click', async () => {
   const chosen = scannedItems.filter((item) => selectedIds.has(item.id));
   const shouldUnsave = Boolean(unsaveToggle?.checked);
   downloadBtn.disabled = true;
-  statusText.textContent = shouldUnsave
-    ? \`Mengunduh \${chosen.length} file HD & memverifikasi selesai sebelum unsave...\`
-    : \`Mengunduh \${chosen.length} file HD berjeda aman ke folder Rusty Squirrel...\`;
+  setStatus(
+    shouldUnsave
+      ? t('downloadingVerify', { count: chosen.length })
+      : t('downloadingBatch', { count: chosen.length })
+  );
 
   chrome.runtime.sendMessage(
     {
@@ -2129,7 +2377,7 @@ downloadBtn.addEventListener('click', async () => {
     },
     async (res) => {
       if (!res?.ok) {
-        statusText.textContent = \`Gagal mengunduh: \${res?.error || 'kesalahan tidak diketahui'}\`;
+        setStatus(t('downloadFailed', { error: res?.error || t('unknownError') }));
         updateDownloadButton();
         return;
       }
@@ -2140,15 +2388,21 @@ downloadBtn.addEventListener('click', async () => {
       if (shouldUnsave && completedParentIds.length > 0) {
         const tab = await getActiveInstagramTab();
         if (tab) {
-          statusText.textContent = \`\${downloadedCount} file terunduh. Meng-unsave \${completedParentIds.length} postingan...\`;
+          setStatus(t('unsavingPosts', { count: downloadedCount, total: completedParentIds.length }));
           chrome.tabs.sendMessage(
             tab.id,
             { type: 'RUSTY_SQUIRREL_UNSAVE_MEDIA', parentIds: completedParentIds },
             (unsaveRes) => {
               if (unsaveRes?.ok) {
-                statusText.textContent = \`Selesai! \${downloadedCount} file HD diunduh & \${unsaveRes.data.unsavedCount}/\${unsaveRes.data.totalRequested} postingan di-unsave.\`;
+                setStatus(
+                  t('doneWithUnsave', {
+                    count: downloadedCount,
+                    unsaved: unsaveRes.data.unsavedCount,
+                    total: unsaveRes.data.totalRequested,
+                  })
+                );
               } else {
-                statusText.textContent = \`\${downloadedCount} file terunduh, tetapi unsave otomatis gagal. Pastikan tab Instagram masih terbuka.\`;
+                setStatus(t('unsaveFailed', { count: downloadedCount }));
               }
               updateDownloadButton();
             }
@@ -2157,7 +2411,7 @@ downloadBtn.addEventListener('click', async () => {
         }
       }
 
-      statusText.textContent = \`Berhasil mengunduh \${downloadedCount} file HD ke folder otomatis.\`;
+      setStatus(t('doneSimple', { count: downloadedCount }));
       updateDownloadButton();
     }
   );
@@ -2172,37 +2426,57 @@ themeToggle.addEventListener('click', async () => {
       rustySquirrelConfig: { ...prev, defaultDarkMode: isDark },
     });
   } catch {
-    // Abaikan jika storage gagal
+    // Ignore storage failures
   }
 });
 `;
 
   const optionsHtml = `<!doctype html>
-<html lang="id" class="${settings.defaultDarkMode ? 'dark' : ''}">
+<html lang="${lang}" class="${settings.defaultDarkMode ? 'dark' : ''}">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pengaturan — Rusty Squirrel</title>
+    <title>${isEn ? 'Settings — Rusty Squirrel' : 'Pengaturan — Rusty Squirrel'}</title>
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
     <div class="shell">
       <header class="hero">
         <div class="hero-brand">
-          <img src="icons/icon128.png" alt="Logo Rusty Squirrel" width="48" height="48" class="hero-icon" />
+          <img src="icons/icon128.png" alt="Rusty Squirrel Logo" width="48" height="48" class="hero-icon" />
           <div>
-            <h1>Pengaturan Rusty Squirrel</h1>
-            <p>Atur folder simpan otomatis, format nama file, dan opsi default Postingan Tersimpan secara 100% lokal di browser Anda.</p>
+            <h1 data-i18n="title">Pengaturan Rusty Squirrel</h1>
+            <p data-i18n="subtitle">Atur bahasa, folder simpan otomatis, format nama file, dan opsi default Postingan Tersimpan secara 100% lokal di browser Anda.</p>
           </div>
         </div>
-        <button id="themeBtn" type="button" class="btn-secondary">Ubah Tema</button>
+        <button id="themeBtn" type="button" class="btn-secondary" data-i18n="toggleTheme">Ubah Tema</button>
       </header>
 
       <form id="settingsForm" class="card-stack">
         <section class="glass-card">
-          <h2>Folder Simpan Otomatis</h2>
+          <h2 data-i18n="langSection">Bahasa & Tampilan</h2>
+          <div class="field-row">
+            <div class="field">
+              <label for="language" data-i18n="languageLabel">Bahasa Antarmuka (Popup, Pengaturan & Dock)</label>
+              <select id="language" name="language">
+                <option value="id">Bahasa Indonesia</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+            <label class="toggle-row inline-toggle">
+              <span>
+                <strong data-i18n="darkModeTitle">Mode gelap default</strong>
+                <small data-i18n="darkModeDesc">Gunakan tampilan gelap di popup & halaman pengaturan</small>
+              </span>
+              <input id="defaultDarkMode" type="checkbox" />
+            </label>
+          </div>
+        </section>
+
+        <section class="glass-card">
+          <h2 data-i18n="folderSection">Folder Simpan Otomatis</h2>
           <div class="field">
-            <label for="baseFolder">Folder utama di dalam Downloads</label>
+            <label for="baseFolder" data-i18n="baseFolderLabel">Folder utama di dalam Downloads</label>
             <input id="baseFolder" name="baseFolder" type="text" placeholder="Rusty Squirrel" autocomplete="off" />
             <small id="baseFolderError" class="error-text hidden"></small>
           </div>
@@ -2210,22 +2484,22 @@ themeToggle.addEventListener('click', async () => {
           <div class="toggle-grid">
             <label class="toggle-row">
               <span>
-                <strong>Kelompokkan per username</strong>
-                <small>Buat subfolder berdasarkan nama akun Instagram</small>
+                <strong data-i18n="groupUserTitle">Kelompokkan per username</strong>
+                <small data-i18n="groupUserDesc">Buat subfolder berdasarkan nama akun Instagram</small>
               </span>
               <input id="groupByUsername" type="checkbox" />
             </label>
             <label class="toggle-row">
               <span>
-                <strong>Kelompokkan per kategori</strong>
-                <small>Pisahkan postingan, story, highlight, reels, dan tersimpan</small>
+                <strong data-i18n="groupCatTitle">Kelompokkan per kategori</strong>
+                <small data-i18n="groupCatDesc">Pisahkan postingan, story, highlight, reels, dan tersimpan</small>
               </span>
               <input id="groupByCategory" type="checkbox" />
             </label>
             <label class="toggle-row">
               <span>
-                <strong>Subfolder judul Highlight</strong>
-                <small>Simpan tiap koleksi Highlight di foldernya masing-masing</small>
+                <strong data-i18n="groupHlTitle">Subfolder judul Highlight</strong>
+                <small data-i18n="groupHlDesc">Simpan tiap koleksi Highlight di foldernya masing-masing</small>
               </span>
               <input id="groupHighlightSubfolder" type="checkbox" />
             </label>
@@ -2233,22 +2507,22 @@ themeToggle.addEventListener('click', async () => {
         </section>
 
         <section class="glass-card">
-          <h2>Penamaan & Kualitas File</h2>
+          <h2 data-i18n="namingSection">Penamaan & Kualitas File</h2>
           <div class="field-row">
             <div class="field">
-              <label for="filenameTemplate">Format nama file</label>
+              <label for="filenameTemplate" data-i18n="templateLabel">Format nama file</label>
               <select id="filenameTemplate" name="filenameTemplate">
-                <option value="username_date_shortcode">Username + Tanggal + Shortcode (Default)</option>
-                <option value="date_shortcode">Tanggal + Shortcode + Resolusi</option>
-                <option value="username_shortcode">Username + Shortcode + Resolusi</option>
-                <option value="shortcode_only">Shortcode + Resolusi</option>
+                <option value="username_date_shortcode" data-i18n="tplUserDate">Username + Tanggal + Shortcode (Default)</option>
+                <option value="date_shortcode" data-i18n="tplDateRes">Tanggal + Shortcode + Resolusi</option>
+                <option value="username_shortcode" data-i18n="tplUserRes">Username + Shortcode + Resolusi</option>
+                <option value="shortcode_only" data-i18n="tplShortRes">Shortcode + Resolusi</option>
               </select>
             </div>
             <div class="field">
-              <label for="conflictAction">Jika nama file sudah ada</label>
+              <label for="conflictAction" data-i18n="conflictLabel">Jika nama file sudah ada</label>
               <select id="conflictAction" name="conflictAction">
-                <option value="uniquify">Tambah angka unik (Aman)</option>
-                <option value="overwrite">Timpa file lama</option>
+                <option value="uniquify" data-i18n="conflictUniquify">Tambah angka unik (Aman)</option>
+                <option value="overwrite" data-i18n="conflictOverwrite">Timpa file lama</option>
               </select>
             </div>
           </div>
@@ -2256,37 +2530,30 @@ themeToggle.addEventListener('click', async () => {
           <div class="toggle-grid">
             <label class="toggle-row">
               <span>
-                <strong>Selalu pilih resolusi HD tertinggi</strong>
-                <small>Otomatis memilih gambar & video MP4 non-blob resolusi asli</small>
+                <strong data-i18n="hdTitle">Selalu pilih resolusi HD tertinggi</strong>
+                <small data-i18n="hdDesc">Otomatis memilih gambar & video MP4 non-blob resolusi asli</small>
               </span>
               <input id="alwaysSelectHighestHd" type="checkbox" />
-            </label>
-            <label class="toggle-row">
-              <span>
-                <strong>Mode gelap default</strong>
-                <small>Gunakan tampilan gelap di popup & halaman pengaturan</small>
-              </span>
-              <input id="defaultDarkMode" type="checkbox" />
             </label>
           </div>
 
           <div class="preview-box">
-            <span class="preview-label">Pratinjau jalur simpan</span>
+            <span class="preview-label" data-i18n="previewLabel">Pratinjau jalur simpan</span>
             <code id="pathPreview">Downloads/Rusty Squirrel/nadia.arsitektur/postingan/nadia.arsitektur_2026-12-11_DD9xK2pL8mQ.jpg</code>
           </div>
         </section>
 
         <section class="glass-card">
-          <h2>Default Postingan Tersimpan (/saved/all-posts/)</h2>
+          <h2 data-i18n="savedSection">Default Postingan Tersimpan (/saved/all-posts/)</h2>
           <div class="field-row">
             <div class="field">
-              <label for="defaultSavedLimit">Batas jumlah postingan default (0 = semua)</label>
+              <label for="defaultSavedLimit" data-i18n="savedLimitLabel">Batas jumlah postingan default (0 = semua)</label>
               <input id="defaultSavedLimit" type="number" min="0" max="500" value="20" />
             </div>
             <label class="toggle-row inline-toggle">
               <span>
-                <strong>Aktifkan unsave otomatis secara default</strong>
-                <small>Hanya meng-unsave setelah semua slide selesai diunduh</small>
+                <strong data-i18n="autoUnsaveTitle">Aktifkan unsave otomatis secara default</strong>
+                <small data-i18n="autoUnsaveDesc">Hanya meng-unsave setelah semua slide selesai diunduh</small>
               </span>
               <input id="defaultAutoUnsave" type="checkbox" />
             </label>
@@ -2296,8 +2563,8 @@ themeToggle.addEventListener('click', async () => {
         <div class="actions-bar">
           <span id="saveStatus" class="status-msg" role="status" aria-live="polite"></span>
           <div class="actions-btns">
-            <button id="resetBtn" type="button" class="btn-secondary">Reset Default</button>
-            <button id="saveBtn" type="submit" class="btn-primary">Simpan Pengaturan</button>
+            <button id="resetBtn" type="button" class="btn-secondary" data-i18n="resetBtn">Reset Default</button>
+            <button id="saveBtn" type="submit" class="btn-primary" data-i18n="saveBtn">Simpan Pengaturan</button>
           </div>
         </div>
       </form>
@@ -2524,7 +2791,91 @@ button {
 
   const optionsJs = `const DEFAULT_CONFIG = ${defaultConfigJson};
 
+const OPTIONS_I18N = {
+  id: {
+    pageTitle: 'Pengaturan — Rusty Squirrel',
+    title: 'Pengaturan Rusty Squirrel',
+    subtitle: 'Atur bahasa, folder simpan otomatis, format nama file, dan opsi default Postingan Tersimpan secara 100% lokal di browser Anda.',
+    toggleTheme: 'Ubah Tema',
+    langSection: 'Bahasa & Tampilan',
+    languageLabel: 'Bahasa Antarmuka (Popup, Pengaturan & Dock)',
+    darkModeTitle: 'Mode gelap default',
+    darkModeDesc: 'Gunakan tampilan gelap di popup & halaman pengaturan',
+    folderSection: 'Folder Simpan Otomatis',
+    baseFolderLabel: 'Folder utama di dalam Downloads',
+    groupUserTitle: 'Kelompokkan per username',
+    groupUserDesc: 'Buat subfolder berdasarkan nama akun Instagram',
+    groupCatTitle: 'Kelompokkan per kategori',
+    groupCatDesc: 'Pisahkan postingan, story, highlight, reels, dan tersimpan',
+    groupHlTitle: 'Subfolder judul Highlight',
+    groupHlDesc: 'Simpan tiap koleksi Highlight di foldernya masing-masing',
+    namingSection: 'Penamaan & Kualitas File',
+    templateLabel: 'Format nama file',
+    tplUserDate: 'Username + Tanggal + Shortcode (Default)',
+    tplDateRes: 'Tanggal + Shortcode + Resolusi',
+    tplUserRes: 'Username + Shortcode + Resolusi',
+    tplShortRes: 'Shortcode + Resolusi',
+    conflictLabel: 'Jika nama file sudah ada',
+    conflictUniquify: 'Tambah angka unik (Aman)',
+    conflictOverwrite: 'Timpa file lama',
+    hdTitle: 'Selalu pilih resolusi HD tertinggi',
+    hdDesc: 'Otomatis memilih gambar & video MP4 non-blob resolusi asli',
+    previewLabel: 'Pratinjau jalur simpan',
+    savedSection: 'Default Postingan Tersimpan (/saved/all-posts/)',
+    savedLimitLabel: 'Batas jumlah postingan default (0 = semua)',
+    autoUnsaveTitle: 'Aktifkan unsave otomatis secara default',
+    autoUnsaveDesc: 'Hanya meng-unsave setelah semua slide selesai diunduh',
+    resetBtn: 'Reset Default',
+    saveBtn: 'Simpan Pengaturan',
+    errEmpty: 'Nama folder utama tidak boleh kosong.',
+    errTraversal: 'Gunakan jalur folder relatif yang aman tanpa ".." atau huruf drive.',
+    savedMsg: 'Pengaturan berhasil disimpan secara lokal.',
+    resetMsg: 'Pengaturan dikembalikan ke standar Rusty Squirrel.',
+  },
+  en: {
+    pageTitle: 'Settings — Rusty Squirrel',
+    title: 'Rusty Squirrel Settings',
+    subtitle: 'Configure language, auto-save folders, filename templates, and Saved Posts defaults 100% locally in your browser.',
+    toggleTheme: 'Toggle Theme',
+    langSection: 'Language & Appearance',
+    languageLabel: 'Interface Language (Popup, Settings & Docks)',
+    darkModeTitle: 'Default Dark Mode',
+    darkModeDesc: 'Use dark theme across popup & settings pages',
+    folderSection: 'Automatic Save Folders',
+    baseFolderLabel: 'Base folder inside Downloads',
+    groupUserTitle: 'Group by username',
+    groupUserDesc: 'Create a subfolder for each Instagram username',
+    groupCatTitle: 'Group by category',
+    groupCatDesc: 'Separate posts, stories, highlights, reels, and saved posts',
+    groupHlTitle: 'Highlight title subfolder',
+    groupHlDesc: 'Save each Highlight album into its own dedicated folder',
+    namingSection: 'Filename & Quality',
+    templateLabel: 'Filename template',
+    tplUserDate: 'Username + Date + Shortcode (Default)',
+    tplDateRes: 'Date + Shortcode + Resolution',
+    tplUserRes: 'Username + Shortcode + Resolution',
+    tplShortRes: 'Shortcode + Resolution',
+    conflictLabel: 'When filename already exists',
+    conflictUniquify: 'Append unique number (Safe)',
+    conflictOverwrite: 'Overwrite existing file',
+    hdTitle: 'Always pick highest HD resolution',
+    hdDesc: 'Automatically chooses original-resolution images & non-blob MP4 videos',
+    previewLabel: 'Save path preview',
+    savedSection: 'Saved Posts Defaults (/saved/all-posts/)',
+    savedLimitLabel: 'Default post limit (0 = all)',
+    autoUnsaveTitle: 'Enable auto-unsave by default',
+    autoUnsaveDesc: 'Only unsaves a post after every slide finishes downloading',
+    resetBtn: 'Reset Defaults',
+    saveBtn: 'Save Settings',
+    errEmpty: 'Base folder name cannot be empty.',
+    errTraversal: 'Use a safe relative folder path without ".." or drive letters.',
+    savedMsg: 'Settings saved locally.',
+    resetMsg: 'Settings restored to Rusty Squirrel defaults.',
+  },
+};
+
 const form = document.getElementById('settingsForm');
+const languageSelect = document.getElementById('language');
 const baseFolderInput = document.getElementById('baseFolder');
 const baseFolderError = document.getElementById('baseFolderError');
 const groupByUsernameInput = document.getElementById('groupByUsername');
@@ -2541,6 +2892,29 @@ const saveStatus = document.getElementById('saveStatus');
 const resetBtn = document.getElementById('resetBtn');
 const themeBtn = document.getElementById('themeBtn');
 
+function getLang() {
+  return languageSelect?.value === 'en' ? 'en' : 'id';
+}
+
+function t(key) {
+  const dict = OPTIONS_I18N[getLang()] || OPTIONS_I18N.id;
+  return dict[key] || OPTIONS_I18N.id[key] || key;
+}
+
+function applyLanguage(lang) {
+  const normalized = lang === 'en' ? 'en' : 'id';
+  if (languageSelect) languageSelect.value = normalized;
+  document.documentElement.lang = normalized;
+  const dict = OPTIONS_I18N[normalized];
+  document.title = dict.pageTitle;
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.getAttribute('data-i18n');
+    if (key && dict[key]) {
+      el.textContent = dict[key];
+    }
+  });
+}
+
 function sanitizeFolderSegment(input) {
   return String(input || '')
     .replace(/\\.\\./g, '')
@@ -2552,9 +2926,9 @@ function sanitizeFolderSegment(input) {
 
 function validateBaseFolder(raw) {
   const trimmed = String(raw || '').trim();
-  if (!trimmed) return 'Nama folder utama tidak boleh kosong.';
+  if (!trimmed) return t('errEmpty');
   if (trimmed.includes('..') || trimmed.startsWith('/') || trimmed.startsWith('\\\\') || /^[A-Za-z]:/.test(trimmed)) {
-    return 'Gunakan jalur folder relatif yang aman tanpa ".." atau huruf drive.';
+    return t('errTraversal');
   }
   return '';
 }
@@ -2572,10 +2946,12 @@ function readFormConfig() {
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
     defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 20,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
+    language: getLang(),
   };
 }
 
 function applyConfigToForm(cfg) {
+  applyLanguage(cfg.language || DEFAULT_CONFIG.language || 'id');
   baseFolderInput.value = cfg.baseFolder || DEFAULT_CONFIG.baseFolder;
   groupByUsernameInput.checked = Boolean(cfg.groupByUsername);
   groupByCategoryInput.checked = Boolean(cfg.groupByCategory);
@@ -2622,6 +2998,11 @@ async function init() {
   applyConfigToForm(merged);
 }
 
+languageSelect?.addEventListener('change', () => {
+  applyLanguage(languageSelect.value);
+  updatePreview();
+});
+
 form.addEventListener('input', () => {
   saveStatus.textContent = '';
   updatePreview();
@@ -2648,29 +3029,54 @@ form.addEventListener('submit', async (ev) => {
   const nextConfig = readFormConfig();
   await chrome.storage.local.set({ rustySquirrelConfig: nextConfig });
   document.documentElement.classList.toggle('dark', nextConfig.defaultDarkMode);
-  saveStatus.textContent = 'Pengaturan berhasil disimpan secara lokal.';
+  saveStatus.textContent = t('savedMsg');
 });
 
 resetBtn.addEventListener('click', async () => {
   await chrome.storage.local.set({ rustySquirrelConfig: DEFAULT_CONFIG });
   applyConfigToForm(DEFAULT_CONFIG);
-  saveStatus.textContent = 'Pengaturan dikembalikan ke standar Rusty Squirrel.';
+  saveStatus.textContent = t('resetMsg');
 });
 
 init();
 `;
 
-  const readmeMd = `# Rusty Squirrel v1.4 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
+  const readmeMd = isEn
+    ? `# Rusty Squirrel v1.5 — Local Instagram HD Media Downloader for Chrome & Brave
+
+## Verified Features
+- **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates the Popup, Settings page, and all floating Instagram docks immediately.
+- **Extension Settings Page from Popup**: Click **Settings** in the top-right corner of the popup to customize base folder, subfolder grouping, filename template, conflict policy, dark/light theme, and Saved Posts defaults locally.
+- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all) and **verified auto-unsave** after every slide completes downloading.
+- **Original Rusty Squirrel PNG Icons (16/48/128px)**: Anti-aliased copper squirrel Manifest V3 icons ready for *Load unpacked* in Chrome & Brave.
+- **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
+- **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
+- **Stories & Highlights with Active-Slide Detection**: Resolves all slides via \`web_profile_info\` + \`/api/v1/feed/reels_media/\` with progress-bar & CDN filename matching for *Download This Slide* and *All Slides*.
+- **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only \`host_permissions\`.
+
+## How to Install in Google Chrome / Brave
+1. Extract this ZIP archive to a permanent folder on your computer.
+2. Open \`chrome://extensions\` (Chrome) or \`brave://extensions\` (Brave).
+3. Enable **Developer mode** in the top-right corner.
+4. Click **Load unpacked**, then select the \`rusty-squirrel-extension\` folder.
+
+## Optional: Recompile Rust Core to WebAssembly
+\`\`\`bash
+cd rusty-squirrel-extension/rust-core
+chmod +x build-wasm.sh
+./build-wasm.sh
+\`\`\`
+`
+    : `# Rusty Squirrel v1.5 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
 
 ## Fitur Terverifikasi
+- **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa antarmuka kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, halaman Pengaturan, dan seluruh dock mengambang di Instagram.
 - **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah folder utama unduhan, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
 - **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan pilihan **jumlah postingan** (\`0\` = semua) dan opsi **unsave otomatis** setelah file dipastikan selesai terunduh.
 - **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
-- **Video Reels & Carousel HD Asli (Non-Blob)**: Mengambil URL \`video_versions\` (.mp4) dan \`image_versions2.candidates\` (.jpg) beresolusi tertinggi untuk seluruh slide carousel.
-- **Story & Highlight 3-Lapis**: Memindai seluruh slide Story lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/?reel_ids=<user_id>\` (termasuk URL \`/stories/<username>/\` tanpa angka ID) lengkap dengan dock mengambang *Unduh Slide Ini* & *Semua Slide*.
-- **Tombol Postingan Rapi Sejajar Bookmark**: Tombol \`HD\` berdesain kaca minimalis ditempatkan tepat di sebelah ikon Bookmark tanpa mematahkan tata letak baris aksi Instagram.
-- **Auto-Scroll Profil & Reels**: Menangani *virtual scrolling* Instagram secara otomatis dengan jeda aman (350ms antar-file, 600–800ms antar-halaman/post) untuk mencegah blokir HTTP 429.
+- **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.
+- **Story & Highlight dengan Deteksi Slide Aktif**: Memindai seluruh slide lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/\` lengkap dengan dock *Unduh Slide Ini* & *Semua Slide*.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
 
 ## Cara Memasang di Google Chrome / Brave
@@ -2692,112 +3098,144 @@ chmod +x build-wasm.sh
       path: 'manifest.json',
       language: 'json',
       category: 'extension',
-      description: 'Manifest V3 valid dengan options_ui, ikon PNG (16/48/128), dan izin lokal minimal',
+      description: isEn
+        ? 'Valid Manifest V3 with options_ui, PNG icons (16/48/128), and minimal Instagram-only permissions'
+        : 'Manifest V3 valid dengan options_ui, ikon PNG (16/48/128), dan izin lokal minimal',
       content: manifestJson,
     },
     {
       path: 'rust-core/Cargo.toml',
       language: 'toml',
       category: 'rust',
-      description: 'Crate Rust/WASM dengan optimasi ukuran biner (opt-level = "s", LTO)',
+      description: isEn
+        ? 'Rust/WASM crate configured for compact release binaries (opt-level = "s", LTO)'
+        : 'Crate Rust/WASM dengan optimasi ukuran biner (opt-level = "s", LTO)',
       content: cargoToml,
     },
     {
       path: 'rust-core/src/shortcode.rs',
       language: 'rust',
       category: 'rust',
-      description: 'Dekoder Base64 -> u128 media_id untuk shortcode publik (11) & privat (38–39 karakter)',
+      description: isEn
+        ? 'Base64 -> u128 media_id decoder for public (11-char) & private (38–39-char) shortcodes'
+        : 'Dekoder Base64 -> u128 media_id untuk shortcode publik (11) & privat (38–39 karakter)',
       content: rustShortcodeRs,
     },
     {
       path: 'rust-core/src/lib.rs',
       language: 'rust',
       category: 'rust',
-      description: 'Antarmuka wasm-bindgen untuk dekode shortcode & perencanaan unduh massal HD',
+      description: isEn
+        ? 'wasm-bindgen entrypoints for shortcode decoding & HD bulk download planning'
+        : 'Antarmuka wasm-bindgen untuk dekode shortcode & perencanaan unduh massal HD',
       content: rustLibRs,
     },
     {
       path: 'rust-core/src/media_ranker.rs',
       language: 'rust',
       category: 'rust',
-      description: 'Pemilih kandidat resolusi HD tertinggi berdasarkan piksel, bitrate, dan ukuran file',
+      description: isEn
+        ? 'Ranks HD media candidates by pixel area, bitrate, and byte size'
+        : 'Pemilih kandidat resolusi HD tertinggi berdasarkan piksel, bitrate, dan ukuran file',
       content: rustMediaRankerRs,
     },
     {
       path: 'rust-core/src/path_builder.rs',
       language: 'rust',
       category: 'rust',
-      description: 'Sanitasi nama folder aman (anti path-traversal) & penyusun jalur simpan otomatis',
+      description: isEn
+        ? 'Safe path sanitization (anti path-traversal) & automatic subfolder path builder'
+        : 'Sanitasi nama folder aman (anti path-traversal) & penyusun jalur simpan otomatis',
       content: rustPathBuilderRs,
     },
     {
       path: 'rust-core/build-wasm.sh',
       language: 'bash',
       category: 'rust',
-      description: 'Skrip kompilasi wasm-pack untuk membangun modul WebAssembly',
+      description: isEn
+        ? 'wasm-pack compilation script to build the WebAssembly module'
+        : 'Skrip kompilasi wasm-pack untuk membangun modul WebAssembly',
       content: buildWasmSh,
     },
     {
       path: 'background.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Service Worker MV3 dengan antrean jeda 350ms ke folder simpan otomatis',
+      description: isEn
+        ? 'MV3 Service Worker with 350ms rate-limit-safe queue & verified download completion'
+        : 'Service Worker MV3 dengan antrean jeda 350ms ke folder simpan otomatis',
       content: backgroundJs,
     },
     {
       path: 'content.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Penangkap API Story (reels_media), Highlight, Post/Reels HD, tombol sejajar Bookmark & dock Story/Tersimpan',
+      description: isEn
+        ? 'Bilingual ID/EN content script for Posts, Stories/Highlights, Fullscreen Reels & Saved Posts'
+        : 'Skrip konten dwibahasa ID/EN untuk Postingan, Story/Highlight, Reels layar penuh & Tersimpan',
       content: contentJs,
     },
     {
       path: 'popup.html',
       language: 'html',
       category: 'extension',
-      description: 'Popup Liquid Glass dengan tombol Pengaturan, pindai halaman, auto-scroll profil & unduh selektif',
+      description: isEn
+        ? 'Liquid Glass popup with Settings link, page scanner, profile auto-scroll & selective download'
+        : 'Popup Liquid Glass dengan tombol Pengaturan, pindai halaman, auto-scroll profil & unduh selektif',
       content: popupHtml,
     },
     {
       path: 'popup.css',
       language: 'css',
       category: 'extension',
-      description: 'Gaya Liquid Glass gelap & terang ringan untuk popup Chrome & Brave',
+      description: isEn
+        ? 'Lightweight dark & light Liquid Glass stylesheet for the Chrome & Brave popup'
+        : 'Gaya Liquid Glass gelap & terang ringan untuk popup Chrome & Brave',
       content: popupCss,
     },
     {
       path: 'popup.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Pengendali tautan Pengaturan, pratinjau selektif, progres auto-scroll & pemicu unduh massal HD',
+      description: isEn
+        ? 'Bilingual popup controller for Settings navigation, selective preview, progress & bulk download'
+        : 'Pengendali popup dwibahasa untuk tautan Pengaturan, pratinjau selektif, progres & unduh massal HD',
       content: popupJs,
     },
     {
       path: 'options.html',
       language: 'html',
       category: 'extension',
-      description: 'Halaman pengaturan ekstensi untuk folder simpan, format nama file, tema & default Postingan Tersimpan',
+      description: isEn
+        ? 'Extension Settings page for ID/EN language, auto-save folders, naming template & Saved defaults'
+        : 'Halaman pengaturan ekstensi untuk bahasa ID/EN, folder simpan, format nama file & default Tersimpan',
       content: optionsHtml,
     },
     {
       path: 'options.css',
       language: 'css',
       category: 'extension',
-      description: 'Gaya Liquid Glass gelap & terang untuk halaman pengaturan ekstensi',
+      description: isEn
+        ? 'Dark & light Liquid Glass stylesheet for the extension Settings page'
+        : 'Gaya Liquid Glass gelap & terang untuk halaman pengaturan ekstensi',
       content: optionsCss,
     },
     {
       path: 'options.js',
       language: 'javascript',
       category: 'extension',
-      description: 'Validasi folder relatif, pratinjau jalur langsung & penyimpanan chrome.storage.local',
+      description: isEn
+        ? 'Live ID/EN language switcher, folder validation, path preview & chrome.storage.local persistence'
+        : 'Pengalih bahasa ID/EN langsung, validasi folder, pratinjau jalur & penyimpanan chrome.storage.local',
       content: optionsJs,
     },
     {
       path: 'README.md',
       language: 'markdown',
       category: 'docs',
-      description: 'Panduan instalasi di Chrome/Brave dan kompilasi Rust WASM',
+      description: isEn
+        ? 'Chrome/Brave installation guide and optional Rust WASM compilation instructions'
+        : 'Panduan instalasi di Chrome/Brave dan kompilasi Rust WASM',
       content: readmeMd,
     },
   ];

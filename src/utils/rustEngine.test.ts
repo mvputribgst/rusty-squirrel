@@ -152,9 +152,19 @@ test('sanitizePathSegment blocks path traversal and forbidden OS chars', () => {
   assert.equal(sanitizePathSegment('   ...nama_akun...  '), 'nama_akun');
 });
 
-test('validateFolderSettings rejects empty or traversal base folders', () => {
-  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '' }).valid, false);
-  assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '../Rahasia' }).valid, false);
+test('validateFolderSettings rejects empty or traversal base folders in ID and EN', () => {
+  const emptyId = validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '' }, 'id');
+  assert.equal(emptyId.valid, false);
+  assert.ok(emptyId.error?.includes('wajib diisi'));
+
+  const emptyEn = validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '' }, 'en');
+  assert.equal(emptyEn.valid, false);
+  assert.ok(emptyEn.error?.includes('required'));
+
+  const travEn = validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '../Rahasia', language: 'en' });
+  assert.equal(travEn.valid, false);
+  assert.ok(travEn.error?.includes('relative path'));
+
   assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: '/abs/path' }).valid, false);
   assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: 'Arsip/IG_HD' }).valid, true);
 });
@@ -320,6 +330,42 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
     assert.doesNotThrow(
       () => new vm.Script(jsFile.content, { filename: jsFile.path }),
       `Generated JS syntax error in ${jsFile.path}`
+    );
+  }
+});
+
+test('extension generator v1.5.0 emits full English & Indonesian localization and valid JS', () => {
+  const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
+  const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
+  assert.equal(manifest.version, '1.5.0');
+  assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
+
+  const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
+  assert.ok(optionsHtml.includes('id="language"'));
+  assert.ok(optionsHtml.includes('<option value="en">English</option>'));
+
+  const optionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
+  assert.ok(optionsJs.includes('OPTIONS_I18N'));
+  assert.ok(optionsJs.includes('"language": "en"'));
+
+  const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
+  assert.ok(popupHtml.includes('Scan This Page'));
+  assert.ok(popupHtml.includes('Auto-Scroll Profile'));
+
+  const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
+  assert.ok(popupJs.includes('POPUP_I18N'));
+  assert.ok(popupJs.includes("let activeLang = 'en'"));
+
+  const contentJs = enFiles.find((f) => f.path === 'content.js')!.content;
+  assert.ok(contentJs.includes('EXT_I18N'));
+  assert.ok(contentJs.includes('Download This Slide'));
+  assert.ok(contentJs.includes('Download HD Reel'));
+  assert.ok(contentJs.includes('Download Saved'));
+
+  for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
+    assert.doesNotThrow(
+      () => new vm.Script(jsFile.content, { filename: `en/${jsFile.path}` }),
+      `Generated EN JS syntax error in ${jsFile.path}`
     );
   }
 });

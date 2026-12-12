@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, FolderTree, RotateCcw, Save } from 'lucide-react';
 import { SIMULATED_PROFILES } from '../data/mockProfiles';
 import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
   validateFolderSettings,
+  type AppLanguage,
   type ConflictAction,
   type FilenameTemplate,
   type FolderSettings,
@@ -12,42 +13,72 @@ import {
 
 interface FolderSettingsViewProps {
   settings: FolderSettings;
+  language: AppLanguage;
   onSaveSettings: (next: FolderSettings) => void;
 }
 
-export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsViewProps) {
+export function FolderSettingsView({
+  settings,
+  language,
+  onSaveSettings,
+}: FolderSettingsViewProps) {
+  const isEn = language === 'en';
   const [draft, setDraft] = useState<FolderSettings>(settings);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  useEffect(() => {
+    setDraft((prev) => ({ ...prev, language }));
+    if (validationError) {
+      const check = validateFolderSettings(draft, language);
+      setValidationError(check.valid ? null : check.error ?? null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language]);
+
   const sampleItems = useMemo(() => {
     const pub = SIMULATED_PROFILES[0].items;
     return [
-      { label: 'Postingan Foto HD', item: pub.find((i) => i.category === 'post')! },
-      { label: 'Story Vertikal', item: pub.find((i) => i.category === 'story')! },
-      { label: 'Koleksi Highlight', item: pub.find((i) => i.category === 'highlight')! },
-      { label: 'Video Reels 1080p', item: pub.find((i) => i.category === 'reel')! },
+      {
+        label: isEn ? 'HD Photo Post' : 'Postingan Foto HD',
+        item: pub.find((i) => i.category === 'post')!,
+      },
+      {
+        label: isEn ? 'Vertical Story' : 'Story Vertikal',
+        item: pub.find((i) => i.category === 'story')!,
+      },
+      {
+        label: isEn ? 'Highlight Collection' : 'Koleksi Highlight',
+        item: pub.find((i) => i.category === 'highlight')!,
+      },
+      {
+        label: isEn ? '1080p Reels Video' : 'Video Reels 1080p',
+        item: pub.find((i) => i.category === 'reel')!,
+      },
     ].filter((entry) => Boolean(entry.item));
-  }, []);
+  }, [isEn]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    const check = validateFolderSettings(draft);
+    const check = validateFolderSettings(draft, language);
     if (!check.valid) {
-      setValidationError(check.error ?? 'Pengaturan folder tidak valid.');
+      setValidationError(
+        check.error ?? (isEn ? 'Invalid folder settings.' : 'Pengaturan folder tidak valid.')
+      );
       setSavedNotice(false);
       return;
     }
     setValidationError(null);
-    onSaveSettings({ ...draft, baseFolder: draft.baseFolder.trim() });
+    onSaveSettings({ ...draft, baseFolder: draft.baseFolder.trim(), language });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
   };
 
   const handleReset = () => {
-    setDraft(DEFAULT_FOLDER_SETTINGS);
+    const resetValues: FolderSettings = { ...DEFAULT_FOLDER_SETTINGS, language };
+    setDraft(resetValues);
     setValidationError(null);
-    onSaveSettings(DEFAULT_FOLDER_SETTINGS);
+    onSaveSettings(resetValues);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
   };
@@ -56,10 +87,12 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
     <div className="space-y-6 pb-12">
       <section className="space-y-2 max-w-2xl">
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-          Folder Simpan Otomatis
+          {isEn ? 'Automatic Save Folders' : 'Folder Simpan Otomatis'}
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Tentukan folder tujuan di dalam direktori Unduhan Chrome & Brave. Konfigurasi ini langsung aktif di galeri pratinjau dan tersimpan ke paket ekstensi .zip Anda.
+          {isEn
+            ? 'Configure your destination folder inside Chrome & Brave Downloads. These defaults update the live preview immediately and are bundled into your downloadable .zip extension.'
+            : 'Tentukan folder tujuan di dalam direktori Unduhan Chrome & Brave. Konfigurasi ini langsung aktif di pratinjau dan tersimpan ke paket ekstensi .zip Anda.'}
         </p>
       </section>
 
@@ -74,7 +107,9 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               htmlFor="base-folder-input"
               className="block text-sm font-medium text-slate-900 dark:text-white"
             >
-              Folder Utama (di dalam folder Downloads browser)
+              {isEn
+                ? 'Base Folder (inside browser Downloads directory)'
+                : 'Folder Utama (di dalam folder Downloads browser)'}
             </label>
             <input
               id="base-folder-input"
@@ -84,7 +119,11 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 setDraft((prev) => ({ ...prev, baseFolder: e.target.value }));
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Contoh: Rusty Squirrel atau Arsip/Rusty Squirrel"
+              placeholder={
+                isEn
+                  ? 'e.g. Rusty Squirrel or Archive/Rusty Squirrel'
+                  : 'Contoh: Rusty Squirrel atau Arsip/Rusty Squirrel'
+              }
               aria-invalid={Boolean(validationError)}
               className="w-full h-11 px-4 rounded-2xl liquid-glass-control text-sm font-mono text-slate-950 dark:text-white focus-visible:outline-2 focus-visible:outline-[#E1306C]"
             />
@@ -95,14 +134,16 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               </p>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Chrome & Brave menyimpan otomatis tanpa dialog pop-up ke subfolder ini.
+                {isEn
+                  ? 'Chrome & Brave save files silently into this subfolder without Save-As popups.'
+                  : 'Chrome & Brave menyimpan otomatis tanpa dialog pop-up ke subfolder ini.'}
               </p>
             )}
           </div>
 
           <fieldset className="space-y-3.5 pt-5 border-t border-black/[0.06] dark:border-white/[0.08]">
             <legend className="text-sm font-medium text-slate-900 dark:text-white mb-2">
-              Pengelompokan Subfolder
+              {isEn ? 'Subfolder Grouping' : 'Pengelompokan Subfolder'}
             </legend>
 
             <label className="flex items-start gap-3 cursor-pointer">
@@ -114,10 +155,13 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               />
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
-                  Pisahkan berdasarkan nama pengguna (<code className="font-mono text-xs">/username</code>)
+                  {isEn ? 'Group by username (' : 'Pisahkan berdasarkan nama pengguna ('}
+                  <code className="font-mono text-xs">/username</code>)
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Menjaga arsip setiap akun publik maupun profil privat tetap terpisah rapi.
+                  {isEn
+                    ? 'Keeps archives from every public or private account neatly separated.'
+                    : 'Menjaga arsip setiap akun publik maupun profil privat tetap terpisah rapi.'}
                 </span>
               </span>
             </label>
@@ -131,10 +175,14 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               />
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
-                  Pisahkan jenis konten (postingan, story, highlight, reels)
+                  {isEn
+                    ? 'Group by media type (posts, story, highlight, reels, saved)'
+                    : 'Pisahkan jenis konten (postingan, story, highlight, reels, tersimpan)'}
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Sangat membantu saat mengunduh massal highlight dan reels.
+                  {isEn
+                    ? 'Helpful when bulk-archiving highlights, reels, and saved posts.'
+                    : 'Sangat membantu saat mengunduh massal highlight, reels, dan postingan tersimpan.'}
                 </span>
               </span>
             </label>
@@ -150,10 +198,14 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               />
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
-                  Buat subfolder sesuai judul Highlight
+                  {isEn
+                    ? 'Create subfolder per Highlight title'
+                    : 'Buat subfolder sesuai judul Highlight'}
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Mengelompokkan setiap album Highlight ke foldernya masing-masing.
+                  {isEn
+                    ? 'Places each Highlight album into its own dedicated folder.'
+                    : 'Mengelompokkan setiap album Highlight ke foldernya masing-masing.'}
                 </span>
               </span>
             </label>
@@ -165,7 +217,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 htmlFor="filename-template"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Format Nama File
+                {isEn ? 'Filename Template' : 'Format Nama File'}
               </label>
               <select
                 id="filename-template"
@@ -178,10 +230,18 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 }
                 className="w-full h-10 px-3.5 rounded-2xl liquid-glass-control text-sm text-slate-900 dark:text-white bg-white dark:bg-[#171923] focus-visible:outline-2 focus-visible:outline-[#E1306C]"
               >
-                <option value="username_date_shortcode">Username + Tanggal + Shortcode</option>
-                <option value="date_shortcode">Tanggal + Shortcode + Resolusi</option>
-                <option value="username_shortcode">Username + Shortcode + Resolusi</option>
-                <option value="shortcode_only">Shortcode + Resolusi saja</option>
+                <option value="username_date_shortcode">
+                  {isEn ? 'Username + Date + Shortcode' : 'Username + Tanggal + Shortcode'}
+                </option>
+                <option value="date_shortcode">
+                  {isEn ? 'Date + Shortcode + Resolution' : 'Tanggal + Shortcode + Resolusi'}
+                </option>
+                <option value="username_shortcode">
+                  {isEn ? 'Username + Shortcode + Resolution' : 'Username + Shortcode + Resolusi'}
+                </option>
+                <option value="shortcode_only">
+                  {isEn ? 'Shortcode + Resolution only' : 'Shortcode + Resolusi saja'}
+                </option>
               </select>
             </div>
 
@@ -190,7 +250,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 htmlFor="conflict-policy"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Jika Nama File Sudah Ada
+                {isEn ? 'When Filename Already Exists' : 'Jika Nama File Sudah Ada'}
               </label>
               <select
                 id="conflict-policy"
@@ -203,8 +263,12 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 }
                 className="w-full h-10 px-3.5 rounded-2xl liquid-glass-control text-sm text-slate-900 dark:text-white bg-white dark:bg-[#171923] focus-visible:outline-2 focus-visible:outline-[#E1306C]"
               >
-                <option value="uniquify">Tambahkan nomor otomatis (aman)</option>
-                <option value="overwrite">Timpa file lama</option>
+                <option value="uniquify">
+                  {isEn ? 'Auto-append unique number (safe)' : 'Tambahkan nomor otomatis (aman)'}
+                </option>
+                <option value="overwrite">
+                  {isEn ? 'Overwrite existing file' : 'Timpa file lama'}
+                </option>
               </select>
             </div>
           </div>
@@ -221,10 +285,14 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               />
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
-                  Selalu pilih resolusi HD / asli tertinggi secara otomatis
+                  {isEn
+                    ? 'Always pick highest original HD resolution automatically'
+                    : 'Selalu pilih resolusi HD / asli tertinggi secara otomatis'}
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Mesin Rust membandingkan piksel & bitrate agar tidak mengunduh thumbnail kecil.
+                  {isEn
+                    ? 'The Rust engine ranks pixel area & bitrate so compressed thumbnails are never saved.'
+                    : 'Mesin Rust membandingkan piksel & bitrate agar tidak mengunduh thumbnail kecil.'}
                 </span>
               </span>
             </label>
@@ -240,7 +308,9 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
               />
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
-                  Gunakan Mode Gelap bawaan di popup ekstensi Chrome & Brave
+                  {isEn
+                    ? 'Use Dark Mode by default in Chrome & Brave extension popup'
+                    : 'Gunakan Mode Gelap bawaan di popup ekstensi Chrome & Brave'}
                 </span>
               </span>
             </label>
@@ -253,7 +323,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 className="ig-primary-btn h-10 px-5 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
               >
                 <Save className="w-4 h-4" />
-                <span>Simpan Pengaturan</span>
+                <span>{isEn ? 'Save Settings' : 'Simpan Pengaturan'}</span>
               </button>
 
               <button
@@ -272,7 +342,7 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Tersimpan lokal</span>
+                <span>{isEn ? 'Saved locally' : 'Tersimpan lokal'}</span>
               </span>
             )}
           </div>
@@ -283,12 +353,14 @@ export function FolderSettingsView({ settings, onSaveSettings }: FolderSettingsV
           <div className="flex items-center gap-2">
             <FolderTree className="w-4 h-4 text-[#E1306C]" />
             <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-              Pratinjau Jalur Simpan Otomatis
+              {isEn ? 'Live Auto-Save Path Preview' : 'Pratinjau Jalur Simpan Otomatis'}
             </h2>
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Lokasi otomatis tempat Chrome & Brave menyimpan setiap jenis konten Instagram.
+            {isEn
+              ? 'Exact destination paths Chrome & Brave will use for each Instagram media category.'
+              : 'Lokasi otomatis tempat Chrome & Brave menyimpan setiap jenis konten Instagram.'}
           </p>
 
           <div className="space-y-3" data-testid="path-preview-list">

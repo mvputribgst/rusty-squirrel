@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileCode2, ShieldCheck } from 'lucide-react';
 import { generateExtensionFiles } from '../utils/extensionGenerator';
-import type { FolderSettings } from '../utils/rustEngine';
+import type { AppLanguage, FolderSettings } from '../utils/rustEngine';
 
 interface RustSourceExplorerProps {
   settings: FolderSettings;
+  language: AppLanguage;
   initialFilePath?: string | null;
 }
 
-export function RustSourceExplorer({ settings, initialFilePath }: RustSourceExplorerProps) {
+export function RustSourceExplorer({
+  settings,
+  language,
+  initialFilePath,
+}: RustSourceExplorerProps) {
+  const isEn = language === 'en';
   const files = useMemo(() => generateExtensionFiles(settings), [settings]);
   const [selectedPath, setSelectedPath] = useState<string>(
     initialFilePath || 'rust-core/src/lib.rs'
@@ -37,19 +43,24 @@ export function RustSourceExplorer({ settings, initialFilePath }: RustSourceExpl
     <div className="space-y-6 pb-12">
       <section className="space-y-2 max-w-2xl">
         <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-          Kode Sumber Rust & Audit Privasi
+          {isEn ? 'Rust Source Code & Privacy Audit' : 'Kode Sumber Rust & Audit Privasi'}
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Periksa seluruh kode Rust/WebAssembly dan skrip Manifest V3 sebelum memasang ekstensi di Chrome atau Brave.
+          {isEn
+            ? 'Inspect every Rust/WebAssembly module and Manifest V3 script before loading the extension into Chrome or Brave.'
+            : 'Periksa seluruh kode Rust/WebAssembly dan skrip Manifest V3 sebelum memasang ekstensi di Chrome atau Brave.'}
         </p>
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <aside className="lg:col-span-4 liquid-glass rounded-3xl overflow-hidden">
           <div className="px-4 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold text-slate-700 dark:text-slate-200">
-            Struktur File ({files.length})
+            {isEn ? `File Tree (${files.length})` : `Struktur File (${files.length})`}
           </div>
-          <nav aria-label="Daftar file kode sumber" className="p-2 space-y-0.5 max-h-[520px] overflow-y-auto">
+          <nav
+            aria-label={isEn ? 'Source code files' : 'Daftar file kode sumber'}
+            className="p-2 space-y-0.5 max-h-[520px] overflow-y-auto"
+          >
             {files.map((file) => {
               const isSelected = file.path === activeFile.path;
               return (
@@ -77,7 +88,15 @@ export function RustSourceExplorer({ settings, initialFilePath }: RustSourceExpl
           <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.08] flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
             <span>
-              Terverifikasi lokal: tidak ada <code className="font-mono text-[11px]">fetch()</code> ke domain pihak ketiga, tidak ada penyimpanan sesi keluar.
+              {isEn ? (
+                <>
+                  Verified local-only: zero <code className="font-mono text-[11px]">fetch()</code> calls to third-party domains, zero outbound session sharing.
+                </>
+              ) : (
+                <>
+                  Terverifikasi lokal: tidak ada <code className="font-mono text-[11px]">fetch()</code> ke domain pihak ketiga, tidak ada penyimpanan sesi keluar.
+                </>
+              )}
             </span>
           </div>
         </aside>
@@ -99,7 +118,7 @@ export function RustSourceExplorer({ settings, initialFilePath }: RustSourceExpl
               className="h-8 px-3.5 rounded-full liquid-glass-control text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.1] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Disalin' : 'Salin Kode'}</span>
+              <span>{copied ? (isEn ? 'Copied' : 'Disalin') : isEn ? 'Copy Code' : 'Salin Kode'}</span>
             </button>
           </div>
 

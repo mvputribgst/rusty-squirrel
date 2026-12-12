@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { BookmarkCheck, CheckCircle2, Cpu, Download, FileArchive, ShieldCheck } from 'lucide-react';
 import { generateExtensionFiles } from '../utils/extensionGenerator';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
-import type { FolderSettings } from '../utils/rustEngine';
+import type { AppLanguage, FolderSettings } from '../utils/rustEngine';
 
 interface ExtensionPackagerViewProps {
   settings: FolderSettings;
+  language: AppLanguage;
   lastBuildInfo: { filename: string; fileCount: number; timestamp: string } | null;
   onDownloadExtension: () => void;
   onInspectSource: (filePath: string) => void;
@@ -13,10 +14,12 @@ interface ExtensionPackagerViewProps {
 
 export function ExtensionPackagerView({
   settings,
+  language,
   lastBuildInfo,
   onDownloadExtension,
   onInspectSource,
 }: ExtensionPackagerViewProps) {
+  const isEn = language === 'en';
   const [browserTab, setBrowserTab] = useState<'chrome' | 'brave'>('chrome');
   const files = useMemo(() => generateExtensionFiles(settings), [settings]);
   const iconPreviewUrl = useMemo(() => pngBytesToDataUrl(generateExtensionPngIcon(128)), []);
@@ -24,22 +27,37 @@ export function ExtensionPackagerView({
   const rustFilesCount = files.filter((f) => f.category === 'rust').length;
   const extensionFilesCount = files.filter((f) => f.category === 'extension').length;
 
-  const installSteps =
-    browserTab === 'chrome'
+  const installSteps = isEn
+    ? browserTab === 'chrome'
       ? [
-          'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
-          'Buka Google Chrome dan ketik chrome://extensions di bilah alamat.',
-          'Aktifkan Developer mode (Mode pengembang) di pojok kanan atas.',
-          'Klik Load unpacked (Muat yang belum dikemas) lalu pilih folder rusty-squirrel-extension.',
-          'Buka instagram.com (postingan, story, profil privat, atau /saved/all-posts/) lalu unduh HD secara lokal.',
+          'Click Download Extension Package (.zip) and extract the archive into a permanent folder on your computer.',
+          'Open Google Chrome and navigate to chrome://extensions in the address bar.',
+          'Enable Developer mode in the top-right corner.',
+          'Click Load unpacked and select the extracted rusty-squirrel-extension folder.',
+          'Visit instagram.com (posts, stories, highlights, reels, private profiles, or /saved/all-posts/) and download HD locally.',
         ]
       : [
-          'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
-          'Buka Brave Browser dan ketik brave://extensions di bilah alamat.',
-          'Aktifkan Developer mode di pojok kanan atas — berjalan mulus bersama Brave Shields.',
-          'Klik Load unpacked lalu pilih folder rusty-squirrel-extension.',
-          'Buka instagram.com di Brave lalu pakai tombol HD, dock Story/Tersimpan, atau popup ekstensi.',
-        ];
+          'Click Download Extension Package (.zip) and extract the archive into a permanent folder on your computer.',
+          'Open Brave Browser and navigate to brave://extensions in the address bar.',
+          'Enable Developer mode in the top-right corner — works smoothly alongside Brave Shields.',
+          'Click Load unpacked and select the extracted rusty-squirrel-extension folder.',
+          'Open instagram.com in Brave and use the HD button, Story/Reels/Saved floating docks, or the extension popup.',
+        ]
+    : browserTab === 'chrome'
+    ? [
+        'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
+        'Buka Google Chrome dan ketik chrome://extensions di bilah alamat.',
+        'Aktifkan Developer mode (Mode pengembang) di pojok kanan atas.',
+        'Klik Load unpacked (Muat yang belum dikemas) lalu pilih folder rusty-squirrel-extension.',
+        'Buka instagram.com (postingan, story, highlight, reels, profil privat, atau /saved/all-posts/) lalu unduh HD secara lokal.',
+      ]
+    : [
+        'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
+        'Buka Brave Browser dan ketik brave://extensions di bilah alamat.',
+        'Aktifkan Developer mode di pojok kanan atas — berjalan mulus bersama Brave Shields.',
+        'Klik Load unpacked lalu pilih folder rusty-squirrel-extension.',
+        'Buka instagram.com di Brave lalu pakai tombol HD, dock Story/Reels/Tersimpan, atau popup ekstensi.',
+      ];
 
   return (
     <div className="space-y-6 pb-12">
@@ -47,17 +65,21 @@ export function ExtensionPackagerView({
         <div className="flex items-start gap-4 max-w-2xl">
           <img
             src={iconPreviewUrl}
-            alt="Logo ekstensi Rusty Squirrel"
+            alt={isEn ? 'Rusty Squirrel extension icon' : 'Logo ekstensi Rusty Squirrel'}
             width={56}
             height={56}
             className="w-14 h-14 rounded-2xl shrink-0 shadow-lg ring-1 ring-black/10 dark:ring-white/15"
           />
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-              Pasang Rusty Squirrel v1.4.2 di Chrome & Brave
+              {isEn
+                ? 'Install Rusty Squirrel v1.5.0 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.5.0 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Bundel Manifest V3 lengkap dengan tombol Pengaturan di popup & halaman opsi ekstensi, ikon tupai PNG, Postingan Tersimpan (batas jumlah & unsave otomatis), Story 3-lapis, serta crate Rust/WASM.
+              {isEn
+                ? 'Complete Manifest V3 bundle with bilingual ID/EN UI (switchable in Settings), Popup & Options page, PNG squirrel icons, Saved Posts bulk download + auto-unsave, Story/Highlight active-slide detection, Fullscreen Reels, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan dukungan dwibahasa ID/EN (dapat diubah di Pengaturan), popup & halaman opsi ekstensi, ikon tupai PNG, unduh massal Postingan Tersimpan + unsave otomatis, Story/Highlight, Reels layar penuh, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>
@@ -68,7 +90,7 @@ export function ExtensionPackagerView({
           className="ig-primary-btn h-11 px-5 rounded-full text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap shrink-0 self-start md:self-auto"
         >
           <Download className="w-4 h-4" />
-          <span>Unduh Paket Ekstensi (.zip)</span>
+          <span>{isEn ? 'Download Extension Package (.zip)' : 'Unduh Paket Ekstensi (.zip)'}</span>
         </button>
       </section>
 
@@ -81,7 +103,15 @@ export function ExtensionPackagerView({
           <span className="inline-flex items-center gap-2 font-medium">
             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
             <span>
-              Arsip <strong className="font-mono">{lastBuildInfo.filename}</strong> berhasil dibuat ({lastBuildInfo.fileCount} file) pada {lastBuildInfo.timestamp}.
+              {isEn ? (
+                <>
+                  Archive <strong className="font-mono">{lastBuildInfo.filename}</strong> built ({lastBuildInfo.fileCount} files) at {lastBuildInfo.timestamp}.
+                </>
+              ) : (
+                <>
+                  Arsip <strong className="font-mono">{lastBuildInfo.filename}</strong> berhasil dibuat ({lastBuildInfo.fileCount} file) pada {lastBuildInfo.timestamp}.
+                </>
+              )}
             </span>
           </span>
           <span className="font-mono text-[11px] opacity-80">
@@ -94,30 +124,54 @@ export function ExtensionPackagerView({
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <Cpu className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Dekode Shortcode & Video HD Asli
+            {isEn ? 'Shortcode Decoding & Native HD Video' : 'Dekode Shortcode & Video HD Asli'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Mengonversi shortcode publik (11 karakter) maupun privat (38–39 karakter) ke <code className="font-mono text-[11px]">media_id</code> untuk mengambil video <code className="font-mono text-[11px]">MP4</code> HD non-blob & seluruh slide carousel.
+            {isEn ? (
+              <>
+                Converts public (11-char) and private (38–39-char) shortcodes into <code className="font-mono text-[11px]">media_id</code> to download non-blob <code className="font-mono text-[11px]">MP4</code> Reels & full carousel slides.
+              </>
+            ) : (
+              <>
+                Mengonversi shortcode publik (11 karakter) maupun privat (38–39 karakter) ke <code className="font-mono text-[11px]">media_id</code> untuk mengambil video <code className="font-mono text-[11px]">MP4</code> HD non-blob & seluruh slide carousel.
+              </>
+            )}
           </p>
         </div>
 
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <BookmarkCheck className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Postingan Tersimpan & Unsave Otomatis
+            {isEn ? 'Saved Posts & Verified Auto-Unsave' : 'Postingan Tersimpan & Unsave Otomatis'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi, tentukan batas jumlah postingan, lalu opsional unsave otomatis setelah file benar-benar selesai diunduh.
+            {isEn ? (
+              <>
+                Open <code className="font-mono text-[11px]">/saved/all-posts/</code> or any collection, set a post limit, and optionally auto-unsave each post only after every slide completes downloading.
+              </>
+            ) : (
+              <>
+                Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi, tentukan batas jumlah postingan, lalu opsional unsave otomatis setelah file benar-benar selesai diunduh.
+              </>
+            )}
           </p>
         </div>
 
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <ShieldCheck className="w-5 h-5 text-emerald-500" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Story 3-Lapis, Logo Baru & 100% Lokal
+            {isEn ? 'Story/Highlight, Bilingual UI & 100% Local' : 'Story/Highlight, Dwibahasa & 100% Lokal'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Menyertakan ikon tupai PNG 16/48/128px, Story <code className="font-mono text-[11px]">reels_media</code>, tombol HD sejajar Bookmark, serta <code className="font-mono text-[11px]">host_permissions</code> khusus Instagram.
+            {isEn ? (
+              <>
+                Includes crisp 16/48/128px PNG icons, Indonesian & English UI in popup/options/docks, Story/Highlight <code className="font-mono text-[11px]">reels_media</code>, and Instagram-only <code className="font-mono text-[11px]">host_permissions</code>.
+              </>
+            ) : (
+              <>
+                Menyertakan ikon tupai PNG 16/48/128px, antarmuka ID/EN di popup/pengaturan/dock, Story/Highlight <code className="font-mono text-[11px]">reels_media</code>, serta <code className="font-mono text-[11px]">host_permissions</code> khusus Instagram.
+              </>
+            )}
           </p>
         </div>
       </section>
@@ -126,7 +180,7 @@ export function ExtensionPackagerView({
         <section className="lg:col-span-6 liquid-glass rounded-3xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-base font-semibold text-slate-950 dark:text-white">
-              Langkah Pemasangan
+              {isEn ? 'Installation Steps' : 'Langkah Pemasangan'}
             </h2>
 
             <div className="inline-flex items-center p-1 rounded-full liquid-glass-control gap-1">
@@ -168,7 +222,9 @@ export function ExtensionPackagerView({
 
           <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
             <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-              Opsional: Kompilasi Ulang Inti Rust ke WASM
+              {isEn
+                ? 'Optional: Recompile Rust Core to WebAssembly'
+                : 'Opsional: Kompilasi Ulang Inti Rust ke WASM'}
             </h3>
             <pre className="p-3.5 rounded-2xl bg-slate-950/90 text-slate-100 font-mono text-xs overflow-x-auto border border-white/10">
               <code>{`cd rusty-squirrel-extension/rust-core\nwasm-pack build --target web --release --out-dir ../wasm`}</code>
@@ -181,11 +237,11 @@ export function ExtensionPackagerView({
             <div className="flex items-center gap-2">
               <FileArchive className="w-4 h-4 text-[#E1306C]" />
               <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-                Isi Paket Ekstensi
+                {isEn ? 'Extension Bundle Contents' : 'Isi Paket Ekstensi'}
               </h2>
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              {extensionFilesCount} MV3 · {rustFilesCount} Rust · {files.length} file
+              {extensionFilesCount} MV3 · {rustFilesCount} Rust · {files.length} {isEn ? 'files' : 'file'}
             </span>
           </div>
 
@@ -209,7 +265,7 @@ export function ExtensionPackagerView({
                   onClick={() => onInspectSource(file.path)}
                   className="text-xs font-medium text-[#E1306C] hover:underline underline-offset-4 whitespace-nowrap shrink-0"
                 >
-                  Lihat kode
+                  {isEn ? 'View code' : 'Lihat kode'}
                 </button>
               </div>
             ))}
