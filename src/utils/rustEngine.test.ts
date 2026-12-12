@@ -11,6 +11,7 @@ import {
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  resolveActiveSlideIndexFromRatios,
   sanitizePathSegment,
   selectHighestResolution,
   shortcodeToMediaId,
@@ -68,6 +69,16 @@ test('URL extractors parse public/private posts, reels, highlights, and stories'
     { username: 'rusty_user', collectionId: '17992837465123456', isAllPosts: false }
   );
   assert.equal(extractSavedPageTargetFromUrl('https://www.instagram.com/rusty_user/'), null);
+});
+
+test('resolveActiveSlideIndexFromRatios identifies active Story/Highlight slide accurately', () => {
+  assert.equal(resolveActiveSlideIndexFromRatios([]), -1);
+  assert.equal(resolveActiveSlideIndexFromRatios([0, 0, 0]), 0);
+  assert.equal(resolveActiveSlideIndexFromRatios([0.35, 0, 0]), 0);
+  assert.equal(resolveActiveSlideIndexFromRatios([1, 0.42, 0]), 1);
+  assert.equal(resolveActiveSlideIndexFromRatios([1, 0.99, 0]), 1);
+  assert.equal(resolveActiveSlideIndexFromRatios([1, 1, 0]), 2);
+  assert.equal(resolveActiveSlideIndexFromRatios([1, 1, 1]), 2);
 });
 
 test('selectHighestResolution picks maximum pixel area then bitrate', () => {
@@ -266,6 +277,9 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   assert.ok(contentScript.content.includes('/api/v1/web/save/'));
   assert.ok(contentScript.content.includes('findPostButtonSlot'));
   assert.ok(contentScript.content.includes('syncFloatingMediaDock'));
+  assert.ok(contentScript.content.includes('detectActiveSlideIndexFromDom'));
+  assert.ok(contentScript.content.includes('captureVisibleStoryDomFallback'));
+  assert.ok(contentScript.content.includes('extractCdnFilenameToken'));
 
   const bgScript = files.find((f) => f.path === 'background.js');
   assert.ok(bgScript);

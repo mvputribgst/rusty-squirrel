@@ -32,7 +32,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.4.0',
+      version: '1.4.1',
       description:
         'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan halaman pengaturan lokal, batas jumlah & unsave otomatis. Inti Rust/WASM, tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
@@ -792,7 +792,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     // Cadangan 2 (DOM foto): jika endpoint API sementara dibatasi, tangkap foto HD aktif di layar Story
-    const visibleImg = Array.from(document.querySelectorAll('section img, div[role="dialog"] img'))
+    return captureVisibleStoryDomFallback('story', username, activeStoryId);
+  }
+
+  function findVisibleStoryImage() {
+    return Array.from(document.querySelectorAll('section img, div[role="dialog"] img, main img'))
       .filter((img) => {
         const rect = img.getBoundingClientRect();
         const src = img.currentSrc || img.src || '';
@@ -803,45 +807,65 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           !src.startsWith('blob:')
         );
       })
-      .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight)[0];
+      .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight)[0] || null;
+  }
 
-    if (visibleImg) {
-      return [
-        {
-          id: \`story_dom_\${Date.now()}\`,
-          pk: activeStoryId || '',
-          shortcode: activeStoryId || \`story_\${Date.now().toString().slice(-6)}\`,
-          slideIndex: 0,
-          username: username || detectActiveUsername(),
-          category: 'story',
-          format: 'photo',
-          url: visibleImg.currentSrc || visibleImg.src,
-          thumbnailUrl: visibleImg.currentSrc || visibleImg.src,
-          width: visibleImg.naturalWidth || 1080,
-          height: visibleImg.naturalHeight || 1920,
-          takenAt: new Date().toISOString().slice(0, 10),
-        },
-      ];
-    }
-
-    return [];
+  function captureVisibleStoryDomFallback(category, fallbackUsername, activeId, highlightTitle) {
+    const visibleImg = findVisibleStoryImage();
+    if (!visibleImg) return [];
+    return [
+      {
+        id: \`\${category}_dom_\${Date.now()}\`,
+        pk: activeId || '',
+        parentMediaId: activeId || '',
+        shortcode: activeId || \`\${category}_\${Date.now().toString().slice(-6)}\`,
+        slideIndex: 0,
+        username: fallbackUsername || detectActiveUsername(),
+        category,
+        highlightName: highlightTitle || undefined,
+        format: 'photo',
+        url: visibleImg.currentSrc || visibleImg.src,
+        thumbnailUrl: visibleImg.currentSrc || visibleImg.src,
+        width: visibleImg.naturalWidth || 1080,
+        height: visibleImg.naturalHeight || 1920,
+        takenAt: new Date().toISOString().slice(0, 10),
+      },
+    ];
   }
 
   async function fetchHighlightById(highlightId) {
     const reelKey = \`highlight:\${highlightId}\`;
-    const res = await fetch(
-      \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(reelKey)}\`,
-      {
-        credentials: 'include',
-        headers: igHeaders(),
+    try {
+      const res = await fetch(
+        \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(reelKey)}\`,
+        {
+          credentials: 'include',
+          headers: igHeaders(),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const reel = data?.reels?.[reelKey] || data?.reels_media?.[0];
+        const title = reel?.title || \`Highlight_\${highlightId}\`;
+        const items = reel?.items || [];
+        const normalized = items.flatMap((entry) =>
+          normalizeIgMediaPayload(entry, 'highlight', title, reel?.user?.username)
+        );
+        if (normalized.length > 0) {
+          return normalized;
+        }
       }
+    } catch {
+      // Lanjut ke cadangan DOM Highlight
+    }
+
+    // Cadangan DOM foto: bila endpoint Highlight sementara dibatasi, tangkap slide foto HD yang sedang tampil
+    return captureVisibleStoryDomFallback(
+      'highlight',
+      detectActiveUsername(),
+      highlightId,
+      \`Highlight_\${highlightId}\`
     );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const reel = data?.reels?.[reelKey] || data?.reels_media?.[0];
-    const title = reel?.title || \`Highlight_\${highlightId}\`;
-    const items = reel?.items || [];
-    return items.flatMap((entry) => normalizeIgMediaPayload(entry, 'highlight', title));
   }
 
   function detectActiveUsername() {
@@ -852,7 +876,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (parts[0] && !['p', 'reel', 'reels', 'stories', 'explore', 'direct'].includes(parts[0])) {
       return parts[0];
     }
-    const headerLink = document.querySelector('article header a[href^="/"]');
+    const headerLink = document.querySelector('article header a[href^="/"], section header a[href^="/"]');
     return headerLink ? headerLink.getAttribute('href').replace(/\\//g, '') : 'instagram_user';
   }
 
@@ -868,14 +892,104 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return null;
   }
 
+  function extractCdnFilenameToken(url) {
+    if (!url) return '';
+    try {
+      const cleanPath = new URL(url).pathname;
+      const seg = cleanPath.split('/').filter(Boolean).pop() || '';
+      return seg.toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+
+  function resolveActiveSlideIndexFromRatios(ratios) {
+    if (!Array.isArray(ratios) || ratios.length === 0) return -1;
+    for (let i = 0; i < ratios.length; i++) {
+      const r = ratios[i];
+      if (r > 0.01 && r < 0.995) return i;
+    }
+    let completed = 0;
+    for (let i = 0; i < ratios.length; i++) {
+      if (ratios[i] >= 0.995) completed++;
+      else break;
+    }
+    return Math.min(completed, ratios.length - 1);
+  }
+
+  // Mendeteksi indeks slide aktif Story/Highlight dari progress bar di bagian atas pemutar Instagram Web
+  function detectActiveSlideIndexFromDom(expectedCount) {
+    if (!expectedCount || expectedCount <= 1) return 0;
+    const maxTop = Math.max(180, window.innerHeight * 0.28);
+    const candidates = Array.from(document.querySelectorAll('section div, div[role="dialog"] div, main div'));
+
+    for (const container of candidates) {
+      if (container.children.length !== expectedCount) continue;
+      const rect = container.getBoundingClientRect();
+      if (rect.top < 0 || rect.top > maxTop || rect.width < 120 || rect.height <= 0 || rect.height > 24) {
+        continue;
+      }
+
+      const tracks = Array.from(container.children);
+      let validTracks = true;
+      const ratios = [];
+
+      for (const track of tracks) {
+        const tRect = track.getBoundingClientRect();
+        if (tRect.width < 4 || tRect.height <= 0 || tRect.height > 14) {
+          validTracks = false;
+          break;
+        }
+        const inner = track.firstElementChild;
+        if (!inner) {
+          ratios.push(0);
+          continue;
+        }
+        const iRect = inner.getBoundingClientRect();
+        const visLeft = Math.max(tRect.left, Math.min(tRect.right, iRect.left));
+        const visRight = Math.max(tRect.left, Math.min(tRect.right, iRect.right));
+        const ratio = Math.max(0, Math.min(1, (visRight - visLeft) / tRect.width));
+        ratios.push(ratio);
+      }
+
+      if (!validTracks) continue;
+      if (ratios.some((r) => r > 0.01)) {
+        return resolveActiveSlideIndexFromRatios(ratios);
+      }
+    }
+
+    return -1;
+  }
+
   function pickCurrentStorySlide(items, activeMediaId) {
     if (!items || items.length === 0) return [];
+
+    // 1. Cocokkan media_id persis dari URL (Story dengan angka ID)
     if (activeMediaId) {
       const exact = items.find(
         (it) => it.pk === activeMediaId || String(it.id).startsWith(activeMediaId)
       );
       if (exact) return [exact];
     }
+
+    // 2. Cocokkan token nama file CDN gambar/poster yang sedang tampil di layar Highlight/Story
+    const visibleImg = findVisibleStoryImage();
+    const visibleToken = extractCdnFilenameToken(visibleImg?.currentSrc || visibleImg?.src || '');
+    if (visibleToken) {
+      const matchedByDom = items.find((it) => {
+        const thumbToken = extractCdnFilenameToken(it.thumbnailUrl);
+        const mediaToken = extractCdnFilenameToken(it.url);
+        return (thumbToken && thumbToken === visibleToken) || (mediaToken && mediaToken === visibleToken);
+      });
+      if (matchedByDom) return [matchedByDom];
+    }
+
+    // 3. Deteksi indeks slide aktif dari progress bar atas (akurat untuk Highlight video/foto)
+    const activeIndex = detectActiveSlideIndexFromDom(items.length);
+    if (activeIndex >= 0 && activeIndex < items.length) {
+      return [items[activeIndex]];
+    }
+
     return [items[0]];
   }
 

@@ -154,6 +154,30 @@ export function extractSavedPageTargetFromUrl(url: string): SavedPageTarget | nu
 }
 
 /**
+ * Determines the active Story/Highlight slide index (0-based) from normalized
+ * progress-bar fill ratios (each in [0, 1]), supporting translateX, scaleX,
+ * and width-based Instagram Web progress animations.
+ */
+export function resolveActiveSlideIndexFromRatios(ratios: number[]): number {
+  if (!Array.isArray(ratios) || ratios.length === 0) return -1;
+
+  for (let i = 0; i < ratios.length; i++) {
+    const r = ratios[i];
+    if (r > 0.01 && r < 0.995) {
+      return i;
+    }
+  }
+
+  let completed = 0;
+  for (let i = 0; i < ratios.length; i++) {
+    if (ratios[i] >= 0.995) completed++;
+    else break;
+  }
+
+  return Math.min(completed, ratios.length - 1);
+}
+
+/**
  * Mirrors rust-core/src/media_ranker.rs::select_highest_resolution.
  * Scores candidates by pixel area, then bitrate, then file size to guarantee
  * original / highest HD resolution without downloading compressed thumbnails.
