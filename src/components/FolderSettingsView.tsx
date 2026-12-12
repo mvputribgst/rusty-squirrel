@@ -184,8 +184,8 @@ export function FolderSettingsView({
             >
               {draft.downloadMode === 'direct_folder'
                 ? isEn
-                  ? 'Pick a destination folder once on Instagram (File System Access API). Afterward, HD files write straight to disk with zero browser Save As dialogs.'
-                  : 'Pilih folder tujuan sekali di Instagram (File System Access API). Setelah diizinkan, semua file HD langsung ditulis ke disk tanpa dialog Save As sama sekali.'
+                  ? 'Pick a dedicated subfolder once on Instagram (File System Access API). Afterward, HD files write straight to disk with zero browser Save As dialogs.'
+                  : 'Pilih subfolder khusus sekali di Instagram (File System Access API). Setelah diizinkan, semua file HD langsung ditulis ke disk tanpa dialog Save As sama sekali.'
                 : draft.downloadMode === 'zip_bundle'
                   ? isEn
                     ? 'Packs multi-slide posts or Saved batches into 1 .zip archive (auto-splitting every ~40 MB if very large) so Chrome/Brave only asks Save As once per batch.'
@@ -194,6 +194,16 @@ export function FolderSettingsView({
                     ? 'Default behavior: each file is saved via Chrome/Brave download manager into your configured Downloads subfolder.'
                     : 'Perilaku bawaan: setiap file disimpan melalui manajer unduhan Chrome/Brave ke subfolder Downloads pilihan Anda.'}
             </p>
+            {draft.downloadMode === 'direct_folder' && (
+              <p
+                data-testid="direct-folder-brave-note"
+                className="text-xs text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-2xl px-3.5 py-2.5 leading-relaxed"
+              >
+                {isEn
+                  ? 'Brave note: Brave disables File System Access API by default. Enable brave://flags/#file-system-access-api and relaunch, or pick "Single .zip Bundle" which works immediately with zero flags.'
+                  : 'Catatan Brave: Brave menonaktifkan File System Access API secara bawaan. Aktifkan brave://flags/#file-system-access-api lalu Relaunch, atau pakai mode "Bundel 1 File .zip" yang langsung jalan tanpa ubah flag.'}
+              </p>
+            )}
           </div>
 
           <fieldset className="space-y-3.5 pt-5 border-t border-black/[0.06] dark:border-white/[0.08]">

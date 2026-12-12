@@ -39,7 +39,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.0',
+      version: '1.6.1',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -1073,6 +1073,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   let activeConfig = ${defaultConfigJson};
   let activeLang = '${lang}';
   let activeDirectFolderName = '';
+  let cachedDirHandle = null;
   const diagLogs = [];
   let lastSavedBatchState = null;
   let onDiagLogUpdate = null;
@@ -1222,9 +1223,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       downloadReelHd: 'Unduh Reel HD',
       pickFolder: 'Pilih Folder',
       changeFolderTitle: 'Klik untuk mengganti folder tujuan langsung',
-      folderSelected: 'Folder langsung siap: {name}',
+      folderSelected: 'Folder langsung siap: "{name}" — unduhan akan ditulis tanpa dialog Save As.',
       folderCancelled: 'Pemilihan folder dibatalkan.',
-      fsUnsupported: 'Browser tidak mendukung Tulis Langsung ke Folder; memakai unduhan standar.',
+      fsUnsupportedBrave: 'Brave menonaktifkan File System Access API secara bawaan. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU ganti ke mode Bundel 1 File .zip di Pengaturan.',
+      fsUnsupported: 'Browser ini tidak mendukung Tulis Langsung ke Folder (showDirectoryPicker tidak tersedia). Gunakan mode Bundel 1 File .zip di Pengaturan.',
+      fsSystemFolderErr: 'Browser menolak folder sistem utama (mis. root Downloads). Pilih/buat subfolder di dalamnya, misalnya Downloads/Rusty Squirrel.',
+      fsGenericErr: 'Gagal memilih folder ({error}). Klik "Pilih Folder" lagi atau pakai mode Bundel 1 File .zip di Pengaturan.',
       zipPacking: 'Mengemas {files} file HD menjadi 1 file .zip...',
       zipDone: 'Arsip .zip selesai ({files} file).',
       zipSavedAndUnsaved: 'Selesai! {count} file dikemas ke .zip & {unsaved}/{total} postingan berhasil di-unsave.',
@@ -1277,9 +1281,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       downloadReelHd: 'Download HD Reel',
       pickFolder: 'Pick Folder',
       changeFolderTitle: 'Click to change direct target folder',
-      folderSelected: 'Direct folder ready: {name}',
+      folderSelected: 'Direct folder ready: "{name}" — files will save with zero Save As dialogs.',
       folderCancelled: 'Folder selection cancelled.',
-      fsUnsupported: 'Browser does not support Direct Folder write; falling back to standard download.',
+      fsUnsupportedBrave: 'Brave disables the File System Access API by default. Open brave://flags/#file-system-access-api -> Enabled -> Relaunch, OR switch to Single .zip Bundle mode in Settings.',
+      fsUnsupported: 'This browser does not support Direct Folder write (showDirectoryPicker unavailable). Switch to Single .zip Bundle mode in Settings.',
+      fsSystemFolderErr: 'Browser blocked selecting a protected root folder (e.g. Downloads root). Pick or create a subfolder inside it, like Downloads/Rusty Squirrel.',
+      fsGenericErr: 'Could not open folder picker ({error}). Click "Pick Folder" again or use Single .zip Bundle mode in Settings.',
       zipPacking: 'Packing {files} HD files into a single .zip archive...',
       zipDone: '.zip archive ready ({files} files).',
       zipSavedAndUnsaved: 'Done! {count} files bundled into .zip & {unsaved}/{total} posts unsaved.',
@@ -1423,7 +1430,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const req = tx.objectStore(FS_STORE_NAME).get(FS_HANDLE_KEY);
         req.onsuccess = () => {
           const handle = req.result || null;
-          if (handle?.name) activeDirectFolderName = handle.name;
+          if (handle) {
+            cachedDirHandle = handle;
+            if (handle.name) activeDirectFolderName = handle.name;
+          }
           resolve(handle);
         };
         req.onerror = () => resolve(null);
@@ -1433,8 +1443,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
   }
 
+  // Preload saved folder handle at boot so click handlers NEVER await IndexedDB before showDirectoryPicker
+  loadSavedDirHandle();
+
   async function saveDirHandle(handle) {
     try {
+      cachedDirHandle = handle || null;
       if (handle?.name) activeDirectFolderName = handle.name;
       const db = await openFsDb();
       await new Promise((resolve, reject) => {
@@ -1448,32 +1462,78 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
   }
 
-  async function ensureDirectFolderHandle(forcePick = false) {
-    if (typeof window.showDirectoryPicker !== 'function') {
-      return { ok: false, unsupported: true, error: 'showDirectoryPicker unavailable' };
-    }
+  function isBraveBrowser() {
     try {
-      let handle = forcePick ? null : await loadSavedDirHandle();
-      if (handle) {
-        let perm = await handle.queryPermission({ mode: 'readwrite' });
-        if (perm !== 'granted') {
-          perm = await handle.requestPermission({ mode: 'readwrite' });
-        }
-        if (perm === 'granted') {
-          activeDirectFolderName = handle.name || activeDirectFolderName;
-          return { ok: true, handle };
-        }
+      return Boolean(navigator.brave);
+    } catch {
+      return false;
+    }
+  }
+
+  function describeDirectFolderFailure(pick) {
+    if (pick?.unsupported) {
+      return pick.isBrave ? t('fsUnsupportedBrave') : t('fsUnsupported');
+    }
+    if (pick?.aborted) {
+      return t('folderCancelled');
+    }
+    const errText = String(pick?.error || '');
+    if (/system files|sensitive|cannot open|can't open|restricted/i.test(errText)) {
+      return t('fsSystemFolderErr');
+    }
+    return t('fsGenericErr', { error: errText || t('unknownError') });
+  }
+
+  async function ensureDirectFolderHandle(forcePick = false) {
+    const brave = isBraveBrowser();
+    if (typeof window.showDirectoryPicker !== 'function') {
+      return {
+        ok: false,
+        unsupported: true,
+        isBrave: brave,
+        error: brave
+          ? 'window.showDirectoryPicker unavailable (Brave disables File System Access API by default)'
+          : 'window.showDirectoryPicker unavailable',
+      };
+    }
+
+    // CRITICAL: When forcing a fresh pick or no cached handle exists, invoke showDirectoryPicker
+    // synchronously inside the click gesture with ZERO prior awaits (avoids Chromium SecurityError).
+    if (forcePick || !cachedDirHandle) {
+      try {
+        const handle = await window.showDirectoryPicker({
+          id: 'rusty-squirrel-downloads',
+          mode: 'readwrite',
+        });
+        await saveDirHandle(handle);
+        return { ok: true, handle, isBrave: brave };
+      } catch (err) {
+        const aborted = err?.name === 'AbortError';
+        const errDetail = err?.name ? \`\${err.name}: \${err.message || ''}\`.trim() : String(err || 'picker failed');
+        return { ok: false, aborted, isBrave: brave, error: errDetail };
       }
-      handle = await window.showDirectoryPicker({
+    }
+
+    try {
+      const handle = cachedDirHandle;
+      let perm = await handle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') {
+        perm = await handle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm === 'granted') {
+        activeDirectFolderName = handle.name || activeDirectFolderName;
+        return { ok: true, handle, isBrave: brave };
+      }
+      const picked = await window.showDirectoryPicker({
         id: 'rusty-squirrel-downloads',
         mode: 'readwrite',
-        startIn: 'downloads',
       });
-      await saveDirHandle(handle);
-      return { ok: true, handle };
+      await saveDirHandle(picked);
+      return { ok: true, handle: picked, isBrave: brave };
     } catch (err) {
       const aborted = err?.name === 'AbortError';
-      return { ok: false, aborted, error: err?.message || 'picker failed' };
+      const errDetail = err?.name ? \`\${err.name}: \${err.message || ''}\`.trim() : String(err || 'picker failed');
+      return { ok: false, aborted, isBrave: brave, error: errDetail };
     }
   }
 
@@ -3306,9 +3366,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const picked = await ensureDirectFolderHandle(true);
           if (picked.ok && picked.handle?.name) {
             renderFolderBtnLabel(picked.handle.name);
+            addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
             setStatus(t('folderSelected', { name: picked.handle.name }), false);
-          } else if (picked.aborted) {
-            setStatus(t('folderCancelled'), false);
+          } else {
+            addDiagLog(
+              'FS',
+              \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
+            );
+            setStatus(describeDirectFolderFailure(picked), false);
           }
         });
       }
@@ -3473,19 +3538,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const effectiveMode = activeConfig.downloadMode || 'browser';
         const span = startBtn.querySelector('span');
 
-        // IMPORTANT: Acquire File System Access handle INSIDE the click user gesture BEFORE long network awaits!
+        // IMPORTANT: Acquire File System Access handle SYNCHRONOUSLY inside click gesture BEFORE network awaits!
         let directHandle = null;
         if (effectiveMode === 'direct_folder') {
           const pick = await ensureDirectFolderHandle(false);
-          if (pick.aborted) {
-            setStatus(t('folderCancelled'), false);
-            return;
-          }
           if (pick.ok && pick.handle) {
             directHandle = pick.handle;
             if (folderBtn) folderBtn.textContent = \`📁 \${directHandle.name}\`;
-          } else if (pick.unsupported) {
-            setStatus(t('fsUnsupported'), false);
+          } else {
+            addDiagLog(
+              'FS',
+              \`Direct folder unavailable before batch: unsupported=\${Boolean(pick.unsupported)} brave=\${Boolean(pick.isBrave)} aborted=\${Boolean(pick.aborted)} err=\${pick.error || 'none'}\`
+            );
+            setStatus(describeDirectFolderFailure(pick), false);
+            return;
           }
         }
 
@@ -3498,7 +3564,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.0 mode=\${directHandle ? 'direct_folder' : effectiveMode} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.1 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -4795,6 +4861,7 @@ themeToggle.addEventListener('click', async () => {
               <option value="zip_bundle" data-i18n="modeZipBundle">Bundel 1 File .zip — Gabungkan batch agar dialog muncul 1x saja</option>
             </select>
             <small id="downloadModeHint" class="hint-text"></small>
+            <div id="directFolderNotice" class="warn-box hidden"></div>
           </div>
 
           <div class="toggle-grid">
@@ -5125,6 +5192,28 @@ h2 {
   font-size: 12px;
   line-height: 1.45;
 }
+.warn-box {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+html:not(.dark) .warn-box {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.12);
+}
+.warn-box.ok-box {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
+}
+html:not(.dark) .warn-box.ok-box {
+  color: #065f46;
+}
 .hidden { display: none; }
 .actions-bar {
   display: flex;
@@ -5297,6 +5386,9 @@ const OPTIONS_I18N = {
     hintBrowser: 'Menyimpan file satu per satu melalui manajer unduhan browser ke subfolder Downloads.',
     hintDirectFolder: 'Pilih folder tujuan sekali di Instagram (File System Access API). Setelah diizinkan, semua file langsung ditulis tanpa dialog Save As sama sekali.',
     hintZipBundle: 'Menggabungkan banyak slide atau batch Tersimpan ke 1 arsip .zip (otomatis terpecah per ~40 MB jika sangat besar), sehingga dialog Save As hanya muncul sekali.',
+    directNoticeBraveOff: 'Perhatian (Brave): File System Access API (showDirectoryPicker) nonaktif secara bawaan di Brave. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU pilih mode "Bundel 1 File .zip" yang langsung berfungsi tanpa ubah pengaturan browser.',
+    directNoticeUnsupported: 'Perhatian: Browser ini tidak mendukung showDirectoryPicker (File System Access API). Gunakan mode "Bundel 1 File .zip" agar dialog Save As hanya muncul sekali per batch.',
+    directNoticeReady: 'Browser Anda mendukung Tulis Langsung ke Folder! Saat memilih folder di Instagram, pilih subfolder khusus (misalnya Downloads/Rusty Squirrel), bukan folder Downloads utama karena browser memblokir folder sistem.',
     groupUserTitle: 'Kelompokkan per username',
     groupUserDesc: 'Buat subfolder berdasarkan nama akun Instagram',
     groupCatTitle: 'Kelompokkan per kategori',
@@ -5362,6 +5454,9 @@ const OPTIONS_I18N = {
     hintBrowser: 'Saves each file through Chrome/Brave download manager into your Downloads subfolder.',
     hintDirectFolder: 'Pick a local folder once on Instagram (File System Access API). Once granted, files write directly with zero browser Save As popups.',
     hintZipBundle: 'Packs multi-slide or Saved batches into a single .zip archive (auto-splits every ~40 MB if very large), so Save As only prompts once per batch.',
+    directNoticeBraveOff: 'Heads-up (Brave): Brave disables the File System Access API (showDirectoryPicker) by default. Open brave://flags/#file-system-access-api -> set to Enabled -> Relaunch, OR choose "Single .zip Bundle" which works immediately with zero browser flags.',
+    directNoticeUnsupported: 'Heads-up: This browser does not expose showDirectoryPicker (File System Access API). Use "Single .zip Bundle" mode instead so Save As only prompts once per batch.',
+    directNoticeReady: 'Your browser supports Direct Folder Write! When picking a folder on Instagram, pick a dedicated subfolder (e.g. Downloads/Rusty Squirrel) rather than the root Downloads directory.',
     groupUserTitle: 'Group by username',
     groupUserDesc: 'Create a subfolder for each Instagram username',
     groupCatTitle: 'Group by category',
@@ -5417,6 +5512,7 @@ const baseFolderInput = document.getElementById('baseFolder');
 const baseFolderError = document.getElementById('baseFolderError');
 const downloadModeSelect = document.getElementById('downloadMode');
 const downloadModeHint = document.getElementById('downloadModeHint');
+const directFolderNotice = document.getElementById('directFolderNotice');
 const groupByUsernameInput = document.getElementById('groupByUsername');
 const groupByCategoryInput = document.getElementById('groupByCategory');
 const groupHighlightSubfolderInput = document.getElementById('groupHighlightSubfolder');
@@ -5528,6 +5624,21 @@ function updatePreview() {
         : cfg.downloadMode === 'zip_bundle'
           ? t('hintZipBundle')
           : t('hintBrowser');
+  }
+  if (directFolderNotice) {
+    if (cfg.downloadMode === 'direct_folder') {
+      const hasFsApi = typeof window.showDirectoryPicker === 'function';
+      const isBrave = Boolean(navigator.brave);
+      directFolderNotice.classList.remove('hidden');
+      directFolderNotice.classList.toggle('ok-box', hasFsApi);
+      directFolderNotice.textContent = hasFsApi
+        ? t('directNoticeReady')
+        : isBrave
+          ? t('directNoticeBraveOff')
+          : t('directNoticeUnsupported');
+    } else {
+      directFolderNotice.classList.add('hidden');
+    }
   }
 
   const folders = String(cfg.baseFolder)

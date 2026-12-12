@@ -615,15 +615,16 @@ test('optional download mode defaults, zip bundle naming, and relative folder no
   );
 });
 
-test('extension generator v1.6.0 emits optional Direct Folder & ZIP Bundle modes, exact 64-bit PK unsave, persistent logs/history, and valid JS', () => {
+test('extension generator v1.6.1 emits gesture-safe Direct Folder, Brave capability notices, ZIP Bundle mode, exact 64-bit PK unsave, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.0');
+  assert.equal(manifest.version, '1.6.1');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
   assert.ok(optionsHtml.includes('id="language"'));
   assert.ok(optionsHtml.includes('id="downloadMode"'));
+  assert.ok(optionsHtml.includes('id="directFolderNotice"'));
   assert.ok(optionsHtml.includes('value="direct_folder"'));
   assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
@@ -636,6 +637,8 @@ test('extension generator v1.6.0 emits optional Direct Folder & ZIP Bundle modes
   assert.ok(optionsJs.includes('"language": "en"'));
   assert.ok(optionsJs.includes('"downloadMode": "browser"'));
   assert.ok(optionsJs.includes('downloadModeSelect'));
+  assert.ok(optionsJs.includes('directFolderNotice'));
+  assert.ok(optionsJs.includes('directNoticeBraveOff'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
   assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
   assert.ok(optionsJs.includes('loadLocalRecords'));
@@ -672,6 +675,10 @@ test('extension generator v1.6.0 emits optional Direct Folder & ZIP Bundle modes
   assert.ok(contentJs.includes('triggerSingleReactClick'));
   assert.ok(contentJs.includes('unsaveViaNativePostModal'));
   assert.ok(contentJs.includes('sessionRestUnsaveDead'));
+  assert.ok(contentJs.includes('cachedDirHandle'));
+  assert.ok(contentJs.includes('isBraveBrowser'));
+  assert.ok(contentJs.includes('describeDirectFolderFailure'));
+  assert.ok(contentJs.includes('fsUnsupportedBrave'));
   assert.ok(contentJs.includes('ensureDirectFolderHandle'));
   assert.ok(contentJs.includes('writeItemsToDirectFolder'));
   assert.ok(contentJs.includes('RUSTY_SQUIRREL_DIRECT_WRITE_IF_GRANTED'));
