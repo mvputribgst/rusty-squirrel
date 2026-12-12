@@ -6,6 +6,7 @@ import {
   buildAutoSavePath,
   calculateSelectionStats,
   extractHighlightIdFromUrl,
+  extractSavedPageTargetFromUrl,
   extractShortcodeFromUrl,
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
@@ -58,6 +59,15 @@ test('URL extractors parse public/private posts, reels, highlights, and stories'
     extractStoryTargetFromUrl('https://www.instagram.com/stories/highlights/17992837465123456/'),
     null
   );
+  assert.deepEqual(
+    extractSavedPageTargetFromUrl('https://www.instagram.com/rusty_user/saved/all-posts/'),
+    { username: 'rusty_user', collectionId: null, isAllPosts: true }
+  );
+  assert.deepEqual(
+    extractSavedPageTargetFromUrl('https://www.instagram.com/rusty_user/saved/arsitektur/17992837465123456/'),
+    { username: 'rusty_user', collectionId: '17992837465123456', isAllPosts: false }
+  );
+  assert.equal(extractSavedPageTargetFromUrl('https://www.instagram.com/rusty_user/'), null);
 });
 
 test('selectHighestResolution picks maximum pixel area then bitrate', () => {
@@ -239,8 +249,15 @@ test('ZIP builder packages valid Manifest V3 with binary PNG icons, Rust shortco
   assert.ok(contentScript);
   assert.ok(contentScript.content.includes('/api/v1/users/web_profile_info/'));
   assert.ok(contentScript.content.includes('/api/v1/feed/reels_media/?reel_ids='));
+  assert.ok(contentScript.content.includes('/api/v1/feed/saved/posts/'));
+  assert.ok(contentScript.content.includes('/api/v1/web/save/'));
   assert.ok(contentScript.content.includes('findPostButtonSlot'));
   assert.ok(contentScript.content.includes('syncFloatingMediaDock'));
+
+  const bgScript = files.find((f) => f.path === 'background.js');
+  assert.ok(bgScript);
+  assert.ok(bgScript.content.includes('waitForDownloadComplete'));
+  assert.ok(bgScript.content.includes('completedParentIds'));
 
   // Validate JavaScript syntax of every generated MV3 script so no template escape bugs ship
   for (const jsFile of files.filter((f) => f.language === 'javascript')) {

@@ -61,6 +61,7 @@ const CATEGORY_TEXT: Record<MediaCategory, string> = {
   story: 'Story',
   highlight: 'Highlight',
   reel: 'Reels',
+  saved: 'Tersimpan',
 };
 
 export function MediaWorkbench({

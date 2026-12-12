@@ -1,4 +1,4 @@
-export type MediaCategory = 'post' | 'story' | 'highlight' | 'reel';
+export type MediaCategory = 'post' | 'story' | 'highlight' | 'reel' | 'saved';
 export type MediaFormat = 'photo' | 'video';
 export type FilenameTemplate =
   | 'username_date_shortcode'
@@ -121,6 +121,38 @@ export function extractStoryTargetFromUrl(url: string): StoryTarget | null {
   };
 }
 
+export interface SavedPageTarget {
+  username: string;
+  collectionId: string | null;
+  isAllPosts: boolean;
+}
+
+/**
+ * Parses Instagram Saved Posts URLs:
+ * - https://www.instagram.com/<username>/saved/all-posts/
+ * - https://www.instagram.com/<username>/saved/<collection_slug>/<collection_id>/
+ * - https://www.instagram.com/<username>/saved/
+ */
+export function extractSavedPageTargetFromUrl(url: string): SavedPageTarget | null {
+  const collectionMatch = url.match(/instagram\.com\/([^/?#]+)\/saved\/(?!all-posts\/?$)[^/?#]+\/(\d+)/i);
+  if (collectionMatch?.[1] && collectionMatch?.[2]) {
+    return {
+      username: collectionMatch[1],
+      collectionId: collectionMatch[2],
+      isAllPosts: false,
+    };
+  }
+  const allSavedMatch = url.match(/instagram\.com\/([^/?#]+)\/saved(?:\/all-posts)?\/?(?:[?#]|$)/i);
+  if (allSavedMatch?.[1]) {
+    return {
+      username: allSavedMatch[1],
+      collectionId: null,
+      isAllPosts: true,
+    };
+  }
+  return null;
+}
+
 /**
  * Mirrors rust-core/src/media_ranker.rs::select_highest_resolution.
  * Scores candidates by pixel area, then bitrate, then file size to guarantee
@@ -205,6 +237,7 @@ const CATEGORY_FOLDER_MAP: Record<MediaCategory, string> = {
   story: 'story',
   highlight: 'highlight',
   reel: 'reels',
+  saved: 'tersimpan',
 };
 
 /**

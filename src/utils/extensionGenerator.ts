@@ -30,9 +30,9 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.2.0',
+      version: '1.3.0',
       description:
-        'Unduh foto, carousel, video Reels HD (non-blob), seluruh Story, dan Highlight Instagram dari akun publik maupun privat via sesi login lokal Anda. Inti Rust/WASM, 100% tanpa server luar.',
+        'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan batas jumlah & unsave otomatis lokal. Inti Rust/WASM, tanpa server luar.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -372,6 +372,7 @@ pub fn build_relative_path(
             "story" => "story",
             "highlight" => "highlight",
             "reel" => "reels",
+            "saved" => "tersimpan",
             other => other,
         };
         parts.push(sanitize_segment(cat_folder));
@@ -455,6 +456,7 @@ function buildPath(item, config) {
     story: 'story',
     highlight: 'highlight',
     reel: 'reels',
+    saved: 'tersimpan',
   };
   const folders = String(config.baseFolder || 'Rusty Squirrel')
     .split(/[\\\\/]/)
@@ -492,34 +494,91 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function downloadMediaList(items) {
+function waitForDownloadComplete(downloadId, timeoutMs = 25000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      chrome.downloads.onChanged.removeListener(onChanged);
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const onChanged = (delta) => {
+      if (delta.id !== downloadId || !delta.state) return;
+      if (delta.state.current === 'complete') finish(true);
+      else if (delta.state.current === 'interrupted') finish(false);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    chrome.downloads.onChanged.addListener(onChanged);
+    chrome.downloads.search({ id: downloadId }, (found) => {
+      const state = found?.[0]?.state;
+      if (state === 'complete') finish(true);
+      else if (state === 'interrupted') finish(false);
+    });
+  });
+}
+
+async function downloadMediaList(items, options = {}) {
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const config = { ...DEFAULT_CONFIG, ...(stored.rustySquirrelConfig || {}) };
+  const verifyCompletion = Boolean(options.verifyCompletion);
   const results = [];
+  const parentTotals = new Map();
+  const parentSuccess = new Map();
+
+  for (const item of items) {
+    if (!item?.url || item.url.startsWith('blob:')) continue;
+    const pid = item.parentMediaId || item.pk || '';
+    if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
+  }
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item?.url || item.url.startsWith('blob:')) continue;
     const filename = buildPath(item, config);
-    const downloadId = await chrome.downloads.download({
-      url: item.url,
-      filename,
-      conflictAction: config.conflictAction || 'uniquify',
-      saveAs: false,
-    });
-    results.push({ id: item.id, downloadId, filename });
+    const pid = item.parentMediaId || item.pk || '';
+    try {
+      const downloadId = await chrome.downloads.download({
+        url: item.url,
+        filename,
+        conflictAction: config.conflictAction || 'uniquify',
+        saveAs: false,
+      });
+      const completed = verifyCompletion ? await waitForDownloadComplete(downloadId) : true;
+      results.push({ id: item.id, parentMediaId: pid, downloadId, filename, completed });
+      if (completed && pid) {
+        parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+      }
+    } catch (err) {
+      results.push({ id: item.id, parentMediaId: pid, filename, completed: false, error: err?.message });
+    }
     if (i < items.length - 1) {
       await sleep(350);
     }
   }
 
-  return results;
+  // Hanya tandai parentMediaId siap di-unsave jika SELURUH slide postingannya benar-benar selesai diunduh
+  const completedParentIds = [];
+  for (const [pid, total] of parentTotals.entries()) {
+    if ((parentSuccess.get(pid) || 0) === total) {
+      completedParentIds.push(pid);
+    }
+  }
+
+  const succeededCount = results.filter((r) => r.completed).length;
+  return {
+    results,
+    succeededCount,
+    failedCount: results.length - succeededCount,
+    completedParentIds,
+  };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === 'RUSTY_SQUIRREL_DOWNLOAD_BATCH') {
-    downloadMediaList(message.items || [])
-      .then((results) => sendResponse({ ok: true, results }))
+    downloadMediaList(message.items || [], message.options || {})
+      .then((payload) => sendResponse({ ok: true, ...payload }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
@@ -607,6 +666,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       out.push({
         id: \`\${m.pk || m.id || shortcode}_\${i + 1}\`,
         pk: String(m.pk || itemPk || ''),
+        parentMediaId: itemPk,
         shortcode,
         slideIndex: mediaNodes.length > 1 ? i + 1 : 0,
         username,
@@ -813,6 +873,131 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return [items[0]];
   }
 
+  function parseSavedPageUrl(href) {
+    const colMatch = href.match(/instagram\\.com\\/([^/?#]+)\\/saved\\/(?!all-posts\\/?$)[^/?#]+\\/(\\d+)/i);
+    if (colMatch?.[1] && colMatch?.[2]) {
+      return { username: colMatch[1], collectionId: colMatch[2], isAllPosts: false };
+    }
+    const allMatch = href.match(/instagram\\.com\\/([^/?#]+)\\/saved(?:\\/all-posts)?\\/?(?:[?#]|$)/i);
+    if (allMatch?.[1]) {
+      return { username: allMatch[1], collectionId: null, isAllPosts: true };
+    }
+    return null;
+  }
+
+  async function fetchSavedPosts(savedTarget, maxPosts = 20) {
+    stopScrollRequested = false;
+    const limit = Number(maxPosts) > 0 ? Number(maxPosts) : Infinity;
+    const collectedMedia = [];
+    let postCount = 0;
+    let nextMaxId = '';
+    let moreAvailable = true;
+
+    const baseEndpoint = savedTarget?.collectionId
+      ? \`https://www.instagram.com/api/v1/feed/collection/\${encodeURIComponent(savedTarget.collectionId)}/posts/\`
+      : 'https://www.instagram.com/api/v1/feed/saved/posts/';
+
+    while (!stopScrollRequested && moreAvailable && postCount < limit) {
+      const url = nextMaxId
+        ? \`\${baseEndpoint}?max_id=\${encodeURIComponent(nextMaxId)}\`
+        : baseEndpoint;
+      try {
+        const res = await fetch(url, { credentials: 'include', headers: igHeaders() });
+        if (!res.ok) break;
+        const data = await res.json();
+        const batch = Array.isArray(data?.items) ? data.items : [];
+        if (batch.length === 0) break;
+
+        for (const entry of batch) {
+          if (postCount >= limit || stopScrollRequested) break;
+          const rawMedia = entry?.media || entry;
+          const normalized = normalizeIgMediaPayload(rawMedia, 'saved');
+          if (normalized.length > 0) {
+            collectedMedia.push(...normalized);
+            postCount++;
+          }
+        }
+
+        chrome.runtime.sendMessage({
+          type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+          phase: 'saved',
+          postsFound: postCount,
+          mediaFound: collectedMedia.length,
+          limit: Number.isFinite(limit) ? limit : 0,
+        });
+
+        moreAvailable = Boolean(data?.more_available && data?.next_max_id);
+        nextMaxId = data?.next_max_id || '';
+        if (moreAvailable && postCount < limit) await sleep(600);
+      } catch {
+        break;
+      }
+    }
+
+    if (collectedMedia.length > 0) {
+      return {
+        username: savedTarget?.username || detectActiveUsername(),
+        postCount,
+        items: collectedMedia,
+      };
+    }
+
+    // Cadangan DOM auto-scroll bila endpoint feed/saved/posts dibatasi
+    return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, 'saved');
+  }
+
+  async function unsaveSinglePost(mediaId) {
+    if (!mediaId) return false;
+    const endpoints = [
+      \`https://www.instagram.com/api/v1/web/save/\${encodeURIComponent(mediaId)}/unsave/\`,
+      \`https://www.instagram.com/web/save/\${encodeURIComponent(mediaId)}/unsave/\`,
+    ];
+    for (const endpoint of endpoints) {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            ...igHeaders(),
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: '',
+        });
+        if (res.ok) return true;
+        if (res.status !== 404) return false;
+      } catch {
+        // Coba endpoint cadangan
+      }
+    }
+    return false;
+  }
+
+  async function unsaveMediaList(parentIds) {
+    const uniqueIds = [...new Set((parentIds || []).filter(Boolean))];
+    let unsavedCount = 0;
+    const failedIds = [];
+
+    for (let i = 0; i < uniqueIds.length; i++) {
+      if (stopScrollRequested) break;
+      const pid = uniqueIds[i];
+      const ok = await unsaveSinglePost(pid);
+      if (ok) unsavedCount++;
+      else failedIds.push(pid);
+
+      chrome.runtime.sendMessage({
+        type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+        phase: 'unsave',
+        processed: i + 1,
+        total: uniqueIds.length,
+        unsavedCount,
+      });
+
+      if (i < uniqueIds.length - 1) await sleep(700);
+    }
+
+    return { unsavedCount, totalRequested: uniqueIds.length, failedIds };
+  }
+
   function collectVisiblePostLinks(limit = 18) {
     const seen = new Set();
     document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').forEach((a) => {
@@ -822,11 +1007,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return [...seen];
   }
 
-  async function scanCurrentView() {
+  async function scanCurrentView(options = {}) {
     const href = window.location.href;
     const username = detectActiveUsername();
+    const maxPosts = Number(options.maxPosts) >= 0 ? Number(options.maxPosts) : 20;
 
-    // 1. Highlight atau Story (baik URL dengan <media_id> maupun tanpa <media_id>)
+    // 1. Halaman Postingan Tersimpan (/<username>/saved/all-posts/ atau koleksi /saved/<nama>/<id>/)
+    const savedTarget = parseSavedPageUrl(href);
+    if (savedTarget) {
+      return fetchSavedPosts(savedTarget, maxPosts);
+    }
+
+    // 2. Highlight atau Story (baik URL dengan <media_id> maupun tanpa <media_id>)
     const storyTarget = parseStoryUrl(href);
     if (storyTarget?.kind === 'highlight') {
       const items = await fetchHighlightById(storyTarget.highlightId);
@@ -837,7 +1029,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (items.length > 0) return { username: items[0].username || storyTarget.username, items };
     }
 
-    // 2. Postingan atau Reel tunggal (/p/<sc>/ atau /reel/<sc>/)
+    // 3. Postingan atau Reel tunggal (/p/<sc>/ atau /reel/<sc>/)
     const postMatch = href.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/);
     if (postMatch?.[1]) {
       const mediaId = shortcodeToMediaId(postMatch[1]);
@@ -846,8 +1038,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (items.length > 0) return { username: items[0].username || username, items };
     }
 
-    // 3. Halaman profil / tab Reels (resolusi 12 tautan awal yang tampak via /api/v1/media/<id>/info/)
-    const links = collectVisiblePostLinks(12);
+    // 4. Halaman profil / tab Reels (resolusi tautan awal sesuai batas post via /api/v1/media/<id>/info/)
+    const linkCap = maxPosts > 0 ? Math.min(maxPosts, 30) : 12;
+    const links = collectVisiblePostLinks(linkCap);
     const results = [];
     for (let i = 0; i < links.length; i++) {
       const sc = links[i].match(/\\/(?:p|reel)\\/([^/?#]+)/)?.[1];
@@ -861,26 +1054,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return { username, items: results };
   }
 
-  // Kolektor Auto-Scroll terverifikasi untuk profil virtual-scroll (publik & privat)
-  async function autoScrollCollectProfile() {
+  // Kolektor Auto-Scroll terverifikasi untuk profil virtual-scroll & saved posts (publik & privat)
+  async function autoScrollCollectProfile(maxPosts = 0, forcedCategory = null) {
     stopScrollRequested = false;
+    const limit = Number(maxPosts) > 0 ? Number(maxPosts) : Infinity;
     const links = new Set();
     const collect = () => {
       document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').forEach((a) => {
-        links.add(a.href.split('?')[0]);
+        if (links.size < limit) links.add(a.href.split('?')[0]);
       });
     };
 
     let sameHeightCount = 0;
     let lastCount = 0;
 
-    while (!stopScrollRequested && sameHeightCount < 5) {
+    while (!stopScrollRequested && sameHeightCount < 5 && links.size < limit) {
       collect();
       chrome.runtime.sendMessage({
         type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
         phase: 'scroll',
         collectedLinks: links.size,
       });
+      if (links.size >= limit) break;
       window.scrollBy(0, window.innerHeight * 0.8);
       await sleep(1200);
 
@@ -895,14 +1090,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     collect();
-    const urls = [...links];
+    const urls = [...links].slice(0, Number.isFinite(limit) ? limit : undefined);
     const resolved = [];
 
     for (let i = 0; i < urls.length; i++) {
       if (stopScrollRequested) break;
       const sc = urls[i].match(/\\/(?:p|reel)\\/([^/?#]+)/)?.[1];
       if (!sc) continue;
-      const cat = urls[i].includes('/reel/') ? 'reel' : 'post';
+      const cat = forcedCategory || (urls[i].includes('/reel/') ? 'reel' : 'post');
       try {
         const items = await fetchMediaInfoById(shortcodeToMediaId(sc), cat);
         resolved.push(...items);
@@ -919,7 +1114,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (i < urls.length - 1) await sleep(800);
     }
 
-    return { username: detectActiveUsername(), items: resolved };
+    return { username: detectActiveUsername(), postCount: urls.length, items: resolved };
   }
 
   function createDownloadSvg() {
@@ -1042,19 +1237,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
   }
 
-  // Dock Liquid Glass mengambang di pojok kanan bawah khusus untuk penampil Story, Highlight, & Reels layar penuh
+  // Dock Liquid Glass mengambang di pojok kanan bawah untuk Story, Highlight, Reels layar penuh, & Postingan Tersimpan (/saved/)
   function syncFloatingMediaDock() {
+    const href = window.location.href;
     const path = window.location.pathname;
+    const isSavedPage = Boolean(parseSavedPageUrl(href));
     const isStoryOrHighlight = path.startsWith('/stories/');
     const isFullscreenReel = path.startsWith('/reels/') && !document.querySelector('article');
     const existing = document.getElementById(DOCK_ID);
 
-    if (!isStoryOrHighlight && !isFullscreenReel) {
+    if (!isSavedPage && !isStoryOrHighlight && !isFullscreenReel) {
       if (existing) existing.remove();
       return;
     }
 
-    const mode = isStoryOrHighlight ? 'story' : 'reel';
+    const mode = isSavedPage ? 'saved' : isStoryOrHighlight ? 'story' : 'reel';
     if (existing && existing.dataset.mode === mode) return;
     if (existing) existing.remove();
 
@@ -1062,7 +1259,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     dock.id = DOCK_ID;
     dock.dataset.mode = mode;
     dock.style.cssText =
-      'position:fixed;right:20px;bottom:20px;z-index:2147483640;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:999px;background:rgba(15,17,24,0.78);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 12px 32px rgba(0,0,0,0.45);font-family:system-ui,-apple-system,sans-serif;';
+      'position:fixed;right:20px;bottom:20px;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:18px;background:rgba(15,17,24,0.84);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:520px;';
 
     const makeDockBtn = (text, primary) => {
       const b = document.createElement('button');
@@ -1074,7 +1271,108 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return b;
     };
 
-    if (mode === 'story') {
+    if (mode === 'saved') {
+      const limitLabel = document.createElement('label');
+      limitLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
+      limitLabel.innerHTML =
+        '<span>Jumlah</span><input type="number" min="0" max="500" value="20" title="0 = unduh semua postingan tersimpan" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />';
+      const limitInput = limitLabel.querySelector('input');
+
+      const unsaveLabel = document.createElement('label');
+      unsaveLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+      unsaveLabel.innerHTML =
+        '<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>Unsave otomatis</span>';
+      const unsaveCheck = unsaveLabel.querySelector('input');
+
+      const startBtn = makeDockBtn('Unduh Tersimpan', true);
+      const stopBtn = makeDockBtn('Hentikan', false);
+      stopBtn.style.display = 'none';
+
+      const statusNote = document.createElement('div');
+      statusNote.style.cssText =
+        'width:100%;font-size:11px;color:#94a3b8;line-height:1.35;display:none;';
+
+      const setStatus = (msg) => {
+        statusNote.textContent = msg;
+        statusNote.style.display = msg ? 'block' : 'none';
+      };
+
+      stopBtn.addEventListener('click', () => {
+        stopScrollRequested = true;
+        setStatus('Menghentikan proses setelah item saat ini...');
+      });
+
+      startBtn.addEventListener('click', async () => {
+        const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
+        const shouldUnsave = Boolean(unsaveCheck.checked);
+        const span = startBtn.querySelector('span');
+        startBtn.disabled = true;
+        stopBtn.style.display = 'inline-flex';
+        if (span) span.textContent = 'Memindai...';
+        setStatus(
+          maxPosts > 0
+            ? \`Mengambil maksimal \${maxPosts} postingan tersimpan...\`
+            : 'Mengambil seluruh postingan tersimpan...'
+        );
+
+        try {
+          const savedTarget = parseSavedPageUrl(window.location.href);
+          const scanResult = await fetchSavedPosts(savedTarget, maxPosts);
+          const items = scanResult.items || [];
+
+          if (items.length === 0) {
+            setStatus('Tidak ada postingan tersimpan yang berhasil dimuat.');
+          } else {
+            if (span) span.textContent = 'Mengunduh...';
+            setStatus(
+              shouldUnsave
+                ? \`Mengunduh \${items.length} file HD & memverifikasi sebelum unsave...\`
+                : \`Mengunduh \${items.length} file HD ke folder Rusty Squirrel...\`
+            );
+
+            const dlRes = await new Promise((resolve) => {
+              chrome.runtime.sendMessage(
+                {
+                  type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                  items,
+                  options: { verifyCompletion: shouldUnsave },
+                },
+                (response) => resolve(response)
+              );
+            });
+
+            if (!dlRes?.ok) {
+              setStatus(\`Gagal mengunduh: \${dlRes?.error || 'kesalahan tidak diketahui'}\`);
+            } else if (shouldUnsave && (dlRes.completedParentIds || []).length > 0) {
+              if (span) span.textContent = 'Meng-unsave...';
+              setStatus(
+                \`\${dlRes.succeededCount} file tersimpan. Meng-unsave \${dlRes.completedParentIds.length} postingan...\`,
+              );
+              const unsaveRes = await unsaveMediaList(dlRes.completedParentIds);
+              setStatus(
+                \`Selesai! \${dlRes.succeededCount} file diunduh & \${unsaveRes.unsavedCount}/\${unsaveRes.totalRequested} postingan di-unsave.\`
+              );
+            } else {
+              setStatus(\`Selesai! \${dlRes.succeededCount} file HD berhasil diunduh.\`);
+            }
+          }
+        } catch (err) {
+          setStatus(\`Terjadi kendala: \${err?.message || 'gagal memproses'}\`);
+        } finally {
+          startBtn.disabled = false;
+          stopBtn.style.display = 'none';
+          if (span) span.textContent = 'Unduh Tersimpan';
+        }
+      });
+
+      dock.appendChild(limitLabel);
+      dock.appendChild(unsaveLabel);
+      dock.appendChild(startBtn);
+      dock.appendChild(stopBtn);
+      dock.appendChild(statusNote);
+    } else if (mode === 'story') {
       const singleBtn = makeDockBtn('Unduh Slide Ini', true);
       const allBtn = makeDockBtn('Semua Slide', false);
 
@@ -1158,13 +1456,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'RUSTY_SQUIRREL_SCAN_PAGE') {
-      scanCurrentView()
+      scanCurrentView(message.options || {})
         .then((data) => sendResponse({ ok: true, data }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
     }
     if (message?.type === 'RUSTY_SQUIRREL_AUTO_SCROLL_COLLECT') {
-      autoScrollCollectProfile()
+      autoScrollCollectProfile(message.options?.maxPosts || 0)
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+    }
+    if (message?.type === 'RUSTY_SQUIRREL_UNSAVE_MEDIA') {
+      unsaveMediaList(message.parentIds || [])
         .then((data) => sendResponse({ ok: true, data }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
@@ -1197,12 +1501,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         <button id="scanBtn" type="button" class="btn-primary">Pindai Halaman Ini</button>
         <button id="autoScrollBtn" type="button" class="btn-secondary">Auto-Scroll Profil</button>
       </div>
+      <div class="options-bar">
+        <label class="opt-field">
+          <span>Batas post</span>
+          <input id="limitInput" type="number" min="0" max="500" value="20" title="0 = unduh semua" />
+        </label>
+        <label class="opt-check">
+          <input id="unsaveToggle" type="checkbox" />
+          <span>Unsave setelah diunduh</span>
+        </label>
+      </div>
       <div class="subbar">
         <button id="selectAllBtn" type="button" class="link-btn">Pilih Semua</button>
         <button id="stopScrollBtn" type="button" class="link-btn hidden">Hentikan</button>
         <button id="downloadSelectedBtn" type="button" class="btn-primary compact" disabled>Unduh (0)</button>
       </div>
-      <div id="statusText" class="status">Buka postingan, carousel, story, highlight, atau profil Instagram (publik/privat), lalu pindai.</div>
+      <div id="statusText" class="status">Buka postingan, story, highlight, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.</div>
       <div id="mediaGrid" class="grid"></div>
     </main>
     <script type="module" src="popup.js"></script>
@@ -1247,6 +1561,39 @@ body {
 .content { padding: 14px 16px; }
 .toolbar, .subbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .subbar { justify-content: space-between; }
+.options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+}
+.opt-field, .opt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.opt-field input {
+  width: 56px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+.opt-check { cursor: pointer; }
+.opt-check input { accent-color: #e1306c; cursor: pointer; }
 button {
   border-radius: 999px;
   padding: 8px 13px;
@@ -1312,11 +1659,18 @@ const stopScrollBtn = document.getElementById('stopScrollBtn');
 const selectAllBtn = document.getElementById('selectAllBtn');
 const downloadBtn = document.getElementById('downloadSelectedBtn');
 const themeToggle = document.getElementById('themeToggle');
+const limitInput = document.getElementById('limitInput');
+const unsaveToggle = document.getElementById('unsaveToggle');
 const statusText = document.getElementById('statusText');
 const mediaGrid = document.getElementById('mediaGrid');
 
 let scannedItems = [];
 const selectedIds = new Set();
+
+function getMaxPostsOption() {
+  const val = parseInt(limitInput?.value || '0', 10);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
 
 function renderGrid() {
   mediaGrid.innerHTML = '';
@@ -1357,47 +1711,64 @@ async function getActiveInstagramTab() {
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type !== 'RUSTY_SQUIRREL_SCAN_PROGRESS') return;
-  if (msg.phase === 'scroll') {
+  if (msg.phase === 'saved') {
+    const targetLabel = msg.limit ? \`/\${msg.limit}\` : '';
+    statusText.textContent = \`Memindai Postingan Tersimpan: \${msg.postsFound}\${targetLabel} postingan (\${msg.mediaFound} file HD)...\`;
+  } else if (msg.phase === 'scroll') {
     statusText.textContent = \`Menggulir profil otomatis... \${msg.collectedLinks} tautan terkumpul.\`;
   } else if (msg.phase === 'resolve') {
     statusText.textContent = \`Mengambil URL HD (\${msg.processed}/\${msg.total}) — \${msg.mediaFound} media ditemukan...\`;
+  } else if (msg.phase === 'unsave') {
+    statusText.textContent = \`Meng-unsave otomatis (\${msg.processed}/\${msg.total}) — \${msg.unsavedCount} berhasil...\`;
   }
 });
 
 scanBtn.addEventListener('click', async () => {
   const tab = await getActiveInstagramTab();
   if (!tab) return;
+  const maxPosts = getMaxPostsOption();
+  stopScrollBtn.classList.remove('hidden');
   statusText.textContent = 'Memindai media HD dari sesi login aktif...';
-  chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_SCAN_PAGE' }, (res) => {
-    if (!res?.ok) {
-      statusText.textContent = 'Muat ulang tab Instagram Anda lalu coba pindai lagi.';
-      return;
+  chrome.tabs.sendMessage(
+    tab.id,
+    { type: 'RUSTY_SQUIRREL_SCAN_PAGE', options: { maxPosts } },
+    (res) => {
+      stopScrollBtn.classList.add('hidden');
+      if (!res?.ok) {
+        statusText.textContent = 'Muat ulang tab Instagram Anda lalu coba pindai lagi.';
+        return;
+      }
+      scannedItems = res.data.items || [];
+      selectedIds.clear();
+      scannedItems.forEach((item) => selectedIds.add(item.id));
+      statusText.textContent = \`Ditemukan \${scannedItems.length} file HD dari @\${res.data.username}.\`;
+      renderGrid();
     }
-    scannedItems = res.data.items || [];
-    selectedIds.clear();
-    scannedItems.forEach((item) => selectedIds.add(item.id));
-    statusText.textContent = \`Ditemukan \${scannedItems.length} file HD dari @\${res.data.username}.\`;
-    renderGrid();
-  });
+  );
 });
 
 autoScrollBtn.addEventListener('click', async () => {
   const tab = await getActiveInstagramTab();
   if (!tab) return;
+  const maxPosts = getMaxPostsOption();
   stopScrollBtn.classList.remove('hidden');
   statusText.textContent = 'Memulai auto-scroll profil / tab Reels (anti rate-limit)...';
-  chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_AUTO_SCROLL_COLLECT' }, (res) => {
-    stopScrollBtn.classList.add('hidden');
-    if (!res?.ok) {
-      statusText.textContent = 'Gagal memindai profil. Pastikan Anda berada di halaman profil Instagram.';
-      return;
+  chrome.tabs.sendMessage(
+    tab.id,
+    { type: 'RUSTY_SQUIRREL_AUTO_SCROLL_COLLECT', options: { maxPosts } },
+    (res) => {
+      stopScrollBtn.classList.add('hidden');
+      if (!res?.ok) {
+        statusText.textContent = 'Gagal memindai profil. Pastikan Anda berada di halaman profil Instagram.';
+        return;
+      }
+      scannedItems = res.data.items || [];
+      selectedIds.clear();
+      scannedItems.forEach((item) => selectedIds.add(item.id));
+      statusText.textContent = \`Selesai! \${scannedItems.length} file HD siap dipilih dari @\${res.data.username}.\`;
+      renderGrid();
     }
-    scannedItems = res.data.items || [];
-    selectedIds.clear();
-    scannedItems.forEach((item) => selectedIds.add(item.id));
-    statusText.textContent = \`Selesai! \${scannedItems.length} file HD siap dipilih dari @\${res.data.username}.\`;
-    renderGrid();
-  });
+  );
 });
 
 stopScrollBtn.addEventListener('click', async () => {
@@ -1411,16 +1782,54 @@ selectAllBtn.addEventListener('click', () => {
   renderGrid();
 });
 
-downloadBtn.addEventListener('click', () => {
+downloadBtn.addEventListener('click', async () => {
   const chosen = scannedItems.filter((item) => selectedIds.has(item.id));
-  statusText.textContent = \`Mengunduh \${chosen.length} file HD berjeda aman ke folder pilihan...\`;
-  chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH', items: chosen }, (res) => {
-    if (res?.ok) {
-      statusText.textContent = \`Berhasil mengunduh \${res.results.length} file HD ke folder otomatis.\`;
-    } else {
-      statusText.textContent = \`Gagal mengunduh: \${res?.error || 'kesalahan tidak diketahui'}\`;
+  const shouldUnsave = Boolean(unsaveToggle?.checked);
+  downloadBtn.disabled = true;
+  statusText.textContent = shouldUnsave
+    ? \`Mengunduh \${chosen.length} file HD & memverifikasi selesai sebelum unsave...\`
+    : \`Mengunduh \${chosen.length} file HD berjeda aman ke folder Rusty Squirrel...\`;
+
+  chrome.runtime.sendMessage(
+    {
+      type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+      items: chosen,
+      options: { verifyCompletion: shouldUnsave },
+    },
+    async (res) => {
+      if (!res?.ok) {
+        statusText.textContent = \`Gagal mengunduh: \${res?.error || 'kesalahan tidak diketahui'}\`;
+        updateDownloadButton();
+        return;
+      }
+
+      const downloadedCount = res.succeededCount ?? (res.results || []).length;
+      const completedParentIds = res.completedParentIds || [];
+
+      if (shouldUnsave && completedParentIds.length > 0) {
+        const tab = await getActiveInstagramTab();
+        if (tab) {
+          statusText.textContent = \`\${downloadedCount} file terunduh. Meng-unsave \${completedParentIds.length} postingan...\`;
+          chrome.tabs.sendMessage(
+            tab.id,
+            { type: 'RUSTY_SQUIRREL_UNSAVE_MEDIA', parentIds: completedParentIds },
+            (unsaveRes) => {
+              if (unsaveRes?.ok) {
+                statusText.textContent = \`Selesai! \${downloadedCount} file HD diunduh & \${unsaveRes.data.unsavedCount}/\${unsaveRes.data.totalRequested} postingan di-unsave.\`;
+              } else {
+                statusText.textContent = \`\${downloadedCount} file terunduh, tetapi unsave otomatis gagal. Pastikan tab Instagram masih terbuka.\`;
+              }
+              updateDownloadButton();
+            }
+          );
+          return;
+        }
+      }
+
+      statusText.textContent = \`Berhasil mengunduh \${downloadedCount} file HD ke folder otomatis.\`;
+      updateDownloadButton();
     }
-  });
+  );
 });
 
 themeToggle.addEventListener('click', () => {
@@ -1428,15 +1837,16 @@ themeToggle.addEventListener('click', () => {
 });
 `;
 
-  const readmeMd = `# Rusty Squirrel v1.2 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
+  const readmeMd = `# Rusty Squirrel v1.3 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
 
 ## Fitur Terverifikasi
+- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan pilihan **jumlah postingan** (\`0\` = semua) dan opsi **unsave otomatis** setelah file dipastikan selesai terunduh.
+- **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels & Carousel HD Asli (Non-Blob)**: Mengambil URL \`video_versions\` (.mp4) dan \`image_versions2.candidates\` (.jpg) beresolusi tertinggi untuk seluruh slide carousel.
 - **Story & Highlight 3-Lapis**: Memindai seluruh slide Story lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/?reel_ids=<user_id>\` (termasuk URL \`/stories/<username>/\` tanpa angka ID) lengkap dengan dock mengambang *Unduh Slide Ini* & *Semua Slide*.
 - **Tombol Postingan Rapi Sejajar Bookmark**: Tombol \`HD\` berdesain kaca minimalis ditempatkan tepat di sebelah ikon Bookmark tanpa mematahkan tata letak baris aksi Instagram.
-- **Auto-Scroll Profil & Reels**: Menangani *virtual scrolling* Instagram secara otomatis dengan jeda aman (350ms antar-file, 800ms antar-post) untuk mencegah blokir HTTP 429.
-- **Ikon PNG Manifest V3 Valid**: Siap dimuat langsung tanpa peringatan di Chrome maupun Brave.
+- **Auto-Scroll Profil & Reels**: Menangani *virtual scrolling* Instagram secara otomatis dengan jeda aman (350ms antar-file, 600–800ms antar-halaman/post) untuk mencegah blokir HTTP 429.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
 
 ## Cara Memasang di Google Chrome / Brave

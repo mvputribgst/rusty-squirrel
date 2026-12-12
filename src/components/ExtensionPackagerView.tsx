@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Cpu, Download, FileArchive, Lock, ShieldCheck } from 'lucide-react';
+import { BookmarkCheck, CheckCircle2, Cpu, Download, FileArchive, ShieldCheck } from 'lucide-react';
 import { generateExtensionFiles } from '../utils/extensionGenerator';
+import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 import type { FolderSettings } from '../utils/rustEngine';
 
 interface ExtensionPackagerViewProps {
@@ -18,6 +19,7 @@ export function ExtensionPackagerView({
 }: ExtensionPackagerViewProps) {
   const [browserTab, setBrowserTab] = useState<'chrome' | 'brave'>('chrome');
   const files = useMemo(() => generateExtensionFiles(settings), [settings]);
+  const iconPreviewUrl = useMemo(() => pngBytesToDataUrl(generateExtensionPngIcon(128)), []);
 
   const rustFilesCount = files.filter((f) => f.category === 'rust').length;
   const extensionFilesCount = files.filter((f) => f.category === 'extension').length;
@@ -29,26 +31,35 @@ export function ExtensionPackagerView({
           'Buka Google Chrome dan ketik chrome://extensions di bilah alamat.',
           'Aktifkan Developer mode (Mode pengembang) di pojok kanan atas.',
           'Klik Load unpacked (Muat yang belum dikemas) lalu pilih folder rusty-squirrel-extension.',
-          'Buka instagram.com (akun publik maupun privat yang sedang login) lalu nikmati unduh 1-klik HD & massal.',
+          'Buka instagram.com (postingan, story, profil privat, atau /saved/all-posts/) lalu unduh HD secara lokal.',
         ]
       : [
           'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
           'Buka Brave Browser dan ketik brave://extensions di bilah alamat.',
           'Aktifkan Developer mode di pojok kanan atas — berjalan mulus bersama Brave Shields.',
           'Klik Load unpacked lalu pilih folder rusty-squirrel-extension.',
-          'Buka instagram.com di Brave lalu klik Unduh HD di postingan/story atau buka popup untuk unduh massal.',
+          'Buka instagram.com di Brave lalu pakai tombol HD, dock Story/Tersimpan, atau popup ekstensi.',
         ];
 
   return (
     <div className="space-y-6 pb-12">
       <section className="flex flex-col md:flex-row md:items-end justify-between gap-5">
-        <div className="space-y-2 max-w-2xl">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
-            Pasang Ekstensi di Chrome & Brave
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Bundel Manifest V3 siap pasang lengkap dengan pengaturan folder pilihan Anda, antarmuka mode gelap, dukungan profil privat, serta crate Rust/WebAssembly.
-          </p>
+        <div className="flex items-start gap-4 max-w-2xl">
+          <img
+            src={iconPreviewUrl}
+            alt="Logo ekstensi Rusty Squirrel"
+            width={56}
+            height={56}
+            className="w-14 h-14 rounded-2xl shrink-0 shadow-lg ring-1 ring-black/10 dark:ring-white/15"
+          />
+          <div className="space-y-1.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+              Pasang Rusty Squirrel v1.3 di Chrome & Brave
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Bundel Manifest V3 lengkap dengan ikon tupai PNG baru, dukungan Postingan Tersimpan (batas jumlah & unsave otomatis), Story 3-lapis, profil privat, serta crate Rust/WASM.
+            </p>
+          </div>
         </div>
 
         <button
@@ -91,22 +102,22 @@ export function ExtensionPackagerView({
         </div>
 
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
-          <Lock className="w-5 h-5 text-[#E1306C]" />
+          <BookmarkCheck className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Story 3-Lapis, Privat & Dock Rapi
+            Postingan Tersimpan & Unsave Otomatis
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Memuat seluruh slide Story & Highlight lewat <code className="font-mono text-[11px]">reels_media</code>, tombol HD sejajar Bookmark pada postingan, serta dock mengambang khusus Story & Reels.
+            Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi, tentukan batas jumlah postingan, lalu opsional unsave otomatis setelah file benar-benar selesai diunduh.
           </p>
         </div>
 
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <ShieldCheck className="w-5 h-5 text-emerald-500" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            Ikon PNG Valid & 100% Lokal
+            Story 3-Lapis, Logo Baru & 100% Lokal
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Bundel menyertakan ikon PNG 16/48/128px siap <em>Load unpacked</em> di Chrome/Brave dengan <code className="font-mono text-[11px]">host_permissions</code> terbatas pada Instagram saja.
+            Menyertakan ikon tupai PNG 16/48/128px, Story <code className="font-mono text-[11px]">reels_media</code>, tombol HD sejajar Bookmark, serta <code className="font-mono text-[11px]">host_permissions</code> khusus Instagram.
           </p>
         </div>
       </section>

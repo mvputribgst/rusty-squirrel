@@ -23,6 +23,7 @@ const CATEGORY_LABEL: Record<InstagramMediaItem['category'], string> = {
   story: 'Story',
   highlight: 'Highlight',
   reel: 'Reels',
+  saved: 'Tersimpan',
 };
 
 export function PreviewModal({
