@@ -1250,3 +1250,204 @@ export function formatLiveFileProgressLabel(
   return `File ${counter} · ${shortName} · ${transfer}`;
 }
 
+export const DEFAULT_MAX_DIAG_LOGS = 1500;
+
+/**
+ * Mirrors content.js::isProtectedDiagLogLine.
+ * Ensures critical error, failure, scan, and batch summary lines are never evicted
+ * by routine per-file/per-post progress lines during large 100+ post Hoard runs.
+ */
+export function isProtectedDiagLogLine(line: string): boolean {
+  const s = String(line || '');
+  return (
+    /\[(ERR|FAIL|SUMMARY|SCAN|PROFILE:SCAN|FILTER|BATCH|USER)\]/.test(s) ||
+    /\b(ERR|FAILED)\b/.test(s) ||
+    /\bok=false\b/.test(s)
+  );
+}
+
+/**
+ * Mirrors content.js::appendDiagLogLine.
+ * Appends a log line while enforcing maxEntries, evicting the oldest non-critical
+ * routine line first so errors/failures stay preserved even on very long runs.
+ */
+export function appendDiagLogLine(
+  logs: string[],
+  line: string,
+  maxEntries: number = DEFAULT_MAX_DIAG_LOGS
+): string[] {
+  const limit = Math.max(1, Math.floor(maxEntries || DEFAULT_MAX_DIAG_LOGS));
+  const next = [...logs, line];
+  while (next.length > limit) {
+    const evictIdx = next.findIndex((entry) => !isProtectedDiagLogLine(entry));
+    if (evictIdx !== -1) {
+      next.splice(evictIdx, 1);
+    } else {
+      next.shift();
+    }
+  }
+  return next;
+}
+
+export interface BatchFailedDownloadRecord {
+  postIndex: number;
+  totalPosts: number;
+  username?: string;
+  shortcode?: string;
+  parentMediaId?: string;
+  filesOk: number;
+  filesTotal: number;
+  reason?: string;
+}
+
+export interface BatchFailedUnsaveRecord {
+  postIndex: number;
+  totalPosts: number;
+  shortcode?: string;
+  method?: string;
+  status?: number;
+}
+
+export interface BatchSummaryInput {
+  scope: 'saved' | 'profile';
+  targetPosts: number;
+  targetFiles: number;
+  donePosts: number;
+  doneFiles: number;
+  autoUnsave?: boolean;
+  unsavedPosts?: number;
+  eligibleUnsavePosts?: number;
+  stopped?: boolean;
+  failedDownloads: BatchFailedDownloadRecord[];
+  failedUnsaves?: BatchFailedUnsaveRecord[];
+}
+
+/**
+ * Mirrors content.js::buildBatchSummaryLogEntries.
+ * Produces a concise [SUMMARY] line plus one [FAIL] line per failed download/unsave
+ * at the bottom of the diagnostic log so users never have to hunt through hundreds of lines.
+ */
+export function formatBatchFailureSummaryLines(
+  input: BatchSummaryInput
+): Array<{ tag: 'SUMMARY' | 'FAIL'; message: string }> {
+  const scopeLabel = input.scope === 'profile' ? 'Profile Hoard' : 'Saved Hoard';
+  const failedDl = input.failedDownloads || [];
+  const failedUn = input.failedUnsaves || [];
+  const unsavePart = input.autoUnsave
+    ? ` · unsaved=${input.unsavedPosts ?? 0}/${input.eligibleUnsavePosts ?? input.targetPosts} · failedUnsave=${failedUn.length}`
+    : '';
+  const stoppedPart = input.stopped ? ' (stopped)' : '';
+
+  const entries: Array<{ tag: 'SUMMARY' | 'FAIL'; message: string }> = [
+    {
+      tag: 'SUMMARY',
+      message: `${scopeLabel} done${stoppedPart}: ${input.donePosts}/${input.targetPosts} posts (${input.doneFiles}/${input.targetFiles} files) · failedDownloads=${failedDl.length}${unsavePart}`,
+    },
+  ];
+
+  for (const item of failedDl) {
+    const userPart = item.username ? `@${item.username} ` : '';
+    const sc = String(item.shortcode || '').trim();
+    const scPart = sc ? `sc=${sc}` : `pk=${item.parentMediaId || 'unknown'}`;
+    const urlPart = sc ? ` · https://www.instagram.com/p/${sc}/` : '';
+    const reasonPart = item.reason ? ` — ${item.reason}` : '';
+    entries.push({
+      tag: 'FAIL',
+      message: `Download #${item.postIndex}/${item.totalPosts} ${userPart}${scPart} (${item.filesOk}/${item.filesTotal} files)${reasonPart}${urlPart}`,
+    });
+  }
+
+  for (const item of failedUn) {
+    const sc = String(item.shortcode || '').trim();
+    const scPart = sc ? `sc=${sc}` : 'sc=unknown';
+    const urlPart = sc ? ` · https://www.instagram.com/p/${sc}/` : '';
+    entries.push({
+      tag: 'FAIL',
+      message: `Unsave #${item.postIndex}/${item.totalPosts} ${scPart} — method=${item.method || 'none'} status=${item.status ?? 0}${urlPart}`,
+    });
+  }
+
+  return entries;
+}
+
+export interface PostContainerShortcodeInput {
+  isDialog: boolean;
+  locationUrl: string;
+  containerHrefs: string[];
+}
+
+/**
+ * Mirrors content.js::extractPostInfoFromContainer.
+ * Inside a post modal (e.g. opened from /saved/ or a profile grid), Instagram updates
+ * window.location.href to /p/<sc>/ or /reel/<sc>/ while comments inside the modal may
+ * contain links to other posts. Prefer locationUrl for dialogs and containerHrefs for feed articles.
+ */
+export function resolvePostContainerShortcode(
+  input: PostContainerShortcodeInput
+): { shortcode: string; category: 'post' | 'reel' } {
+  const parseUrl = (raw: string): { shortcode: string; category: 'post' | 'reel' } | null => {
+    const href = String(raw || '');
+    const m = href.match(/\/(?:p|reel|reels)\/([^/?#]+)/);
+    if (m?.[1]) {
+      return { shortcode: m[1], category: href.includes('/reel') ? 'reel' : 'post' };
+    }
+    return null;
+  };
+
+  if (input.isDialog) {
+    const fromLoc = parseUrl(input.locationUrl);
+    if (fromLoc) return fromLoc;
+    for (const href of input.containerHrefs || []) {
+      const parsed = parseUrl(href);
+      if (parsed) return parsed;
+    }
+    return { shortcode: '', category: 'post' };
+  }
+
+  for (const href of input.containerHrefs || []) {
+    const parsed = parseUrl(href);
+    if (parsed) return parsed;
+  }
+  const fromLoc = parseUrl(input.locationUrl);
+  if (fromLoc) return fromLoc;
+  return { shortcode: '', category: 'post' };
+}
+
+export interface DirectFolderDisplayInput {
+  downloadMode: 'browser' | 'direct_folder' | 'zip_bundle';
+  supportsFsApi: boolean;
+  metaName?: string | null;
+  metaSource?: 'extension' | 'instagram' | null;
+  extGranted?: boolean;
+}
+
+export interface DirectFolderDisplayState {
+  visible: boolean;
+  canPick: boolean;
+  folderName: string;
+  status: 'unsupported' | 'unpicked' | 'ready' | 'reconfirm';
+}
+
+/**
+ * Mirrors options.js::computeDirectFolderDisplayState.
+ * Resolves visibility and readiness of the Direct Main Folder picker in Extension Settings.
+ */
+export function resolveDirectFolderDisplayState(
+  input: DirectFolderDisplayInput
+): DirectFolderDisplayState {
+  if (input.downloadMode !== 'direct_folder') {
+    return { visible: false, canPick: false, folderName: '', status: 'unpicked' };
+  }
+  if (!input.supportsFsApi) {
+    return { visible: true, canPick: false, folderName: '', status: 'unsupported' };
+  }
+  const cleanName = String(input.metaName || '').trim();
+  if (!cleanName) {
+    return { visible: true, canPick: true, folderName: '', status: 'unpicked' };
+  }
+  if (input.metaSource === 'extension' && !input.extGranted) {
+    return { visible: true, canPick: true, folderName: cleanName, status: 'reconfirm' };
+  }
+  return { visible: true, canPick: true, folderName: cleanName, status: 'ready' };
+}
+

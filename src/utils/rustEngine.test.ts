@@ -4,7 +4,9 @@ import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
   DEFAULT_HOARD_LIMIT,
+  DEFAULT_MAX_DIAG_LOGS,
   DEFAULT_SAVED_AUTO_UNSAVE,
+  appendDiagLogLine,
   buildAutoSavePath,
   buildDownloadedShortcodeSet,
   buildZipBundleFilename,
@@ -23,11 +25,13 @@ import {
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  formatBatchFailureSummaryLines,
   formatCompactByteSize,
   formatLiveFileProgressLabel,
   formatSavedBatchSummary,
   getDockCapabilityFlags,
   groupMediaItemsByParentPost,
+  isProtectedDiagLogLine,
   isUnsaveApiResponseOk,
   isVideoOnlyPostGroup,
   mergeDownloadHistory,
@@ -38,7 +42,9 @@ import {
   pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
   resolveCategoryFolder,
+  resolveDirectFolderDisplayState,
   resolveExactMediaPk,
+  resolvePostContainerShortcode,
   sanitizePathSegment,
   selectHighestResolution,
   shortcodeToMediaId,
@@ -1147,10 +1153,209 @@ test('computeFileProgressPercent, formatCompactByteSize & formatLiveFileProgress
   assert.ok(longLabel.includes('50%'));
 });
 
-test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo + web_accessible_resources, compact collapsible 4-mode docks with Acorn collapse & Saved top-center, and valid JS', () => {
+test('priority-preserving diagnostic log buffer never drops early error/fail lines during large batches', () => {
+  assert.equal(DEFAULT_MAX_DIAG_LOGS, 1500);
+  assert.equal(isProtectedDiagLogLine('[05:57:06.494] [FILE] 12/180 OK foo.jpg (200 KB)'), false);
+  assert.equal(isProtectedDiagLogLine('[05:57:06.494] [FILE] 12/180 ERR foo.jpg · HTTP 403'), true);
+  assert.equal(isProtectedDiagLogLine('[05:57:06.495] [DIRECT] Post 12/100 sc=ABC -> ok=false filesOk=0'), true);
+  assert.equal(isProtectedDiagLogLine('[05:59:10.831] [SUMMARY] Saved Hoard done: 97/100 posts'), true);
+  assert.equal(isProtectedDiagLogLine('[05:59:10.832] [FAIL] Download #12/100 @u sc=ABC (0/1 files)'), true);
+
+  // Simulate small buffer limit=5 with early error followed by many routine OK lines
+  let logs: string[] = [];
+  logs = appendDiagLogLine(logs, '[05:00:01] [SCAN] Found 100 posts (180 HD files)', 5);
+  logs = appendDiagLogLine(logs, '[05:00:02] [FILE] 1/180 OK first.jpg (100 KB)', 5);
+  logs = appendDiagLogLine(logs, '[05:00:03] [FILE] 2/180 ERR broken.mp4 · HTTP 403', 5);
+  logs = appendDiagLogLine(logs, '[05:00:04] [FILE] 3/180 OK third.jpg (110 KB)', 5);
+  logs = appendDiagLogLine(logs, '[05:00:05] [FILE] 4/180 OK fourth.jpg (120 KB)', 5);
+  logs = appendDiagLogLine(logs, '[05:00:06] [FILE] 5/180 OK fifth.jpg (130 KB)', 5);
+  logs = appendDiagLogLine(logs, '[05:00:07] [FILE] 6/180 OK sixth.jpg (140 KB)', 5);
+
+  assert.equal(logs.length, 5);
+  assert.ok(logs.some((l) => l.includes('[SCAN] Found 100 posts')), 'SCAN line must survive');
+  assert.ok(logs.some((l) => l.includes('ERR broken.mp4')), 'ERR line must survive routine OK churn');
+  assert.ok(!logs.some((l) => l.includes('first.jpg')), 'Oldest routine OK line should be evicted first');
+  assert.ok(!logs.some((l) => l.includes('third.jpg')), 'Second routine OK line should be evicted next');
+});
+
+test('formatBatchFailureSummaryLines emits clear [SUMMARY] and actionable [FAIL] entries with URLs', () => {
+  const lines = formatBatchFailureSummaryLines({
+    scope: 'saved',
+    targetPosts: 100,
+    targetFiles: 180,
+    donePosts: 97,
+    doneFiles: 175,
+    autoUnsave: true,
+    unsavedPosts: 96,
+    eligibleUnsavePosts: 97,
+    failedDownloads: [
+      {
+        postIndex: 12,
+        totalPosts: 100,
+        username: 'rusty.acorns',
+        shortcode: 'CxFailPost1',
+        filesOk: 0,
+        filesTotal: 2,
+        reason: 'HTTP 403',
+      },
+      {
+        postIndex: 44,
+        totalPosts: 100,
+        username: 'oakhollow.vault',
+        shortcode: 'CxFailPost2',
+        filesOk: 1,
+        filesTotal: 3,
+        reason: 'partial slides failed',
+      },
+    ],
+    failedUnsaves: [
+      {
+        postIndex: 61,
+        totalPosts: 100,
+        shortcode: 'CxUnsaveErr',
+        method: 'dom',
+        status: 0,
+      },
+    ],
+  });
+
+  assert.equal(lines.length, 4);
+  assert.equal(lines[0].tag, 'SUMMARY');
+  assert.ok(lines[0].message.includes('97/100 posts (175/180 files)'));
+  assert.ok(lines[0].message.includes('failedDownloads=2'));
+  assert.ok(lines[0].message.includes('unsaved=96/97'));
+  assert.ok(lines[0].message.includes('failedUnsave=1'));
+
+  assert.equal(lines[1].tag, 'FAIL');
+  assert.ok(lines[1].message.includes('Download #12/100 @rusty.acorns sc=CxFailPost1 (0/2 files)'));
+  assert.ok(lines[1].message.includes('HTTP 403'));
+  assert.ok(lines[1].message.includes('https://www.instagram.com/p/CxFailPost1/'));
+
+  assert.equal(lines[2].tag, 'FAIL');
+  assert.ok(lines[2].message.includes('Download #44/100 @oakhollow.vault sc=CxFailPost2 (1/3 files)'));
+
+  assert.equal(lines[3].tag, 'FAIL');
+  assert.ok(lines[3].message.includes('Unsave #61/100 sc=CxUnsaveErr'));
+  assert.ok(lines[3].message.includes('https://www.instagram.com/p/CxUnsaveErr/'));
+});
+
+test('resolvePostContainerShortcode prefers modal URL on Saved/Profile dialogs and container links on feed articles', () => {
+  // Saved modal dialog: URL holds active post shortcode, even if comments contain other /p/ links
+  assert.deepEqual(
+    resolvePostContainerShortcode({
+      isDialog: true,
+      locationUrl: 'https://www.instagram.com/p/DD9xK2pL8mQ/?img_index=1',
+      containerHrefs: [
+        'https://www.instagram.com/p/COMMENT_LINK/',
+        'https://www.instagram.com/p/DD9xK2pL8mQ/',
+      ],
+    }),
+    { shortcode: 'DD9xK2pL8mQ', category: 'post' }
+  );
+
+  // Reel modal opened from Saved grid detects reel category from locationUrl
+  assert.deepEqual(
+    resolvePostContainerShortcode({
+      isDialog: true,
+      locationUrl: 'https://www.instagram.com/reel/RL_AutumnOak92/',
+      containerHrefs: [],
+    }),
+    { shortcode: 'RL_AutumnOak92', category: 'reel' }
+  );
+
+  // Modal without /p/ or /reel/ URL falls back to first valid container link
+  assert.deepEqual(
+    resolvePostContainerShortcode({
+      isDialog: true,
+      locationUrl: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
+      containerHrefs: ['https://www.instagram.com/p/FALLBACK_SC1/'],
+    }),
+    { shortcode: 'FALLBACK_SC1', category: 'post' }
+  );
+
+  // Feed <article> prefers its own container href over page URL
+  assert.deepEqual(
+    resolvePostContainerShortcode({
+      isDialog: false,
+      locationUrl: 'https://www.instagram.com/',
+      containerHrefs: ['https://www.instagram.com/rusty.acorns/p/FEED_POST_1/'],
+    }),
+    { shortcode: 'FEED_POST_1', category: 'post' }
+  );
+});
+
+test('resolveDirectFolderDisplayState computes visibility and ready/reconfirm/unpicked states accurately', () => {
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'browser',
+      supportsFsApi: true,
+      metaName: 'RustySquirrel',
+      metaSource: 'extension',
+      extGranted: true,
+    }),
+    { visible: false, canPick: false, folderName: '', status: 'unpicked' }
+  );
+
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'direct_folder',
+      supportsFsApi: false,
+      metaName: '',
+      metaSource: null,
+      extGranted: false,
+    }),
+    { visible: true, canPick: false, folderName: '', status: 'unsupported' }
+  );
+
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'direct_folder',
+      supportsFsApi: true,
+      metaName: 'RustySquirrel',
+      metaSource: 'extension',
+      extGranted: true,
+    }),
+    { visible: true, canPick: true, folderName: 'RustySquirrel', status: 'ready' }
+  );
+
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'direct_folder',
+      supportsFsApi: true,
+      metaName: 'RustySquirrel',
+      metaSource: 'extension',
+      extGranted: false,
+    }),
+    { visible: true, canPick: true, folderName: 'RustySquirrel', status: 'reconfirm' }
+  );
+
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'direct_folder',
+      supportsFsApi: true,
+      metaName: 'IG Archive',
+      metaSource: 'instagram',
+      extGranted: false,
+    }),
+    { visible: true, canPick: true, folderName: 'IG Archive', status: 'ready' }
+  );
+
+  assert.deepEqual(
+    resolveDirectFolderDisplayState({
+      downloadMode: 'direct_folder',
+      supportsFsApi: true,
+      metaName: '',
+      metaSource: null,
+      extGranted: false,
+    }),
+    { visible: true, canPick: true, folderName: '', status: 'unpicked' }
+  );
+});
+
+test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved modal Stash support, clean Settings layout, Stash/Hoard persona, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.7.1');
+  assert.equal(manifest.version, '1.7.3');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1179,8 +1384,15 @@ test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo 
   assert.ok(optionsHtml.includes('rusty.acorns/Posts/'));
   assert.ok(optionsHtml.includes('id="language"'));
   assert.ok(optionsHtml.includes('id="downloadMode"'));
+  assert.ok(optionsHtml.includes('id="directFolderPickerBox"'));
+  assert.ok(optionsHtml.includes('id="pickDirectFolderBtn"'));
+  assert.ok(optionsHtml.includes('id="resetDirectFolderBtn"'));
+  assert.ok(optionsHtml.includes('id="directFolderBadge"'));
+  assert.ok(optionsHtml.includes('id="directFolderPathText"'));
   assert.ok(optionsHtml.includes('id="directFolderNotice"'));
   assert.ok(optionsHtml.includes('id="skipVideoOnlyPosts"'));
+  assert.ok(!optionsHtml.includes('inline-toggle'), 'Settings HTML must not use ragged side-by-side inline-toggle layout');
+  assert.ok(!optionsHtml.includes('class="toggle-list"'), 'Settings HTML must use consistent toggle-grid layout');
   assert.ok(optionsHtml.includes('value="direct_folder"'));
   assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
@@ -1215,6 +1427,10 @@ test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo 
   assert.ok(optionsJs.includes('dupScanBtn'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
   assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
+  assert.ok(optionsJs.includes('rustySquirrelDirectFolderMeta'));
+  assert.ok(optionsJs.includes('rusty_squirrel_ext_fs_v1'));
+  assert.ok(optionsJs.includes('pickDirectFolderBtn'));
+  assert.ok(optionsJs.includes('resetDirectFolderBtn'));
   assert.ok(optionsJs.includes('loadLocalRecords'));
 
   const bgJs = enFiles.find((f) => f.path === 'background.js')!.content;
@@ -1230,6 +1446,9 @@ test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo 
   assert.ok(bgJs.includes('buildZipArchiveBytes'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_FETCH_MEDIA_BASE64'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_LOCAL_DOWNLOAD'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH'));
+  assert.ok(bgJs.includes('writeItemsToExtensionDirHandle'));
   assert.ok(bgJs.includes('emitFileProgress'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_FILE_PROGRESS'));
 
@@ -1334,6 +1553,16 @@ test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo 
   assert.ok(contentJs.includes('createDragHandle'));
   assert.ok(contentJs.includes('groupItemsByParentPost'));
   assert.ok(contentJs.includes('addDiagLog'));
+  assert.ok(contentJs.includes('const MAX_DIAG_LOGS = 1500;'));
+  assert.ok(contentJs.includes('isProtectedDiagLogLine'));
+  assert.ok(contentJs.includes('emitBatchSummaryLogs'));
+  assert.ok(contentJs.includes('failedDownloadSuffix'));
+  assert.ok(contentJs.includes('collectPostButtonContainers'));
+  assert.ok(contentJs.includes('acquireDirectTarget'));
+  assert.ok(contentJs.includes('writeDirectTargetItems'));
+  assert.ok(contentJs.includes('RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE'));
+  assert.ok(contentJs.includes('RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH'));
+  assert.ok(contentJs.includes('directFolderLabelUpdaters'));
   assert.ok(contentJs.includes('isBookmarkSvgGeometry'));
   assert.ok(contentJs.includes('findActivePostDialog'));
   assert.ok(contentJs.includes('summaryWithUnsave'));
