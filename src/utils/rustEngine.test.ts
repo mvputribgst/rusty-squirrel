@@ -9,6 +9,7 @@ import {
   buildDownloadedShortcodeSet,
   buildZipBundleFilename,
   calculateSelectionStats,
+  clampDockCoordinates,
   computeDownloadStats,
   computeFileProgressPercent,
   computeFloatingDockPlacement,
@@ -25,6 +26,7 @@ import {
   formatCompactByteSize,
   formatLiveFileProgressLabel,
   formatSavedBatchSummary,
+  getDockCapabilityFlags,
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
   isVideoOnlyPostGroup,
@@ -418,11 +420,12 @@ test('groupMediaItemsByParentPost, isUnsaveApiResponseOk, and computeFloatingDoc
   assert.equal(isUnsaveApiResponseOk(400, 'application/json', '{"status":"fail"}'), false);
   assert.equal(isUnsaveApiResponseOk(200, 'application/json', '{"data":{"unsave":true}}'), true);
 
-  // Floating dock avoids bottom-right Messages widget on /saved/ and /reels/ on desktop
+  // Saved page anchors cleanly at top-center on desktop; Profile & Reels anchor top-right
   assert.deepEqual(computeFloatingDockPlacement('saved', 1440), {
-    anchor: 'top-right',
-    top: '16px',
-    right: '20px',
+    anchor: 'top-center',
+    top: '14px',
+    left: '50%',
+    transform: 'translateX(-50%)',
   });
   assert.deepEqual(computeFloatingDockPlacement('reel', 1440), {
     anchor: 'top-right',
@@ -442,6 +445,43 @@ test('groupMediaItemsByParentPost, isUnsaveApiResponseOk, and computeFloatingDoc
     left: '12px',
     right: '12px',
   });
+
+  // Uniform capability flags: all 4 modes support Acorn collapse (expanded by default) and collapsible options
+  assert.deepEqual(getDockCapabilityFlags('saved', 'browser'), {
+    hasAdvancedOptions: true,
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  });
+  assert.deepEqual(getDockCapabilityFlags('profile', 'browser'), {
+    hasAdvancedOptions: true,
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  });
+  assert.deepEqual(getDockCapabilityFlags('story', 'browser'), {
+    hasAdvancedOptions: false,
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  });
+  assert.deepEqual(getDockCapabilityFlags('story', 'direct_folder'), {
+    hasAdvancedOptions: true,
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  });
+  assert.deepEqual(getDockCapabilityFlags('reel', 'direct_folder'), {
+    hasAdvancedOptions: true,
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  });
+
+  // Viewport clamping keeps both expanded docks and collapsed 38x38 Acorn icons on-screen
+  assert.deepEqual(clampDockCoordinates(-40, -10, 280, 44, 1440, 900), { left: 8, top: 8 });
+  assert.deepEqual(clampDockCoordinates(1420, 880, 280, 44, 1440, 900), { left: 1152, top: 848 });
+  assert.deepEqual(clampDockCoordinates(1420, 880, 38, 38, 1440, 900), { left: 1394, top: 854 });
 });
 
 test('formatSavedBatchSummary renders Indonesian and English progress metrics accurately', () => {
@@ -1107,11 +1147,22 @@ test('computeFileProgressPercent, formatCompactByteSize & formatLiveFileProgress
   assert.ok(longLabel.includes('50%'));
 });
 
-test('extension generator v1.7.0 emits Stash/Hoard persona, RustySquirrel folder, Posts/Reels/Stories/Highlights, default limit 30 & Saved auto-unsave, unified 4-mode docks, and valid JS', () => {
+test('extension generator v1.7.1 emits Stash/Hoard persona, embedded Rusty logo + web_accessible_resources, compact collapsible 4-mode docks with Acorn collapse & Saved top-center, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.7.0');
+  assert.equal(manifest.version, '1.7.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
+  assert.ok(
+    Array.isArray(manifest.web_accessible_resources) &&
+      manifest.web_accessible_resources.some(
+        (entry: { resources?: string[]; matches?: string[] }) =>
+          Array.isArray(entry.resources) &&
+          entry.resources.includes('icons/*.png') &&
+          Array.isArray(entry.matches) &&
+          entry.matches.includes('https://www.instagram.com/*')
+      ),
+    'manifest.json must declare icons/*.png in web_accessible_resources for instagram.com'
+  );
 
   const pathBuilderRs = enFiles.find((f) => f.path === 'rust-core/src/path_builder.rs')!.content;
   assert.ok(pathBuilderRs.includes('"RustySquirrel"'));
@@ -1214,7 +1265,19 @@ test('extension generator v1.7.0 emits Stash/Hoard persona, RustySquirrel folder
   // Natural Indonesian verb mapping
   assert.ok(contentJs.includes('memungut'));
   assert.ok(contentJs.includes('mengumpulkan'));
-  // Unified 4-mode dock header & helpers
+  // Unified 4-mode compact dock header, embedded Rusty logo, collapsible options & Acorn collapse
+  assert.ok(contentJs.includes("const RUSTY_ICON_DATA_URL = 'data:image/png;base64,"));
+  assert.ok(contentJs.includes('iconImg.src = RUSTY_ICON_DATA_URL;'));
+  assert.ok(contentJs.includes('createAcornSvg'));
+  assert.ok(contentJs.includes('createOptionsSvg'));
+  assert.ok(contentJs.includes('createCollapseSvg'));
+  assert.ok(contentJs.includes("acornBtn.dataset.rustyDockAcorn = '1'"));
+  assert.ok(contentJs.includes("optionsDrawer.dataset.rustyDockOptions = '1'"));
+  assert.ok(contentJs.includes("collapseBtn.dataset.rustyDockCollapse = '1'"));
+  assert.ok(contentJs.includes("anchor: 'top-center'"));
+  assert.ok(contentJs.includes("transform: 'translateX(-50%)'"));
+  assert.ok(contentJs.includes('clampDockCoordinates'));
+  assert.ok(contentJs.includes('getDockCapabilityFlags'));
   assert.ok(contentJs.includes("dockBrand.dataset.rustyDockHeader = '1'"));
   assert.ok(contentJs.includes('dockModeSaved'));
   assert.ok(contentJs.includes('dockModeProfile'));

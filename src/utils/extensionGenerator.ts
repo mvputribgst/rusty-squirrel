@@ -1,6 +1,14 @@
-import { generateExtensionPngIcon } from './pngGenerator';
+import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
 import type { FolderSettings } from './rustEngine';
 import type { ZipFileEntry } from './zipBuilder';
+
+let cachedRustyIcon32DataUrl: string | null = null;
+function getEmbeddedRustyIcon32DataUrl(): string {
+  if (!cachedRustyIcon32DataUrl) {
+    cachedRustyIcon32DataUrl = pngBytesToDataUrl(generateExtensionPngIcon(32));
+  }
+  return cachedRustyIcon32DataUrl;
+}
 
 export interface ExtensionSourceFile {
   path: string;
@@ -13,6 +21,7 @@ export interface ExtensionSourceFile {
 export function generateExtensionFiles(settings: FolderSettings): ExtensionSourceFile[] {
   const lang = settings.language === 'en' ? 'en' : 'id';
   const isEn = lang === 'en';
+  const embeddedRustyIconDataUrl = getEmbeddedRustyIcon32DataUrl();
 
   const defaultConfigJson = JSON.stringify(
     {
@@ -40,10 +49,10 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram Media Stash & Hoard'
         : 'Rusty Squirrel — Pungut & Kumpulkan Media Instagram Lokal',
-      version: '1.7.0',
+      version: '1.7.1',
       description: isEn
-        ? 'Stash single posts, Reels, and Story slides or Hoard entire Profiles, Highlights, and Saved Posts locally in highest native quality—with unified floating docks, live per-file progress, Direct Folder/.zip modes, and verified auto-unsave.'
-        : 'Stash (pungut satuan) atau Hoard (kumpulkan massal) foto, carousel, Reels, Story, Highlight, Profil, dan Postingan Tersimpan dalam kualitas asli tertinggi secara 100% lokal dengan dock seragam, progres per file langsung, dan auto-unsave terverifikasi.',
+        ? 'Stash single posts, Reels, and Story slides or Hoard entire Profiles, Highlights, and Saved Posts locally in highest native quality—with compact unified floating docks, collapsible Acorn mode, live per-file progress, Direct Folder/.zip modes, and verified auto-unsave.'
+        : 'Stash (pungut satuan) atau Hoard (kumpulkan massal) foto, carousel, Reels, Story, Highlight, Profil, dan Postingan Tersimpan dalam kualitas asli tertinggi secara 100% lokal dengan dock ringkas seragam, mode ikon buah ek, progres per file langsung, dan auto-unsave terverifikasi.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -74,6 +83,12 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
           matches: ['https://www.instagram.com/*'],
           js: ['content.js'],
           run_at: 'document_idle',
+        },
+      ],
+      web_accessible_resources: [
+        {
+          resources: ['icons/*.png'],
+          matches: ['https://www.instagram.com/*'],
         },
       ],
       content_security_policy: {
@@ -1231,7 +1246,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const BTN_ATTR = 'data-rusty-squirrel-injected';
   const DOCK_ID = 'rusty-squirrel-story-dock';
-  const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v2_';
+  const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v3_';
+  const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_dock_collapsed_v1_';
+  const RUSTY_ICON_DATA_URL = '${embeddedRustyIconDataUrl}';
   const DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
   const LAST_BATCH_KEY = 'rustySquirrelLastSavedBatch';
   const HISTORY_STORAGE_KEY = 'rustySquirrelDownloadHistory';
@@ -1559,6 +1576,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       queueDoneSummary: 'Rusty selesai memungut {count} postingan!',
       queueCancelledSummary: 'Antrean dibatalkan ({count} selesai dipungut).',
       queueCancelBtn: 'Batal Antrean',
+      advancedOptionsTitle: 'Opsi lanjutan (batas, filter, folder)',
+      collapseDockTitle: 'Kecilkan dock jadi ikon buah ek',
+      expandDockTitle: 'Buka dock Rusty · {mode} (klik untuk buka, geser untuk pindah)',
+      logShort: 'Log ({count})',
+      logHideShort: 'Tutup Log',
     },
     en: {
       stashBtn: 'Stash',
@@ -1657,6 +1679,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       queueDoneSummary: 'Rusty stashed {count} queued post(s)!',
       queueCancelledSummary: 'Queue cancelled ({count} stashed).',
       queueCancelBtn: 'Cancel Queue',
+      advancedOptionsTitle: 'Advanced options (limit, filter, folder)',
+      collapseDockTitle: 'Collapse dock to acorn icon',
+      expandDockTitle: 'Expand Rusty · {mode} dock (click to open, drag to move)',
+      logShort: 'Log ({count})',
+      logHideShort: 'Hide Log',
     },
   };
 
@@ -3772,6 +3799,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg>';
   }
 
+  function createAcornSvg(size = 20) {
+    return \`<svg width="\${size}" height="\${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="display:block;flex-shrink:0;"><path d="M12 2.2c.85 0 1.45.45 1.85 1.15" stroke="#fbbf24" stroke-width="1.9" stroke-linecap="round"/><path d="M5.5 9.2C5.5 6.4 8.4 4.5 12 4.5s6.5 1.9 6.5 4.7c0 .8-.55 1.3-1.35 1.3H6.85c-.8 0-1.35-.5-1.35-1.3Z" fill="#b45309" stroke="#fde68a" stroke-width="1.2"/><path d="M7.2 10.5h9.6v1.8c0 4.3-2.4 7.7-4.8 9.2-2.4-1.5-4.8-4.9-4.8-9.2v-1.8Z" fill="url(#rsAcornBody)" stroke="#fde68a" stroke-width="1.2"/><path d="M9.6 12.6c0 2.3.8 4.4 2 5.9" stroke="rgba(255,255,255,0.45)" stroke-width="1.2" stroke-linecap="round"/><defs><linearGradient id="rsAcornBody" x1="7" y1="10.5" x2="17" y2="21.5" gradientUnits="userSpaceOnUse"><stop stop-color="#f59e0b"/><stop offset="1" stop-color="#e1306c"/></linearGradient></defs></svg>\`;
+  }
+
+  function createOptionsSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="#0f1118"/><circle cx="15" cy="17" r="2.2" fill="#0f1118"/></svg>';
+  }
+
+  function createCollapseSvg() {
+    return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+  }
+
   function extractPostInfoFromArticle(article) {
     const links = article
       ? Array.from(article.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"]'))
@@ -4248,12 +4287,71 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (viewportWidth < 768) {
       return { anchor: 'bottom-bar', bottom: '68px', left: '12px', right: '12px' };
     }
+    // Saved page anchors cleanly at top-center in Instagram's open header space
+    if (mode === 'saved') {
+      return { anchor: 'top-center', top: '14px', left: '50%', transform: 'translateX(-50%)' };
+    }
     // Stories overlay has a top-right Close (X) button and no bottom-right Messages widget
     if (mode === 'story') {
       return { anchor: 'bottom-right', bottom: '20px', right: '20px' };
     }
-    // /saved/ and /reels/ have Instagram's floating bottom-right Messages widget -> anchor top-right cleanly
+    // Profile & Reels have Instagram's floating bottom-right Messages widget -> anchor top-right cleanly
     return { anchor: 'top-right', top: '16px', right: '20px' };
+  }
+
+  function getDockCapabilityFlags(mode, downloadMode = 'browser') {
+    return {
+      hasAdvancedOptions: mode === 'saved' || mode === 'profile' || downloadMode === 'direct_folder',
+      canCollapseToAcorn: true,
+      defaultCollapsed: false,
+      defaultAdvancedOpen: false,
+    };
+  }
+
+  function clampDockCoordinates(left, top, width, height, viewportWidth, viewportHeight, margin = 8) {
+    const safeW = Math.max(36, Number.isFinite(width) ? width : 36);
+    const safeH = Math.max(36, Number.isFinite(height) ? height : 36);
+    const maxLeft = Math.max(margin, viewportWidth - safeW - margin);
+    const maxTop = Math.max(margin, viewportHeight - safeH - margin);
+    return {
+      left: Math.round(Math.min(Math.max(margin, left), maxLeft)),
+      top: Math.round(Math.min(Math.max(margin, top), maxTop)),
+    };
+  }
+
+  function keepDockWithinViewport(dock) {
+    if (!dock || dock.dataset.customPos !== '1') return;
+    const rect = dock.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    const clamped = clampDockCoordinates(
+      rect.left,
+      rect.top,
+      rect.width,
+      rect.height,
+      window.innerWidth || 1280,
+      window.innerHeight || 800
+    );
+    dock.style.left = \`\${clamped.left}px\`;
+    dock.style.top = \`\${clamped.top}px\`;
+    dock.style.right = 'auto';
+    dock.style.bottom = 'auto';
+    dock.style.transform = 'none';
+  }
+
+  function readDockCollapsedPref(mode) {
+    try {
+      return window.sessionStorage?.getItem(DOCK_COLLAPSED_PREFIX + mode) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function saveDockCollapsedPref(mode, collapsed) {
+    try {
+      window.sessionStorage?.setItem(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   function applyDockPosition(dock, mode) {
@@ -4262,12 +4360,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (raw) {
         const saved = JSON.parse(raw);
         if (typeof saved?.left === 'number' && typeof saved?.top === 'number') {
-          const maxLeft = Math.max(8, window.innerWidth - 180);
-          const maxTop = Math.max(8, window.innerHeight - 64);
-          dock.style.left = \`\${Math.min(Math.max(8, saved.left), maxLeft)}px\`;
-          dock.style.top = \`\${Math.min(Math.max(8, saved.top), maxTop)}px\`;
+          const clamped = clampDockCoordinates(
+            saved.left,
+            saved.top,
+            dock.offsetWidth || 260,
+            dock.offsetHeight || 44,
+            window.innerWidth || 1280,
+            window.innerHeight || 800
+          );
+          dock.style.left = \`\${clamped.left}px\`;
+          dock.style.top = \`\${clamped.top}px\`;
           dock.style.right = 'auto';
           dock.style.bottom = 'auto';
+          dock.style.transform = 'none';
           dock.dataset.customPos = '1';
           return;
         }
@@ -4282,19 +4387,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     dock.style.bottom = placement.bottom || 'auto';
     dock.style.left = placement.left || 'auto';
     dock.style.right = placement.right || 'auto';
+    dock.style.transform = placement.transform || 'none';
   }
 
-  function createDragHandle(dock, mode) {
-    const handle = document.createElement('button');
-    handle.type = 'button';
-    handle.title = t('dragDockTitle');
-    handle.setAttribute('aria-label', t('dragDockTitle'));
-    handle.innerHTML =
-      '<svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="2.5" r="1.2"/><circle cx="8.5" cy="2.5" r="1.2"/><circle cx="3.5" cy="7" r="1.2"/><circle cx="8.5" cy="7" r="1.2"/><circle cx="3.5" cy="11.5" r="1.2"/><circle cx="8.5" cy="11.5" r="1.2"/></svg>';
-    handle.style.cssText =
-      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:28px;padding:0;border:none;border-radius:8px;background:transparent;color:rgba(248,250,252,0.52);cursor:grab;flex-shrink:0;touch-action:none;';
-
+  function attachDockDragBehavior(handle, dock, mode, options = {}) {
     let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
     let offsetX = 0;
     let offsetY = 0;
 
@@ -4303,46 +4403,79 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       ev.preventDefault();
       const rect = dock.getBoundingClientRect();
       dragging = true;
+      moved = false;
+      startX = ev.clientX;
+      startY = ev.clientY;
       offsetX = ev.clientX - rect.left;
       offsetY = ev.clientY - rect.top;
       handle.style.cursor = 'grabbing';
       handle.setPointerCapture?.(ev.pointerId);
+      dock.style.transform = 'none';
       dock.style.left = \`\${rect.left}px\`;
       dock.style.top = \`\${rect.top}px\`;
       dock.style.right = 'auto';
       dock.style.bottom = 'auto';
-      dock.dataset.customPos = '1';
     });
 
     handle.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 5) {
+        moved = true;
+        dock.dataset.customPos = '1';
+      }
+      if (!moved) return;
       const rect = dock.getBoundingClientRect();
-      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-      const nextLeft = Math.min(Math.max(8, ev.clientX - offsetX), maxLeft);
-      const nextTop = Math.min(Math.max(8, ev.clientY - offsetY), maxTop);
-      dock.style.left = \`\${nextLeft}px\`;
-      dock.style.top = \`\${nextTop}px\`;
+      const clamped = clampDockCoordinates(
+        ev.clientX - offsetX,
+        ev.clientY - offsetY,
+        rect.width,
+        rect.height,
+        window.innerWidth || 1280,
+        window.innerHeight || 800
+      );
+      dock.style.left = \`\${clamped.left}px\`;
+      dock.style.top = \`\${clamped.top}px\`;
     });
 
     const stopDrag = (ev) => {
       if (!dragging) return;
       dragging = false;
-      handle.style.cursor = 'grab';
+      handle.style.cursor = options.idleCursor || 'grab';
       handle.releasePointerCapture?.(ev.pointerId);
-      try {
-        const rect = dock.getBoundingClientRect();
-        window.sessionStorage?.setItem(
-          DOCK_POS_PREFIX + mode,
-          JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) })
-        );
-      } catch {
-        // Ignore
+      if (moved) {
+        try {
+          const rect = dock.getBoundingClientRect();
+          window.sessionStorage?.setItem(
+            DOCK_POS_PREFIX + mode,
+            JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) })
+          );
+        } catch {
+          // Ignore
+        }
+      } else {
+        if (dock.dataset.customPos !== '1') {
+          applyDockPosition(dock, mode);
+        }
+        if (typeof options.onTap === 'function') {
+          options.onTap();
+        }
       }
     };
 
     handle.addEventListener('pointerup', stopDrag);
     handle.addEventListener('pointercancel', stopDrag);
+  }
+
+  function createDragHandle(dock, mode) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.title = t('dragDockTitle');
+    handle.setAttribute('aria-label', t('dragDockTitle'));
+    handle.innerHTML =
+      '<svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="2.5" r="1.2"/><circle cx="8.5" cy="2.5" r="1.2"/><circle cx="3.5" cy="7" r="1.2"/><circle cx="8.5" cy="7" r="1.2"/><circle cx="3.5" cy="11.5" r="1.2"/><circle cx="8.5" cy="11.5" r="1.2"/></svg>';
+    handle.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;width:16px;height:28px;padding:0;border:none;border-radius:6px;background:transparent;color:rgba(248,250,252,0.48);cursor:grab;flex-shrink:0;touch-action:none;';
+    attachDockDragBehavior(handle, dock, mode, { idleCursor: 'grab' });
     return handle;
   }
 
@@ -4457,11 +4590,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     dock.dataset.lang = activeLang;
     dock.dataset.dlMode = dlMode;
     if (mode === 'profile') dock.dataset.profileUser = nextProfileUser;
-    dock.style.cssText =
-      'position:fixed;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px 8px 8px;border-radius:18px;background:rgba(15,17,24,0.88);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(580px,calc(100vw - 24px));';
 
-    applyDockPosition(dock, mode);
-    dock.appendChild(createDragHandle(dock, mode));
+    const capabilities = getDockCapabilityFlags(mode, dlMode);
+    let isCollapsed = readDockCollapsedPref(mode);
+    let isOptionsOpen = capabilities.defaultAdvancedOpen;
+
+    const EXPANDED_DOCK_CSS =
+      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:6px 8px 6px 6px;border-radius:16px;background:rgba(15,17,24,0.90);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 12px 32px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(460px,calc(100vw - 20px));box-sizing:border-box;';
+    const COLLAPSED_DOCK_CSS =
+      'position:fixed;z-index:2147483640;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border-radius:999px;background:rgba(15,17,24,0.92);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(251,191,36,0.38);box-shadow:0 10px 26px rgba(0,0,0,0.50);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;box-sizing:border-box;';
+
+    dock.style.cssText = isCollapsed ? COLLAPSED_DOCK_CSS : EXPANDED_DOCK_CSS;
 
     const isHighlightPage = mode === 'story' && window.location.pathname.includes('/stories/highlights/');
     const modeLabelText =
@@ -4475,31 +4614,142 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               : t('dockModeStory')
             : t('dockModeReel');
 
+    // Compact 38x38 Acorn (buah ek) mini trigger when dock is collapsed
+    const acornBtn = document.createElement('button');
+    acornBtn.type = 'button';
+    acornBtn.dataset.rustyDockAcorn = '1';
+    acornBtn.title = t('expandDockTitle', { mode: modeLabelText });
+    acornBtn.setAttribute('aria-label', t('expandDockTitle', { mode: modeLabelText }));
+    acornBtn.style.cssText =
+      'position:relative;display:none;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:none;border-radius:999px;background:transparent;cursor:pointer;touch-action:none;';
+    acornBtn.innerHTML = createAcornSvg(20);
+
+    const acornActivityDot = document.createElement('span');
+    acornActivityDot.style.cssText =
+      'position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:999px;background:#e1306c;box-shadow:0 0 0 2px rgba(15,17,24,0.95);display:none;';
+    acornBtn.appendChild(acornActivityDot);
+
+    const setAcornBusy = (busy) => {
+      acornActivityDot.style.display = busy ? 'block' : 'none';
+    };
+
+    // Expanded container: single sleek main row + optional collapsible Advanced Options drawer + on-demand status tray
+    const expandedWrap = document.createElement('div');
+    expandedWrap.dataset.rustyDockExpanded = '1';
+    expandedWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;width:100%;';
+
+    const mainBar = document.createElement('div');
+    mainBar.dataset.rustyDockMainBar = '1';
+    mainBar.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:6px;width:100%;';
+
+    const leftCluster = document.createElement('div');
+    leftCluster.style.cssText = 'display:inline-flex;align-items:center;gap:5px;min-width:0;flex-shrink:0;';
+    leftCluster.appendChild(createDragHandle(dock, mode));
+
     const dockBrand = document.createElement('div');
     dockBrand.dataset.rustyDockHeader = '1';
     dockBrand.style.cssText =
-      'display:inline-flex;align-items:center;gap:6px;padding-right:8px;margin-right:2px;border-right:1px solid rgba(255,255,255,0.14);white-space:nowrap;user-select:none;flex-shrink:0;';
-    const brandIconUrl = (() => {
-      try {
-        return chrome.runtime?.getURL?.('icons/icon48.png') || '';
-      } catch {
-        return '';
-      }
-    })();
-    if (brandIconUrl) {
-      const iconImg = document.createElement('img');
-      iconImg.src = brandIconUrl;
-      iconImg.alt = 'Rusty';
-      iconImg.width = 16;
-      iconImg.height = 16;
-      iconImg.style.cssText = 'width:16px;height:16px;border-radius:4px;display:block;flex-shrink:0;';
-      dockBrand.appendChild(iconImg);
-    }
+      'display:inline-flex;align-items:center;gap:6px;padding-right:7px;margin-right:1px;border-right:1px solid rgba(255,255,255,0.13);white-space:nowrap;user-select:none;flex-shrink:0;';
+
+    const iconImg = document.createElement('img');
+    iconImg.src = RUSTY_ICON_DATA_URL;
+    iconImg.alt = 'Rusty Squirrel';
+    iconImg.width = 18;
+    iconImg.height = 18;
+    iconImg.style.cssText = 'width:18px;height:18px;border-radius:5px;display:block;flex-shrink:0;';
+    dockBrand.appendChild(iconImg);
+
     const brandMeta = document.createElement('span');
-    brandMeta.style.cssText = 'font-size:11px;font-weight:600;color:#cbd5e1;letter-spacing:0.01em;';
+    brandMeta.style.cssText = 'font-size:11.5px;font-weight:600;color:#e2e8f0;letter-spacing:0.01em;';
     brandMeta.textContent = \`Rusty · \${modeLabelText}\`;
     dockBrand.appendChild(brandMeta);
-    dock.appendChild(dockBrand);
+    leftCluster.appendChild(dockBrand);
+
+    const actionCluster = document.createElement('div');
+    actionCluster.style.cssText = 'display:inline-flex;align-items:center;gap:5px;flex-shrink:0;';
+
+    const utilityCluster = document.createElement('div');
+    utilityCluster.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+
+    const makeIconControlBtn = (svgHtml, titleText, active = false) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = titleText;
+      b.setAttribute('aria-label', titleText);
+      b.innerHTML = svgHtml;
+      b.style.cssText = active
+        ? 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(225,48,108,0.55);background:rgba(225,48,108,0.18);color:#fda4af;cursor:pointer;flex-shrink:0;'
+        : 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;cursor:pointer;flex-shrink:0;';
+      return b;
+    };
+
+    const optionsDrawer = document.createElement('div');
+    optionsDrawer.dataset.rustyDockOptions = '1';
+    optionsDrawer.style.cssText =
+      'display:none;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:7px 6px 2px;border-top:1px solid rgba(255,255,255,0.10);width:100%;box-sizing:border-box;';
+
+    let optionsToggleBtn = null;
+    if (capabilities.hasAdvancedOptions) {
+      optionsToggleBtn = makeIconControlBtn(createOptionsSvg(), t('advancedOptionsTitle'), false);
+      optionsToggleBtn.dataset.rustyDockOptionsBtn = '1';
+      optionsToggleBtn.setAttribute('aria-expanded', 'false');
+      optionsToggleBtn.addEventListener('click', () => {
+        isOptionsOpen = !isOptionsOpen;
+        optionsDrawer.style.display = isOptionsOpen ? 'flex' : 'none';
+        optionsToggleBtn.setAttribute('aria-expanded', isOptionsOpen ? 'true' : 'false');
+        optionsToggleBtn.style.border = isOptionsOpen
+          ? '1px solid rgba(225,48,108,0.55)'
+          : '1px solid rgba(255,255,255,0.14)';
+        optionsToggleBtn.style.background = isOptionsOpen
+          ? 'rgba(225,48,108,0.18)'
+          : 'rgba(255,255,255,0.06)';
+        optionsToggleBtn.style.color = isOptionsOpen ? '#fda4af' : '#cbd5e1';
+        requestAnimationFrame(() => keepDockWithinViewport(dock));
+      });
+      utilityCluster.appendChild(optionsToggleBtn);
+    }
+
+    const collapseBtn = makeIconControlBtn(createCollapseSvg(), t('collapseDockTitle'), false);
+    collapseBtn.dataset.rustyDockCollapse = '1';
+    utilityCluster.appendChild(collapseBtn);
+
+    const applyCollapsedVisualState = (nextCollapsed, persist = true) => {
+      isCollapsed = Boolean(nextCollapsed);
+      dock.dataset.collapsed = isCollapsed ? '1' : '0';
+      if (persist) saveDockCollapsedPref(mode, isCollapsed);
+      const keepCustomLeft = dock.dataset.customPos === '1' ? dock.style.left : '';
+      const keepCustomTop = dock.dataset.customPos === '1' ? dock.style.top : '';
+      dock.style.cssText = isCollapsed ? COLLAPSED_DOCK_CSS : EXPANDED_DOCK_CSS;
+      if (dock.dataset.customPos === '1' && keepCustomLeft && keepCustomTop) {
+        dock.style.left = keepCustomLeft;
+        dock.style.top = keepCustomTop;
+        dock.style.right = 'auto';
+        dock.style.bottom = 'auto';
+        dock.style.transform = 'none';
+      } else {
+        applyDockPosition(dock, mode);
+      }
+      expandedWrap.style.display = isCollapsed ? 'none' : 'flex';
+      acornBtn.style.display = isCollapsed ? 'inline-flex' : 'none';
+      requestAnimationFrame(() => keepDockWithinViewport(dock));
+    };
+
+    collapseBtn.addEventListener('click', () => applyCollapsedVisualState(true, true));
+    attachDockDragBehavior(acornBtn, dock, mode, {
+      idleCursor: 'pointer',
+      onTap: () => applyCollapsedVisualState(false, true),
+    });
+
+    mainBar.appendChild(leftCluster);
+    mainBar.appendChild(actionCluster);
+    mainBar.appendChild(utilityCluster);
+    expandedWrap.appendChild(mainBar);
+    if (capabilities.hasAdvancedOptions) {
+      expandedWrap.appendChild(optionsDrawer);
+    }
+    dock.appendChild(expandedWrap);
+    dock.appendChild(acornBtn);
 
     const makeDockBtn = (text, primary, tooltip = '') => {
       const b = document.createElement('button');
@@ -4507,8 +4757,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       b.innerHTML = \`\${createDownloadSvg()}<span>\${text}</span>\`;
       if (tooltip) b.title = tooltip;
       b.style.cssText = primary
-        ? 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;'
-        : 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        ? 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;'
+        : 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;';
       return b;
     };
 
@@ -4518,7 +4768,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       btn.type = 'button';
       btn.title = t('changeFolderTitle');
       btn.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;';
+        'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis;';
       const renderLabel = (name) => {
         btn.textContent = name ? \`📁 \${name}\` : \`📁 \${t('pickFolder')}\`;
       };
@@ -4546,13 +4796,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const createCompactFileProgress = (allowedSources) => {
       const wrap = document.createElement('div');
       wrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+        'width:100%;display:none;flex-direction:column;gap:4px;padding:5px 7px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);box-sizing:border-box;';
       const label = document.createElement('div');
       label.style.cssText =
         'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
       const track = document.createElement('div');
       track.style.cssText =
-        'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
+        'width:100%;height:3px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
       const fill = document.createElement('div');
       fill.style.cssText =
         'width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,#e1306c,#f56040);transition:width .16s ease;';
@@ -4688,21 +4938,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       toggleLogBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
+      const logDrawerWrap = document.createElement('div');
+      logDrawerWrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:5px;';
+
+      const logHeaderRow = document.createElement('div');
+      logHeaderRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px;';
+      const logHeaderTitle = document.createElement('span');
+      logHeaderTitle.style.cssText = 'font-size:10px;font-weight:600;color:#94a3b8;';
+      logHeaderTitle.textContent = 'Diagnostic Log';
+
+      const logHeaderBtns = document.createElement('div');
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+
       const copyLogBtn = document.createElement('button');
       copyLogBtn.type = 'button';
       copyLogBtn.textContent = t('copyLog');
       copyLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
       clearLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
       const logBox = document.createElement('pre');
       logBox.style.cssText =
-        'width:100%;max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;display:none;';
+        'width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+
+      logHeaderBtns.appendChild(copyLogBtn);
+      logHeaderBtns.appendChild(clearLogBtn);
+      logHeaderRow.appendChild(logHeaderTitle);
+      logHeaderRow.appendChild(logHeaderBtns);
+      logDrawerWrap.appendChild(logHeaderRow);
+      logDrawerWrap.appendChild(logBox);
+
+      const dismissStatusBtn = document.createElement('button');
+      dismissStatusBtn.type = 'button';
+      dismissStatusBtn.textContent = '×';
+      dismissStatusBtn.title = t('clearLog');
+      dismissStatusBtn.setAttribute('aria-label', t('clearLog'));
+      dismissStatusBtn.style.cssText =
+        'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
 
       let logVisible = false;
       let currentSummaryMetrics = null;
@@ -4710,12 +4989,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const renderDiagLogs = (lines) => {
         const count = lines.length;
-        logActions.style.display = count > 0 ? 'inline-flex' : 'none';
+        logActions.style.display = count > 0 || currentStatusText ? 'inline-flex' : 'none';
+        toggleLogBtn.style.display = count > 0 ? 'inline-flex' : 'none';
         toggleLogBtn.textContent = logVisible
-          ? t('logHide', { count })
-          : t('logShow', { count });
+          ? t('logHideShort')
+          : t('logShort', { count });
         logBox.textContent = lines.join('\\n');
-        logBox.style.display = logVisible && count > 0 ? 'block' : 'none';
+        logDrawerWrap.style.display = logVisible && count > 0 ? 'flex' : 'none';
         statusRow.style.display = currentStatusText || count > 0 ? 'flex' : 'none';
         if (logVisible) logBox.scrollTop = logBox.scrollHeight;
       };
@@ -4754,7 +5034,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      clearLogBtn.addEventListener('click', () => {
+      const clearSavedBatchUi = () => {
+        logVisible = false;
         clearDiagLogs();
         currentSummaryMetrics = null;
         currentStatusText = '';
@@ -4762,12 +5043,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         summaryBar.textContent = '';
         statusNote.textContent = '';
         statusRow.style.display = 'none';
+        logDrawerWrap.style.display = 'none';
         persistLastSavedBatch(null, '');
-      });
+      };
+      clearLogBtn.addEventListener('click', clearSavedBatchUi);
+      dismissStatusBtn.addEventListener('click', clearSavedBatchUi);
 
       logActions.appendChild(toggleLogBtn);
-      logActions.appendChild(copyLogBtn);
-      logActions.appendChild(clearLogBtn);
+      logActions.appendChild(dismissStatusBtn);
       statusRow.appendChild(statusNote);
       statusRow.appendChild(logActions);
 
@@ -4847,6 +5130,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         savedBatchRunning = true;
+        setAcornBusy(true);
         stopScrollRequested = false;
         clearDiagLogs();
         setSummary(null);
@@ -4855,7 +5139,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.7.0 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.7.1 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -5185,6 +5469,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           savedBatchRunning = false;
+          setAcornBusy(false);
           updateSavedFileProgress(null);
           persistDiagLogs(true);
           startBtn.disabled = false;
@@ -5193,16 +5478,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      dock.appendChild(limitLabel);
-      dock.appendChild(unsaveLabel);
-      dock.appendChild(skipVideoLabel);
-      if (folderBtn) dock.appendChild(folderBtn);
-      dock.appendChild(startBtn);
-      dock.appendChild(stopBtn);
-      dock.appendChild(summaryBar);
-      dock.appendChild(fileProgressWrap);
-      dock.appendChild(statusRow);
-      dock.appendChild(logBox);
+      actionCluster.appendChild(startBtn);
+      actionCluster.appendChild(stopBtn);
+      optionsDrawer.appendChild(limitLabel);
+      optionsDrawer.appendChild(unsaveLabel);
+      optionsDrawer.appendChild(skipVideoLabel);
+      if (folderBtn) optionsDrawer.appendChild(folderBtn);
+      expandedWrap.appendChild(summaryBar);
+      expandedWrap.appendChild(fileProgressWrap);
+      expandedWrap.appendChild(statusRow);
+      expandedWrap.appendChild(logDrawerWrap);
     } else if (mode === 'profile') {
       const profileUser = nextProfileUser || detectActiveUsername();
       const limitLabel = document.createElement('label');
@@ -5294,33 +5579,63 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       toggleLogBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
+      const logDrawerWrap = document.createElement('div');
+      logDrawerWrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:5px;';
+
+      const logHeaderRow = document.createElement('div');
+      logHeaderRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px;';
+      const logHeaderTitle = document.createElement('span');
+      logHeaderTitle.style.cssText = 'font-size:10px;font-weight:600;color:#94a3b8;';
+      logHeaderTitle.textContent = 'Diagnostic Log';
+
+      const logHeaderBtns = document.createElement('div');
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+
       const copyLogBtn = document.createElement('button');
       copyLogBtn.type = 'button';
       copyLogBtn.textContent = t('copyLog');
       copyLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
       clearLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
       const logBox = document.createElement('pre');
       logBox.style.cssText =
-        'width:100%;max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;display:none;';
+        'width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+
+      logHeaderBtns.appendChild(copyLogBtn);
+      logHeaderBtns.appendChild(clearLogBtn);
+      logHeaderRow.appendChild(logHeaderTitle);
+      logHeaderRow.appendChild(logHeaderBtns);
+      logDrawerWrap.appendChild(logHeaderRow);
+      logDrawerWrap.appendChild(logBox);
+
+      const dismissProfileStatusBtn = document.createElement('button');
+      dismissProfileStatusBtn.type = 'button';
+      dismissProfileStatusBtn.textContent = '×';
+      dismissProfileStatusBtn.title = t('clearLog');
+      dismissProfileStatusBtn.setAttribute('aria-label', t('clearLog'));
+      dismissProfileStatusBtn.style.cssText =
+        'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
 
       let profileLogVisible = false;
       let currentProfileStatusText = '';
 
       const renderProfileLogs = (lines) => {
         const count = lines.length;
-        logActions.style.display = count > 0 ? 'inline-flex' : 'none';
+        logActions.style.display = count > 0 || currentProfileStatusText ? 'inline-flex' : 'none';
+        toggleLogBtn.style.display = count > 0 ? 'inline-flex' : 'none';
         toggleLogBtn.textContent = profileLogVisible
-          ? t('logHide', { count })
-          : t('logShow', { count });
+          ? t('logHideShort')
+          : t('logShort', { count });
         logBox.textContent = lines.join('\\n');
-        logBox.style.display = profileLogVisible && count > 0 ? 'block' : 'none';
+        logDrawerWrap.style.display = profileLogVisible && count > 0 ? 'flex' : 'none';
         statusRow.style.display = currentProfileStatusText || count > 0 ? 'flex' : 'none';
         if (profileLogVisible) logBox.scrollTop = logBox.scrollHeight;
       };
@@ -5359,19 +5674,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      clearLogBtn.addEventListener('click', () => {
+      const clearProfileBatchUi = () => {
+        profileLogVisible = false;
         clearDiagLogs();
         currentProfileStatusText = '';
         summaryBar.style.display = 'none';
         summaryBar.textContent = '';
         statusNote.textContent = '';
         statusRow.style.display = 'none';
+        logDrawerWrap.style.display = 'none';
         updateProfileFileProgress(null);
-      });
+      };
+      clearLogBtn.addEventListener('click', clearProfileBatchUi);
+      dismissProfileStatusBtn.addEventListener('click', clearProfileBatchUi);
 
       logActions.appendChild(toggleLogBtn);
-      logActions.appendChild(copyLogBtn);
-      logActions.appendChild(clearLogBtn);
+      logActions.appendChild(dismissProfileStatusBtn);
       statusRow.appendChild(statusNote);
       statusRow.appendChild(logActions);
 
@@ -5458,6 +5776,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         profileBatchRunning = true;
+        setAcornBusy(true);
         stopScrollRequested = false;
         clearDiagLogs();
         updateProfileFileProgress(null);
@@ -5467,7 +5786,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.7.0 scope=profile(@\${profileUser}) mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
+          \`v1.7.1 scope=profile(@\${profileUser}) mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
         );
         setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
 
@@ -5642,6 +5961,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           setProfileStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           profileBatchRunning = false;
+          setAcornBusy(false);
           updateProfileFileProgress(null);
           persistDiagLogs(true);
           startBtn.disabled = false;
@@ -5650,15 +5970,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      dock.appendChild(limitLabel);
-      dock.appendChild(skipVideoLabel);
-      if (folderBtn) dock.appendChild(folderBtn);
-      dock.appendChild(startBtn);
-      dock.appendChild(stopBtn);
-      dock.appendChild(summaryBar);
-      dock.appendChild(profileFileProgressWrap);
-      dock.appendChild(statusRow);
-      dock.appendChild(logBox);
+      actionCluster.appendChild(startBtn);
+      actionCluster.appendChild(stopBtn);
+      optionsDrawer.appendChild(limitLabel);
+      optionsDrawer.appendChild(skipVideoLabel);
+      if (folderBtn) optionsDrawer.appendChild(folderBtn);
+      expandedWrap.appendChild(summaryBar);
+      expandedWrap.appendChild(profileFileProgressWrap);
+      expandedWrap.appendChild(statusRow);
+      expandedWrap.appendChild(logDrawerWrap);
     } else if (mode === 'story') {
       const singleBtn = makeDockBtn(t('downloadThisSlide'), true, t('storyStashTitle'));
       const allBtn = makeDockBtn(t('allSlides'), false, t('storyHoardTitle'));
@@ -5693,6 +6013,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = downloadAll ? t('downloading') : t('loadingHd');
         singleBtn.disabled = true;
         allBtn.disabled = true;
+        setAcornBusy(true);
         try {
           let directHandle = null;
           if (activeConfig.downloadMode === 'direct_folder') {
@@ -5749,6 +6070,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (span) span.textContent = t('loadFailed');
         } finally {
           storyProgress.update(null);
+          setAcornBusy(false);
           singleBtn.disabled = false;
           allBtn.disabled = false;
         }
@@ -5759,11 +6081,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       singleBtn.addEventListener('click', () => triggerStoryDownload(singleBtn, false));
       allBtn.addEventListener('click', () => triggerStoryDownload(allBtn, true));
-      if (storyFolderBtn) dock.appendChild(storyFolderBtn);
-      dock.appendChild(singleBtn);
-      dock.appendChild(allBtn);
-      dock.appendChild(storyProgress.wrap);
-      dock.appendChild(storyStatusNote);
+      actionCluster.appendChild(singleBtn);
+      actionCluster.appendChild(allBtn);
+      if (storyFolderBtn) optionsDrawer.appendChild(storyFolderBtn);
+      expandedWrap.appendChild(storyProgress.wrap);
+      expandedWrap.appendChild(storyStatusNote);
     } else {
       const reelBtn = makeDockBtn(t('downloadReelHd'), true, t('reelStashTitle'));
       const reelProgress = createCompactFileProgress(['reel']);
@@ -5795,6 +6117,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const span = reelBtn.querySelector('span');
         if (span) span.textContent = t('loadingHd');
         reelBtn.disabled = true;
+        setAcornBusy(true);
         try {
           let directHandle = null;
           if (activeConfig.downloadMode === 'direct_folder') {
@@ -5833,18 +6156,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (span) span.textContent = t('loadFailed');
         } finally {
           reelProgress.update(null);
+          setAcornBusy(false);
           reelBtn.disabled = false;
         }
         setTimeout(() => {
           if (span) span.textContent = t('downloadReelHd');
         }, 2200);
       });
-      if (reelFolderBtn) dock.appendChild(reelFolderBtn);
-      dock.appendChild(reelBtn);
-      dock.appendChild(reelProgress.wrap);
-      dock.appendChild(reelStatusNote);
+      actionCluster.appendChild(reelBtn);
+      if (reelFolderBtn) optionsDrawer.appendChild(reelFolderBtn);
+      expandedWrap.appendChild(reelProgress.wrap);
+      expandedWrap.appendChild(reelStatusNote);
     }
 
+    applyDockPosition(dock, mode);
+    applyCollapsedVisualState(isCollapsed, false);
     document.body.appendChild(dock);
   }
 
@@ -5859,8 +6185,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   window.addEventListener('resize', () => {
     const dock = document.getElementById(DOCK_ID);
-    if (dock && dock.dataset.customPos !== '1' && dock.dataset.mode) {
+    if (!dock) return;
+    if (dock.dataset.customPos !== '1' && dock.dataset.mode) {
       applyDockPosition(dock, dock.dataset.mode);
+    } else {
+      keepDockWithinViewport(dock);
     }
   });
 
@@ -8883,7 +9212,7 @@ init().then(() => loadLocalRecords());
 `;
 
   const readmeMd = isEn
-    ? `# Rusty Squirrel v1.7.0 — Stash & Hoard Instagram Media Locally for Chrome & Brave
+    ? `# Rusty Squirrel v1.7.1 — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
 ## Stash vs Hoard
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
@@ -8891,7 +9220,7 @@ init().then(() => loadLocalRecords());
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Verified Features
-- **Unified 4-Mode Floating Docks**: Consistent dark Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with live per-file progress bars (MB & %), \`📁 Folder\` quick picker in Direct Folder mode, and collapsible Diagnostic Logs (Copy/Clear).
+- **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
 - **Smart Operational Defaults**: Bulk **Hoard** defaults to **30** posts, and **Auto-unsave** is enabled by default exclusively on Saved pages (\`/saved/\`) after verified completion.
 - **Optional Download Modes to Bypass Save As Dialogs**: Keeps standard Chrome/Brave downloads as default, with two optional modes in **Settings**:
   - **Direct Folder Write**: Uses the File System Access API to write files directly into a user-chosen folder with zero browser Save As popups.
@@ -8920,7 +9249,7 @@ chmod +x build-wasm.sh
 ./build-wasm.sh
 \`\`\`
 `
-    : `# Rusty Squirrel v1.7.0 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
+    : `# Rusty Squirrel v1.7.1 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
 
 ## Kamus si Rusty: Stash vs Hoard
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
@@ -8928,7 +9257,7 @@ chmod +x build-wasm.sh
 - **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
 
 ## Fitur Terverifikasi
-- **Dock 4 Mode yang Seragam**: Header seragam bergaya Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) lengkap dengan bilah progres per file langsung (MB & %), tombol \`📁 Folder\` otomatis di mode Tulis Langsung, dan Log Diagnostik (Lihat/Salin/Hapus).
+- **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
 - **Default Cerdas Siap Pakai**: Batas default **Hoard** diatur ke **30** post, dan **Unsave otomatis** aktif secara bawaan khusus di halaman Tersimpan (\`/saved/\`) setelah seluruh slide benar-benar selesai terunduh.
 - **Mode Unduhan Opsional untuk Melewati Dialog Save As**: Mempertahankan unduhan standar Chrome/Brave sebagai bawaan, ditambah dua mode opsional di halaman **Pengaturan**:
   - **Tulis Langsung ke Folder**: Memakai File System Access API untuk menulis file langsung ke folder pilihan Anda tanpa dialog Save As sama sekali.

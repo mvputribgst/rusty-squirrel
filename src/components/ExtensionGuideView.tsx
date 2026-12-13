@@ -8,6 +8,7 @@ import {
   FolderCog,
   Heart,
   MessageCircle,
+  Minimize2,
   Play,
   Send,
   Settings,
@@ -31,6 +32,33 @@ const SQUIRREL_HIGHLIGHT_IMG = '/assets/samples/squirrel_highlight_acorn.jpg';
 const SQUIRREL_REEL_AUTUMN_IMG = '/assets/samples/squirrel_reel_autumn.jpg';
 const SQUIRREL_REEL_HAZELNUT_IMG = '/assets/samples/squirrel_reel_hazelnut.jpg';
 const SQUIRREL_PRIVATE_IMG = '/assets/samples/squirrel_private_eating.jpg';
+
+function AcornGlyph({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="block shrink-0">
+      <path d="M12 2.2c.85 0 1.45.45 1.85 1.15" stroke="#fbbf24" strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d="M5.5 9.2C5.5 6.4 8.4 4.5 12 4.5s6.5 1.9 6.5 4.7c0 .8-.55 1.3-1.35 1.3H6.85c-.8 0-1.35-.5-1.35-1.3Z"
+        fill="#b45309"
+        stroke="#fde68a"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M7.2 10.5h9.6v1.8c0 4.3-2.4 7.7-4.8 9.2-2.4-1.5-4.8-4.9-4.8-9.2v-1.8Z"
+        fill="url(#rsSimAcornBody)"
+        stroke="#fde68a"
+        strokeWidth="1.2"
+      />
+      <path d="M9.6 12.6c0 2.3.8 4.4 2 5.9" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" strokeLinecap="round" />
+      <defs>
+        <linearGradient id="rsSimAcornBody" x1="7" y1="10.5" x2="17" y2="21.5" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#f59e0b" />
+          <stop offset="1" stopColor="#e1306c" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
 
 type ExtensionSurfaceId = 'post' | 'story' | 'reels' | 'saved' | 'popup';
 
@@ -197,12 +225,12 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
       headline: 'Hoard arsip Tersimpan + unsave otomatis aktif bawaan',
       summary:
-        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved hadir dengan batas Hoard default 30 post dan Unsave otomatis aktif bawaan—serta otomatis merapikan file ke folder Posts atau Reels tanpa folder saved terpisah.',
-      whereItAppears: '/<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
+        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved kini tampil ringkas 1 baris di tengah atas layar dengan batas default 30 & Unsave otomatis aktif bawaan—buka ikon Opsi untuk ubah pengaturan atau klik kecilkan untuk menyusutkannya jadi ikon buah ek.',
+      whereItAppears: 'Tengah atas layar di /<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
       howToUse: [
         'Buka tab Saved -> All Posts atau koleksi tersimpan tertentu di akun Instagram Anda.',
-        'Batas default siap di 30 post (ubah ke 0 untuk semua) dan Unsave otomatis sudah tercentang siap pakai.',
-        'Klik Hoard. Rusty mengumpulkan per postingan lengkap dengan progres per file & log diagnostik, lalu baru meng-unsave setelah semua slide selesai.',
+        'Langsung klik Hoard untuk mengumpulkan 30 post + auto-unsave, atau buka tombol Opsi (sliders) untuk ubah batas, filter video, & folder.',
+        'Klik tombol kecilkan di pojok kanan dock kapan saja untuk mengubah dock menjadi ikon buah ek kecil yang tetap bisa digeser.',
       ],
       localNote:
         'Setiap item yang dikumpulkan dari Saved otomatis masuk ke kategori Instagram aslinya (Posts untuk foto/carousel, Reels untuk video) di dalam RustySquirrel/<username>/.',
@@ -289,12 +317,12 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
       headline: 'Hoard Saved posts + auto-unsave enabled by default',
       summary:
-        'Open Saved -> All Posts or any collection. The draggable Rusty · Saved dock starts with a 30-post Hoard limit and Auto-unsave checked by default—sorting every file cleanly into Posts or Reels with zero redundant saved folder.',
-      whereItAppears: '/<username>/saved/all-posts/ and /saved/<collection>/<id>/',
+        'Open Saved -> All Posts or any collection. The compact single-row Rusty · Saved dock anchors at top-center with a 30-post limit and Auto-unsave ready by default—open the Options toggle for filters or collapse the entire dock into a tiny Acorn icon.',
+      whereItAppears: 'Top-center on /<username>/saved/all-posts/ and /saved/<collection>/<id>/',
       howToUse: [
         'Navigate to Saved -> All Posts or a specific collection on your Instagram profile.',
-        'Default Hoard limit is ready at 30 posts (set 0 for all) with Auto-unsave enabled by default.',
-        'Click Hoard. Rusty collects post-by-post with live per-file progress & diagnostic logs, unsaving only after every slide completes.',
+        'Click Hoard right away (30 posts + auto-unsave ready), or toggle Options (sliders) to adjust limit, skip videos, or direct folder.',
+        'Click the collapse icon on the right edge anytime to tuck the dock into a tiny draggable Acorn icon.',
       ],
       localNote:
         'Items hoarded from Saved route automatically to their true Instagram category (Posts or Reels) inside RustySquirrel/<username>/.',
@@ -389,6 +417,11 @@ export function ExtensionGuideView({
   const [reelFeedback, setReelFeedback] = useState<string>('');
   const [savedLimit, setSavedLimit] = useState<number>(DEFAULT_HOARD_LIMIT);
   const [savedAutoUnsave, setSavedAutoUnsave] = useState<boolean>(DEFAULT_SAVED_AUTO_UNSAVE);
+  const [savedSkipVideos, setSavedSkipVideos] = useState<boolean>(false);
+  const [savedOptionsOpen, setSavedOptionsOpen] = useState<boolean>(false);
+  const [savedDockCollapsed, setSavedDockCollapsed] = useState<boolean>(false);
+  const [storyDockCollapsed, setStoryDockCollapsed] = useState<boolean>(false);
+  const [reelDockCollapsed, setReelDockCollapsed] = useState<boolean>(false);
   const [unsavedIds, setUnsavedIds] = useState<string[]>([]);
   const [savedCompletedCount, setSavedCompletedCount] = useState<number>(0);
   const [savedStatus, setSavedStatus] = useState<string>('');
@@ -538,7 +571,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.7.0</span>
+              <span>v1.7.1</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -935,43 +968,60 @@ export function ExtensionGuideView({
                     </button>
                   </div>
 
-                  {/* Unified Liquid Glass Story/Highlight Dock */}
-                  <div className="absolute right-3 bottom-3 left-3 p-2 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90">
+                  {/* Unified Compact Liquid Glass Story/Highlight Dock + Acorn Collapse */}
+                  {storyDockCollapsed ? (
+                    <button
+                      type="button"
+                      data-testid="sim-story-acorn"
+                      onClick={() => setStoryDockCollapsed(false)}
+                      title={isEn ? 'Expand Rusty · Story dock' : 'Buka dock Rusty · Story'}
+                      className="absolute right-3 bottom-3 w-9 h-9 rounded-full bg-[#0F1118]/92 backdrop-blur-xl border border-amber-300/45 shadow-xl inline-flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
+                    >
+                      <AcornGlyph size={20} />
+                    </button>
+                  ) : (
+                    <div className="absolute right-2.5 bottom-2.5 left-2.5 px-2 py-1.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <img
                           src={iconPreviewUrl}
-                          alt=""
+                          alt="Rusty Squirrel"
                           width={16}
                           height={16}
-                          className="w-4 h-4 rounded-[4px]"
+                          className="w-4 h-4 rounded-[4px] shrink-0"
                         />
-                        <span>Rusty · Story</span>
+                        <span className="text-[11px] font-semibold text-white/90 truncate">Rusty · Story</span>
                       </div>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {storySlides[storySlideIdx].shortcode}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerStoryDemo(false)}
+                          title={isEn ? 'Stash current slide' : 'Memungut slide aktif'}
+                          className="ig-primary-btn h-7 px-2.5 rounded-full text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>{storyFeedback || 'Stash'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerStoryDemo(true)}
+                          title={isEn ? 'Hoard all slides' : 'Mengumpulkan semua slide'}
+                          className="h-7 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <span>Hoard</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="sim-story-collapse"
+                          onClick={() => setStoryDockCollapsed(true)}
+                          title={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                          aria-label={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                          className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 text-slate-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Minimize2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleTriggerStoryDemo(false)}
-                        title={isEn ? 'Stash current slide' : 'Memungut slide aktif'}
-                        className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>{storyFeedback || 'Stash'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleTriggerStoryDemo(true)}
-                        title={isEn ? 'Hoard all slides' : 'Mengumpulkan semua slide'}
-                        className="h-8 px-3.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                      >
-                        <span>Hoard</span>
-                      </button>
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -1012,135 +1062,215 @@ export function ExtensionGuideView({
                     </div>
                   </div>
 
-                  {/* Unified Liquid Glass Reels Dock */}
-                  <div className="absolute right-3 bottom-3 p-2 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl space-y-1.5 min-w-[168px]">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90">
-                      <img
-                        src={iconPreviewUrl}
-                        alt=""
-                        width={16}
-                        height={16}
-                        className="w-4 h-4 rounded-[4px]"
-                      />
-                      <span>Rusty · Reels</span>
-                    </div>
+                  {/* Unified Compact Liquid Glass Reels Dock + Acorn Collapse */}
+                  {reelDockCollapsed ? (
                     <button
                       type="button"
-                      onClick={handleTriggerReelDemo}
-                      title={isEn ? 'Stash active Reel (MP4 + audio)' : 'Memungut Reel aktif (MP4 + audio)'}
-                      className="ig-primary-btn w-full h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      data-testid="sim-reel-acorn"
+                      onClick={() => setReelDockCollapsed(false)}
+                      title={isEn ? 'Expand Rusty · Reels dock' : 'Buka dock Rusty · Reels'}
+                      className="absolute right-3 bottom-3 w-9 h-9 rounded-full bg-[#0F1118]/92 backdrop-blur-xl border border-amber-300/45 shadow-xl inline-flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{reelFeedback || 'Stash'}</span>
+                      <AcornGlyph size={20} />
                     </button>
-                  </div>
+                  ) : (
+                    <div className="absolute right-2.5 bottom-2.5 px-2 py-1.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90 whitespace-nowrap">
+                        <img
+                          src={iconPreviewUrl}
+                          alt="Rusty Squirrel"
+                          width={16}
+                          height={16}
+                          className="w-4 h-4 rounded-[4px]"
+                        />
+                        <span>Rusty · Reels</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleTriggerReelDemo}
+                        title={isEn ? 'Stash active Reel (MP4 + audio)' : 'Memungut Reel aktif (MP4 + audio)'}
+                        className="ig-primary-btn h-7 px-3 rounded-full text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{reelFeedback || 'Stash'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="sim-reel-collapse"
+                        onClick={() => setReelDockCollapsed(true)}
+                        title={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                        aria-label={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                        className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 text-slate-300 inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <Minimize2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* 4. SAVED POSTS VIEW */}
               {activeSurface === 'saved' && (
                 <div className="relative w-full h-full flex flex-col justify-start gap-4">
-                  {/* Unified Top-Right Draggable Rusty · Saved Dock */}
-                  <div className="self-end w-full sm:w-auto max-w-full p-2.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 text-slate-100 shadow-2xl space-y-2">
-                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="inline-flex items-center justify-center text-white/45 select-none"
-                          title={isEn ? 'Draggable dock handle' : 'Pegangan geser dock'}
-                          aria-hidden="true"
-                        >
-                          <svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor">
-                            <circle cx="3.5" cy="2.5" r="1.2" />
-                            <circle cx="8.5" cy="2.5" r="1.2" />
-                            <circle cx="3.5" cy="7" r="1.2" />
-                            <circle cx="8.5" cy="7" r="1.2" />
-                            <circle cx="3.5" cy="11.5" r="1.2" />
-                            <circle cx="8.5" cy="11.5" r="1.2" />
-                          </svg>
-                        </span>
-                        <img
-                          src={iconPreviewUrl}
-                          alt=""
-                          width={16}
-                          height={16}
-                          className="w-4 h-4 rounded-[4px]"
-                        />
-                        <span className="text-[11px] font-semibold text-white">Rusty · Saved</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {isEn ? 'Auto -> Posts / Reels' : 'Otomatis -> Posts / Reels'}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
-                        <span>{isEn ? 'Limit' : 'Batas'}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={500}
-                          value={savedLimit}
-                          onChange={(e) => setSavedLimit(Math.max(0, Number(e.target.value) || 0))}
-                          aria-label={isEn ? 'Saved Hoard post limit' : 'Batas Hoard tersimpan'}
-                          className="w-14 h-7 px-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold text-center"
-                        />
-                      </label>
-
-                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={savedAutoUnsave}
-                          onChange={(e) => setSavedAutoUnsave(e.target.checked)}
-                          className="accent-[#E1306C] w-3.5 h-3.5"
-                        />
-                        <span>{isEn ? 'Auto-unsave' : 'Unsave otomatis'}</span>
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={handleTriggerSavedDemo}
-                        title={isEn ? 'Hoard Saved posts' : 'Mengumpulkan postingan tersimpan'}
-                        className="ig-primary-btn h-8 px-4 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Hoard</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowSavedLogDemo((prev) => !prev)}
-                        className="h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[11px] font-medium whitespace-nowrap cursor-pointer"
-                      >
-                        {showSavedLogDemo
-                          ? isEn
-                            ? 'Hide Log (3)'
-                            : 'Tutup Log (3)'
-                          : isEn
-                          ? 'Show Log (3)'
-                          : 'Lihat Log (3)'}
-                      </button>
-                    </div>
-
-                    <div
-                      data-testid="saved-batch-summary"
-                      className="text-[11px] font-mono text-slate-200/95 bg-white/[0.06] border border-white/10 rounded-xl px-2.5 py-1.5 leading-snug"
+                  {/* Unified Top-Center Compact Rusty · Saved Dock + Collapsible Options + Acorn Collapse */}
+                  {savedDockCollapsed ? (
+                    <button
+                      type="button"
+                      data-testid="sim-saved-acorn"
+                      onClick={() => setSavedDockCollapsed(false)}
+                      title={isEn ? 'Expand Rusty · Saved dock' : 'Buka dock Rusty · Saved'}
+                      className="self-center w-9 h-9 rounded-full bg-[#0F1118]/92 backdrop-blur-xl border border-amber-300/45 shadow-2xl inline-flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
                     >
-                      {savedBatchSummary}
-                    </div>
+                      <AcornGlyph size={20} />
+                    </button>
+                  ) : (
+                    <div
+                      data-testid="sim-saved-dock"
+                      className="self-center w-auto max-w-full px-2.5 py-2 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 text-slate-100 shadow-2xl space-y-2"
+                    >
+                      {/* Compact Single-Row Main Bar */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 pr-2 border-r border-white/15">
+                          <span
+                            className="inline-flex items-center justify-center text-white/45 select-none"
+                            title={isEn ? 'Draggable dock handle' : 'Pegangan geser dock'}
+                            aria-hidden="true"
+                          >
+                            <svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor">
+                              <circle cx="3.5" cy="2.5" r="1.2" />
+                              <circle cx="8.5" cy="2.5" r="1.2" />
+                              <circle cx="3.5" cy="7" r="1.2" />
+                              <circle cx="8.5" cy="7" r="1.2" />
+                              <circle cx="3.5" cy="11.5" r="1.2" />
+                              <circle cx="8.5" cy="11.5" r="1.2" />
+                            </svg>
+                          </span>
+                          <img
+                            src={iconPreviewUrl}
+                            alt="Rusty Squirrel"
+                            width={18}
+                            height={18}
+                            className="w-[18px] h-[18px] rounded-[5px] shrink-0"
+                          />
+                          <span className="text-[11.5px] font-semibold text-white whitespace-nowrap">
+                            Rusty · Saved
+                          </span>
+                        </div>
 
-                    {savedStatus && (
-                      <div className="text-[11px] text-emerald-300 leading-snug">
-                        {savedStatus}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleTriggerSavedDemo}
+                            title={isEn ? 'Hoard Saved posts' : 'Mengumpulkan postingan tersimpan'}
+                            className="ig-primary-btn h-7 px-3 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Hoard</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="sim-saved-options-btn"
+                            aria-expanded={savedOptionsOpen}
+                            onClick={() => setSavedOptionsOpen((prev) => !prev)}
+                            title={isEn ? 'Advanced options (limit, auto-unsave, filter)' : 'Opsi lanjutan (batas, auto-unsave, filter)'}
+                            className={`w-7 h-7 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                              savedOptionsOpen
+                                ? 'bg-[#E1306C]/20 border-[#E1306C]/55 text-rose-200'
+                                : 'bg-white/[0.06] hover:bg-white/15 border-white/15 text-slate-300'
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="sim-saved-collapse"
+                            onClick={() => setSavedDockCollapsed(true)}
+                            title={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                            aria-label={isEn ? 'Collapse dock to acorn icon' : 'Kecilkan dock jadi ikon buah ek'}
+                            className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 text-slate-300 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Minimize2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    )}
 
-                    {showSavedLogDemo && (
-                      <pre className="text-[10px] font-mono text-slate-300 bg-black/55 border border-white/10 rounded-xl p-2 overflow-x-auto leading-relaxed">
+                      {/* Collapsible Advanced Options Drawer (hidden by default) */}
+                      {savedOptionsOpen && (
+                        <div
+                          data-testid="sim-saved-options-drawer"
+                          className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-white/10"
+                        >
+                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
+                            <span>{isEn ? 'Limit' : 'Batas'}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              value={savedLimit}
+                              onChange={(e) => setSavedLimit(Math.max(0, Number(e.target.value) || 0))}
+                              aria-label={isEn ? 'Saved Hoard post limit' : 'Batas Hoard tersimpan'}
+                              className="w-14 h-7 px-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold text-center"
+                            />
+                          </label>
+
+                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={savedAutoUnsave}
+                              onChange={(e) => setSavedAutoUnsave(e.target.checked)}
+                              className="accent-[#E1306C] w-3.5 h-3.5"
+                            />
+                            <span>{isEn ? 'Auto-unsave' : 'Unsave otomatis'}</span>
+                          </label>
+
+                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={savedSkipVideos}
+                              onChange={(e) => setSavedSkipVideos(e.target.checked)}
+                              className="accent-[#E1306C] w-3.5 h-3.5"
+                            />
+                            <span>{isEn ? 'Skip videos' : 'Lewati video'}</span>
+                          </label>
+                        </div>
+                      )}
+
+                      {/* On-Demand Status & Progress Tray (shown after Hoard runs) */}
+                      {(savedCompletedCount > 0 || savedStatus) && (
+                        <div className="space-y-1.5 pt-1 border-t border-white/10">
+                          <div
+                            data-testid="saved-batch-summary"
+                            className="text-[10.5px] font-mono text-slate-200/95 bg-white/[0.06] border border-white/10 rounded-lg px-2 py-1 leading-snug"
+                          >
+                            {savedBatchSummary}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-emerald-300 leading-snug truncate">{savedStatus}</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowSavedLogDemo((prev) => !prev)}
+                              className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              {showSavedLogDemo
+                                ? isEn
+                                  ? 'Hide Log'
+                                  : 'Tutup Log'
+                                : 'Log (3)'}
+                            </button>
+                          </div>
+
+                          {showSavedLogDemo && (
+                            <pre className="text-[10px] font-mono text-slate-300 bg-black/55 border border-white/10 rounded-xl p-2 overflow-x-auto leading-relaxed">
 {`[SCAN] Queued ${savedTargetPosts} posts (${savedTargetFiles} files)
 [DL] Post 1/${savedTargetPosts} verified complete -> Downloads/${settings.baseFolder || 'RustySquirrel'}/oakhollow.vault/Posts/
 [UNSAVE:DOM] Action bar matched Bookmark ribbon -> unsaved (removed=true)`}
-                      </pre>
-                    )}
-                  </div>
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">

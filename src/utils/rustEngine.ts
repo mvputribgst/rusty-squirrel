@@ -634,17 +634,20 @@ export function isUnsaveApiResponseOk(
 export type FloatingDockMode = 'saved' | 'story' | 'reel' | 'profile';
 
 export interface FloatingDockPlacement {
-  anchor: 'top-right' | 'bottom-right' | 'bottom-bar';
+  anchor: 'top-center' | 'top-right' | 'bottom-right' | 'bottom-bar';
   top?: string;
   bottom?: string;
   right?: string;
   left?: string;
+  transform?: string;
 }
 
 /**
  * Mirrors content.js::computeFloatingDockPlacement.
- * Avoids Instagram's desktop bottom-right floating "Messages" widget on /saved/, /reels/, and profiles,
- * while staying clear of the top-right Close (X) button inside /stories/ and /stories/highlights/.
+ * - Saved pages anchor cleanly at top-center (into Instagram's open Saved header space).
+ * - Profile & Reels anchor top-right (avoiding Instagram's bottom-right Messages widget).
+ * - Story & Highlight anchor bottom-right (avoiding the top-right Close X button).
+ * - Mobile viewports (<768px) anchor as a bottom bar.
  */
 export function computeFloatingDockPlacement(
   mode: FloatingDockMode,
@@ -653,10 +656,60 @@ export function computeFloatingDockPlacement(
   if (viewportWidth < 768) {
     return { anchor: 'bottom-bar', bottom: '68px', left: '12px', right: '12px' };
   }
+  if (mode === 'saved') {
+    return { anchor: 'top-center', top: '14px', left: '50%', transform: 'translateX(-50%)' };
+  }
   if (mode === 'story') {
     return { anchor: 'bottom-right', bottom: '20px', right: '20px' };
   }
   return { anchor: 'top-right', top: '16px', right: '20px' };
+}
+
+export interface DockCapabilityFlags {
+  hasAdvancedOptions: boolean;
+  canCollapseToAcorn: boolean;
+  defaultCollapsed: boolean;
+  defaultAdvancedOpen: boolean;
+}
+
+/**
+ * Mirrors content.js::getDockCapabilityFlags.
+ * Ensures uniform collapse-to-acorn and collapsible Advanced Options behavior across all 4 dock modes.
+ */
+export function getDockCapabilityFlags(
+  mode: FloatingDockMode,
+  downloadMode: DownloadMode = 'browser'
+): DockCapabilityFlags {
+  return {
+    hasAdvancedOptions:
+      mode === 'saved' || mode === 'profile' || downloadMode === 'direct_folder',
+    canCollapseToAcorn: true,
+    defaultCollapsed: false,
+    defaultAdvancedOpen: false,
+  };
+}
+
+/**
+ * Mirrors content.js::clampDockCoordinates.
+ * Keeps both the expanded dock and the collapsed acorn icon safely inside the viewport.
+ */
+export function clampDockCoordinates(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  margin = 8
+): { left: number; top: number } {
+  const safeW = Math.max(36, Number.isFinite(width) ? width : 36);
+  const safeH = Math.max(36, Number.isFinite(height) ? height : 36);
+  const maxLeft = Math.max(margin, viewportWidth - safeW - margin);
+  const maxTop = Math.max(margin, viewportHeight - safeH - margin);
+  return {
+    left: Math.round(Math.min(Math.max(margin, left), maxLeft)),
+    top: Math.round(Math.min(Math.max(margin, top), maxTop)),
+  };
 }
 
 export interface SavedBatchProgressMetrics {

@@ -73,13 +73,13 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.7.0 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.7.0 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.7.1 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.7.1 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Manifest V3 bundle with Stash (single) & Hoard (bulk, default 30) controls, unified 4-mode floating docks, clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Saved auto-unsave default, Direct Folder & .zip modes, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan kontrol Stash (memungut satuan) & Hoard (mengumpulkan massal, default 30), dock seragam 4 mode, folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, unsave otomatis default di Saved, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
+                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, compact single-row 4-mode docks (top-center on Saved, collapsible Advanced Options & Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Saved auto-unsave default, Direct Folder & .zip modes, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), dock 4 mode ringkas satu baris (tengah atas di Saved, Opsi Lanjutan & ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, unsave otomatis default di Saved, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>
