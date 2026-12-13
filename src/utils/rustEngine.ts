@@ -1107,3 +1107,68 @@ export function buildDownloadedShortcodeSet(
   }
   return set;
 }
+
+export interface FileDownloadProgressEvent {
+  fileIndex: number;
+  totalFiles: number;
+  filename: string;
+  bytesReceived: number;
+  totalBytes: number;
+  phase?: 'downloading' | 'zip_fetch' | 'zip_pack' | 'writing' | 'complete' | 'error';
+}
+
+/**
+ * Computes clamped 0..100 progress percentage when totalBytes > 0, or null when unknown.
+ */
+export function computeFileProgressPercent(
+  bytesReceived: number,
+  totalBytes: number
+): number | null {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
+  const loaded = Number.isFinite(bytesReceived) ? Math.max(0, bytesReceived) : 0;
+  return Math.min(100, Math.max(0, Math.round((loaded / totalBytes) * 100)));
+}
+
+export function formatCompactByteSize(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe < 1024) return `${Math.round(safe)} B`;
+  if (safe < 1024 * 1024) return `${(safe / 1024).toFixed(safe >= 100 * 1024 ? 0 : 1)} KB`;
+  if (safe < 1024 * 1024 * 1024) return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(safe / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/**
+ * Mirrors content.js::formatLiveFileProgressLabel so users see unmistakable
+ * per-file progress (index, basename, transferred bytes, and percentage) in real time.
+ */
+export function formatLiveFileProgressLabel(
+  event: FileDownloadProgressEvent,
+  lang: 'id' | 'en' = 'id'
+): string {
+  const baseName = String(event.filename || '')
+    .split(/[\\/]/)
+    .pop() || 'media';
+  const shortName = baseName.length > 28 ? `${baseName.slice(0, 15)}…${baseName.slice(-10)}` : baseName;
+  const idx = Math.max(1, Math.floor(event.fileIndex || 1));
+  const total = Math.max(idx, Math.floor(event.totalFiles || idx));
+  const counter = `${idx}/${total}`;
+
+  if (event.phase === 'zip_pack') {
+    return lang === 'en'
+      ? `Packing .zip (${total} files) · ${shortName}`
+      : `Mengemas .zip (${total} file) · ${shortName}`;
+  }
+
+  const pct = computeFileProgressPercent(event.bytesReceived, event.totalBytes);
+  const transfer =
+    pct !== null
+      ? `${formatCompactByteSize(event.bytesReceived)} / ${formatCompactByteSize(event.totalBytes)} (${pct}%)`
+      : event.bytesReceived > 0
+      ? formatCompactByteSize(event.bytesReceived)
+      : lang === 'en'
+      ? 'Starting...'
+      : 'Memulai...';
+
+  return `File ${counter} · ${shortName} · ${transfer}`;
+}
+

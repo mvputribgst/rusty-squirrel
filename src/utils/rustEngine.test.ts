@@ -8,6 +8,7 @@ import {
   buildZipBundleFilename,
   calculateSelectionStats,
   computeDownloadStats,
+  computeFileProgressPercent,
   computeFloatingDockPlacement,
   computePostButtonVisualState,
   decideSavedTileScrollAction,
@@ -19,6 +20,8 @@ import {
   extractStoryMediaIdFromUrl,
   extractStoryTargetFromUrl,
   filterMediaItems,
+  formatCompactByteSize,
+  formatLiveFileProgressLabel,
   formatSavedBatchSummary,
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
@@ -954,10 +957,119 @@ test('enqueuePostDownloadJob, computePostButtonVisualState & buildDownloadedShor
   );
 });
 
-test('extension generator v1.6.7 emits FIFO individual post queue, persistent Downloaded badges, embedded verified Duplicate Scanner, Skip Video-Only Posts filter, and valid JS', () => {
+test('computeFileProgressPercent, formatCompactByteSize & formatLiveFileProgressLabel format live per-file telemetry cleanly', () => {
+  assert.equal(computeFileProgressPercent(0, 0), null);
+  assert.equal(computeFileProgressPercent(1024, -1), null);
+  assert.equal(computeFileProgressPercent(0, 1000), 0);
+  assert.equal(computeFileProgressPercent(500, 1000), 50);
+  assert.equal(computeFileProgressPercent(1500, 1000), 100);
+
+  assert.equal(formatCompactByteSize(0), '0 B');
+  assert.equal(formatCompactByteSize(512), '512 B');
+  assert.equal(formatCompactByteSize(46 * 1024), '46.0 KB');
+  assert.equal(formatCompactByteSize(512 * 1024), '512 KB');
+  assert.equal(formatCompactByteSize(4.2 * 1024 * 1024), '4.2 MB');
+  assert.equal(formatCompactByteSize(1.25 * 1024 * 1024 * 1024), '1.25 GB');
+
+  // Known totalBytes -> shows File N/Total · name · MB / MB (%)
+  assert.equal(
+    formatLiveFileProgressLabel(
+      {
+        fileIndex: 4,
+        totalFiles: 18,
+        filename: 'Rusty Squirrel/nadia/reels/reel_abc.mp4',
+        bytesReceived: Math.round(4.2 * 1024 * 1024),
+        totalBytes: Math.round(11.8 * 1024 * 1024),
+        phase: 'downloading',
+      },
+      'id'
+    ),
+    'File 4/18 · reel_abc.mp4 · 4.2 MB / 11.8 MB (36%)'
+  );
+
+  // Unknown totalBytes -> shows transferred bytes without NaN
+  assert.equal(
+    formatLiveFileProgressLabel(
+      {
+        fileIndex: 2,
+        totalFiles: 5,
+        filename: 'photo_01.jpg',
+        bytesReceived: 512 * 1024,
+        totalBytes: 0,
+        phase: 'downloading',
+      },
+      'en'
+    ),
+    'File 2/5 · photo_01.jpg · 512 KB'
+  );
+
+  // Zero bytes & unknown total -> localized Starting/Memulai
+  assert.equal(
+    formatLiveFileProgressLabel(
+      {
+        fileIndex: 1,
+        totalFiles: 3,
+        filename: 'clip.mp4',
+        bytesReceived: 0,
+        totalBytes: 0,
+        phase: 'downloading',
+      },
+      'id'
+    ),
+    'File 1/3 · clip.mp4 · Memulai...'
+  );
+
+  // Zip packing phase -> localized label
+  assert.equal(
+    formatLiveFileProgressLabel(
+      {
+        fileIndex: 10,
+        totalFiles: 10,
+        filename: 'bundle.zip',
+        bytesReceived: 0,
+        totalBytes: 0,
+        phase: 'zip_pack',
+      },
+      'id'
+    ),
+    'Mengemas .zip (10 file) · bundle.zip'
+  );
+  assert.equal(
+    formatLiveFileProgressLabel(
+      {
+        fileIndex: 10,
+        totalFiles: 10,
+        filename: 'bundle.zip',
+        bytesReceived: 0,
+        totalBytes: 0,
+        phase: 'zip_pack',
+      },
+      'en'
+    ),
+    'Packing .zip (10 files) · bundle.zip'
+  );
+
+  // Very long filename is truncated cleanly preserving extension
+  const longLabel = formatLiveFileProgressLabel(
+    {
+      fileIndex: 1,
+      totalFiles: 1,
+      filename: 'very_long_username_2026_12_13_ABCDEFGHIJK_slide1_extra_suffix.mp4',
+      bytesReceived: 1024 * 1024,
+      totalBytes: 2 * 1024 * 1024,
+      phase: 'complete',
+    },
+    'en'
+  );
+  assert.ok(longLabel.includes('…'));
+  assert.ok(longLabel.includes('.mp4'));
+  assert.ok(longLabel.includes('50%'));
+});
+
+test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-file progress streaming, FIFO post queue, verified Duplicate Scanner, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.7');
+  assert.equal(manifest.version, '1.6.8');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -1004,6 +1116,8 @@ test('extension generator v1.6.7 emits FIFO individual post queue, persistent Do
   assert.ok(bgJs.includes('buildZipArchiveBytes'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_FETCH_MEDIA_BASE64'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_LOCAL_DOWNLOAD'));
+  assert.ok(bgJs.includes('emitFileProgress'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_FILE_PROGRESS'));
 
   const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
   assert.ok(popupHtml.includes('Scan This Page'));
@@ -1029,6 +1143,11 @@ test('extension generator v1.6.7 emits FIFO individual post queue, persistent Do
   assert.ok(contentJs.includes('Download HD Reel'));
   assert.ok(contentJs.includes('Download Saved'));
   assert.ok(contentJs.includes('Download Profile'));
+  assert.ok(contentJs.includes('RUSTY_SQUIRREL_FILE_PROGRESS'));
+  assert.ok(contentJs.includes('handleIncomingFileProgress'));
+  assert.ok(contentJs.includes('formatLiveFileProgressLabel'));
+  assert.ok(contentJs.includes('profileFileProgressWrap'));
+  assert.ok(contentJs.includes('PROFILE:SCAN'));
   assert.ok(contentJs.includes('downloadedShortcodes'));
   assert.ok(contentJs.includes('normalizeShortcodeKey'));
   assert.ok(contentJs.includes('computePostButtonVisualState'));

@@ -40,7 +40,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.7',
+      version: '1.6.8',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -511,31 +511,62 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function waitForDownloadComplete(downloadId, timeoutMs = 30000) {
+function emitFileProgress(tabId, payload) {
+  if (typeof tabId !== 'number' || tabId < 0) return;
+  try {
+    chrome.tabs?.sendMessage?.(
+      tabId,
+      { type: 'RUSTY_SQUIRREL_FILE_PROGRESS', ...payload },
+      () => {
+        // Swallow lastError if tab navigated or closed
+        void chrome.runtime.lastError;
+      }
+    );
+  } catch {
+    // Ignore tab messaging errors
+  }
+}
+
+function waitForDownloadComplete(downloadId, timeoutMs = 45000, onProgress = null) {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (ok) => {
+    let lastBytes = -1;
+    let lastTotal = -1;
+    const finish = (ok, bytesReceived = 0, totalBytes = 0) => {
       if (settled) return;
       settled = true;
       chrome.downloads.onChanged.removeListener(onChanged);
       clearTimeout(timer);
       clearInterval(poller);
-      resolve(ok);
+      resolve({ ok, bytesReceived, totalBytes });
     };
     const checkState = () => {
       chrome.downloads.search({ id: downloadId }, (found) => {
-        const state = found?.[0]?.state;
-        if (state === 'complete') finish(true);
-        else if (state === 'interrupted') finish(false);
+        const dl = found?.[0];
+        if (!dl) return;
+        const br = Number(dl.bytesReceived) || 0;
+        const tb = Number(dl.totalBytes) > 0 ? Number(dl.totalBytes) : 0;
+        if (typeof onProgress === 'function' && (br !== lastBytes || tb !== lastTotal)) {
+          lastBytes = br;
+          lastTotal = tb;
+          try {
+            onProgress({ bytesReceived: br, totalBytes: tb, state: dl.state });
+          } catch {
+            // Ignore
+          }
+        }
+        if (dl.state === 'complete') finish(true, br || tb, tb || br);
+        else if (dl.state === 'interrupted') finish(false, br, tb);
       });
     };
     const onChanged = (delta) => {
       if (delta.id !== downloadId || !delta.state) return;
-      if (delta.state.current === 'complete') finish(true);
-      else if (delta.state.current === 'interrupted') finish(false);
+      if (delta.state.current === 'complete' || delta.state.current === 'interrupted') {
+        checkState();
+      }
     };
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    const poller = setInterval(checkState, 500);
+    const timer = setTimeout(() => finish(false, Math.max(0, lastBytes), Math.max(0, lastTotal)), timeoutMs);
+    const poller = setInterval(checkState, 280);
     chrome.downloads.onChanged.addListener(onChanged);
     checkState();
   });
@@ -779,16 +810,49 @@ function buildZipBundleFilename(source, username, itemCount, dateStr, partIndex 
   return \`rusty_squirrel_\${safeSource}_\${safeUser}_\${safeDate}_\${count}files\${partSuffix}.zip\`;
 }
 
-async function fetchMediaAsBytes(url) {
+async function fetchMediaAsBytes(url, onProgress = null) {
   const res = await fetch(url, { credentials: 'omit' });
   if (!res.ok) {
     throw new Error(\`HTTP \${res.status}\`);
   }
+  const contentLen = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+  if (typeof onProgress === 'function' && res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let lastEmit = 0;
+    onProgress(0, contentLen);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = Date.now();
+        if (now - lastEmit >= 140) {
+          lastEmit = now;
+          onProgress(loaded, contentLen);
+        }
+      }
+    }
+    const merged = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    onProgress(loaded, contentLen || loaded);
+    return merged;
+  }
   const buf = await res.arrayBuffer();
-  return new Uint8Array(buf);
+  const out = new Uint8Array(buf);
+  if (typeof onProgress === 'function') {
+    onProgress(out.byteLength, contentLen || out.byteLength);
+  }
+  return out;
 }
 
-async function downloadMediaAsZipBundle(items, config, options = {}) {
+async function downloadMediaAsZipBundle(items, config, options = {}, tabId = null) {
   const verifyCompletion = Boolean(options.verifyCompletion);
   const source = String(options.source || 'batch');
   const validItems = (items || []).filter((item) => item?.url && !item.url.startsWith('blob:'));
@@ -813,10 +877,39 @@ async function downloadMediaAsZipBundle(items, config, options = {}) {
     const relPath = buildPath(item, config);
     const pid = item.parentMediaId || item.pk || '';
     try {
-      const bytes = await fetchMediaAsBytes(item.url);
+      const bytes = await fetchMediaAsBytes(item.url, (loaded, total) => {
+        emitFileProgress(tabId, {
+          source,
+          phase: 'zip_fetch',
+          fileIndex: i + 1,
+          totalFiles: validItems.length,
+          filename: relPath,
+          bytesReceived: loaded,
+          totalBytes: total,
+        });
+      });
       fetched.push({ item, pid, relPath, bytes });
+      emitFileProgress(tabId, {
+        source,
+        phase: 'complete',
+        fileIndex: i + 1,
+        totalFiles: validItems.length,
+        filename: relPath,
+        bytesReceived: bytes.byteLength,
+        totalBytes: bytes.byteLength,
+      });
     } catch (err) {
       results.push({ id: item.id, parentMediaId: pid, filename: relPath, completed: false, error: err?.message });
+      emitFileProgress(tabId, {
+        source,
+        phase: 'error',
+        fileIndex: i + 1,
+        totalFiles: validItems.length,
+        filename: relPath,
+        bytesReceived: 0,
+        totalBytes: 0,
+        error: err?.message || 'fetch error',
+      });
     }
     if (i < validItems.length - 1) {
       await sleep(120);
@@ -865,6 +958,15 @@ async function downloadMediaAsZipBundle(items, config, options = {}) {
     const zipRelativePath = \`\${basePrefix}/\${zipName}\`;
 
     try {
+      emitFileProgress(tabId, {
+        source,
+        phase: 'zip_pack',
+        fileIndex: validItems.length,
+        totalFiles: validItems.length,
+        filename: zipName,
+        bytesReceived: 0,
+        totalBytes: 0,
+      });
       const zipBytes = buildZipArchiveBytes(zipEntries);
       const dataUrl = \`data:application/zip;base64,\${uint8ToBase64(zipBytes)}\`;
       const downloadId = await chrome.downloads.download({
@@ -873,7 +975,8 @@ async function downloadMediaAsZipBundle(items, config, options = {}) {
         conflictAction: config.conflictAction || 'uniquify',
         saveAs: false,
       });
-      const completed = verifyCompletion ? await waitForDownloadComplete(downloadId, 60000) : true;
+      const waitRes = verifyCompletion ? await waitForDownloadComplete(downloadId, 60000) : { ok: true };
+      const completed = Boolean(waitRes?.ok);
       if (completed) zipFiles.push(zipRelativePath);
 
       for (let k = 0; k < chunk.length; k++) {
@@ -936,7 +1039,7 @@ async function downloadMediaAsZipBundle(items, config, options = {}) {
   };
 }
 
-async function downloadMediaList(items, options = {}) {
+async function downloadMediaList(items, options = {}, tabId = null) {
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const config = { ...DEFAULT_CONFIG, ...(stored.rustySquirrelConfig || {}) };
   const effectiveMode = options.downloadMode || config.downloadMode || 'browser';
@@ -944,10 +1047,13 @@ async function downloadMediaList(items, options = {}) {
 
   // Opsi 3: Bundel 1 file .zip saat batch berisi >1 file (atau forceZip pada batch Tersimpan)
   if (effectiveMode === 'zip_bundle' && (validCount > 1 || Boolean(options.forceZip))) {
-    return downloadMediaAsZipBundle(items, config, options);
+    return downloadMediaAsZipBundle(items, config, options, tabId);
   }
 
   const verifyCompletion = Boolean(options.verifyCompletion);
+  const trackProgress = verifyCompletion || Boolean(options.trackProgress);
+  const fileOffset = Math.max(0, Number(options.fileOffset) || 0);
+  const batchTotalFiles = Math.max(validCount, Number(options.batchTotalFiles) || validCount);
   const source = String(options.source || 'extension');
   const results = [];
   const completedHistoryEntries = [];
@@ -960,11 +1066,23 @@ async function downloadMediaList(items, options = {}) {
     if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
   }
 
+  let validIdx = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item?.url || item.url.startsWith('blob:')) continue;
+    validIdx++;
+    const globalFileIdx = fileOffset + validIdx;
     const filename = buildPath(item, config);
     const pid = item.parentMediaId || item.pk || '';
+    emitFileProgress(tabId, {
+      source,
+      phase: 'downloading',
+      fileIndex: globalFileIdx,
+      totalFiles: batchTotalFiles,
+      filename,
+      bytesReceived: 0,
+      totalBytes: 0,
+    });
     try {
       const downloadId = await chrome.downloads.download({
         url: item.url,
@@ -972,7 +1090,29 @@ async function downloadMediaList(items, options = {}) {
         conflictAction: config.conflictAction || 'uniquify',
         saveAs: false,
       });
-      const completed = verifyCompletion ? await waitForDownloadComplete(downloadId) : true;
+      const waitRes = trackProgress
+        ? await waitForDownloadComplete(downloadId, 45000, (prog) => {
+            emitFileProgress(tabId, {
+              source,
+              phase: 'downloading',
+              fileIndex: globalFileIdx,
+              totalFiles: batchTotalFiles,
+              filename,
+              bytesReceived: prog.bytesReceived,
+              totalBytes: prog.totalBytes,
+            });
+          })
+        : { ok: true, bytesReceived: 0, totalBytes: 0 };
+      const completed = Boolean(waitRes?.ok);
+      emitFileProgress(tabId, {
+        source,
+        phase: completed ? 'complete' : 'error',
+        fileIndex: globalFileIdx,
+        totalFiles: batchTotalFiles,
+        filename,
+        bytesReceived: waitRes?.bytesReceived || 0,
+        totalBytes: waitRes?.totalBytes || waitRes?.bytesReceived || 0,
+      });
       results.push({ id: item.id, parentMediaId: pid, downloadId, filename, completed });
       if (completed) {
         if (pid) parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
@@ -990,6 +1130,16 @@ async function downloadMediaList(items, options = {}) {
         });
       }
     } catch (err) {
+      emitFileProgress(tabId, {
+        source,
+        phase: 'error',
+        fileIndex: globalFileIdx,
+        totalFiles: batchTotalFiles,
+        filename,
+        bytesReceived: 0,
+        totalBytes: 0,
+        error: err?.message || 'download error',
+      });
       results.push({ id: item.id, parentMediaId: pid, filename, completed: false, error: err?.message });
     }
     if (i < items.length - 1) {
@@ -1019,15 +1169,30 @@ async function downloadMediaList(items, options = {}) {
   };
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const tabId = sender?.tab?.id ?? null;
   if (message?.type === 'RUSTY_SQUIRREL_DOWNLOAD_BATCH') {
-    downloadMediaList(message.items || [], message.options || {})
+    downloadMediaList(message.items || [], message.options || {}, tabId)
       .then((payload) => sendResponse({ ok: true, ...payload }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
   if (message?.type === 'RUSTY_SQUIRREL_FETCH_MEDIA_BASE64') {
-    fetchMediaAsBytes(message.url)
+    const meta = message.progressMeta || null;
+    const onChunk = meta
+      ? (loaded, total) => {
+          emitFileProgress(tabId, {
+            source: meta.source || 'direct',
+            phase: 'downloading',
+            fileIndex: meta.fileIndex || 1,
+            totalFiles: meta.totalFiles || 1,
+            filename: meta.filename || 'media',
+            bytesReceived: loaded,
+            totalBytes: total,
+          });
+        }
+      : null;
+    fetchMediaAsBytes(message.url, onChunk)
       .then((bytes) => sendResponse({ ok: true, base64: uint8ToBase64(bytes), size: bytes.length }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -1082,6 +1247,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   let lastSavedBatchState = null;
   let onDiagLogUpdate = null;
   let onSavedBatchHydrate = null;
+  let onLiveFileProgress = null;
+  let activeLiveFileProgress = null;
   let diagPersistTimer = null;
 
   // Persistent downloaded state + FIFO queue for individual post downloads
@@ -1094,6 +1261,74 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   let postQueueCompletedCount = 0;
   let postQueueCancelled = false;
   let postQueueHideTimer = null;
+
+  function computeFileProgressPercent(bytesReceived, totalBytes) {
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
+    const loaded = Number.isFinite(bytesReceived) ? Math.max(0, bytesReceived) : 0;
+    return Math.min(100, Math.max(0, Math.round((loaded / totalBytes) * 100)));
+  }
+
+  function formatCompactByteSize(bytes) {
+    const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+    if (safe < 1024) return \`\${Math.round(safe)} B\`;
+    if (safe < 1024 * 1024) return \`\${(safe / 1024).toFixed(safe >= 100 * 1024 ? 0 : 1)} KB\`;
+    if (safe < 1024 * 1024 * 1024) return \`\${(safe / (1024 * 1024)).toFixed(1)} MB\`;
+    return \`\${(safe / (1024 * 1024 * 1024)).toFixed(2)} GB\`;
+  }
+
+  function formatLiveFileProgressLabel(ev) {
+    if (!ev) return '';
+    const baseName = String(ev.filename || '').split(/[\\\\/]/).pop() || 'media';
+    const shortName = baseName.length > 28 ? \`\${baseName.slice(0, 15)}…\${baseName.slice(-10)}\` : baseName;
+    const idx = Math.max(1, Math.floor(ev.fileIndex || 1));
+    const total = Math.max(idx, Math.floor(ev.totalFiles || idx));
+    const counter = \`\${idx}/\${total}\`;
+    if (ev.phase === 'zip_pack') {
+      return activeLang === 'en'
+        ? \`Packing .zip (\${total} files) · \${shortName}\`
+        : \`Mengemas .zip (\${total} file) · \${shortName}\`;
+    }
+    const pct = computeFileProgressPercent(ev.bytesReceived, ev.totalBytes);
+    const transfer =
+      pct !== null
+        ? \`\${formatCompactByteSize(ev.bytesReceived)} / \${formatCompactByteSize(ev.totalBytes)} (\${pct}%)\`
+        : ev.bytesReceived > 0
+          ? formatCompactByteSize(ev.bytesReceived)
+          : activeLang === 'en'
+            ? 'Starting...'
+            : 'Memulai...';
+    return \`File \${counter} · \${shortName} · \${transfer}\`;
+  }
+
+  function handleIncomingFileProgress(ev) {
+    if (!ev) return;
+    activeLiveFileProgress = ev;
+    if (typeof onLiveFileProgress === 'function') {
+      try {
+        onLiveFileProgress(ev);
+      } catch {
+        // Ignore UI update errors
+      }
+    }
+    if (ev.source === 'post' && activePostQueueJob && typeof syncPostQueueBar === 'function') {
+      syncPostQueueBar();
+    }
+    if (
+      (ev.source === 'saved' || ev.source === 'profile') &&
+      (ev.phase === 'complete' || ev.phase === 'error') &&
+      !ev.alreadyLogged
+    ) {
+      const baseName = String(ev.filename || '').split(/[\\\\/]/).pop() || 'media';
+      const idx = Math.max(1, Math.floor(ev.fileIndex || 1));
+      const total = Math.max(idx, Math.floor(ev.totalFiles || idx));
+      const sizeStr = ev.bytesReceived > 0 ? \` (\${formatCompactByteSize(ev.bytesReceived)})\` : '';
+      if (ev.phase === 'complete') {
+        addDiagLog('FILE', \`\${idx}/\${total} OK \${baseName}\${sizeStr}\`);
+      } else {
+        addDiagLog('FILE', \`\${idx}/\${total} ERR \${baseName}\${ev.error ? ' · ' + ev.error : ''}\`);
+      }
+    }
+  }
 
   function persistDiagLogs(immediate = false) {
     const flush = () => {
@@ -1654,10 +1889,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return bytes;
   }
 
-  async function fetchBytesForDirectWrite(url) {
+  async function fetchBytesForDirectWrite(url, progressMeta = null) {
     const bgRes = await new Promise((resolve) => {
       chrome.runtime.sendMessage(
-        { type: 'RUSTY_SQUIRREL_FETCH_MEDIA_BASE64', url },
+        { type: 'RUSTY_SQUIRREL_FETCH_MEDIA_BASE64', url, progressMeta },
         (resp) => {
           if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
           else resolve(resp);
@@ -1697,8 +1932,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     };
   }
 
-  async function writeItemsToDirectFolder(dirHandle, items, source = 'direct', onSlideProgress = null) {
+  async function writeItemsToDirectFolder(
+    dirHandle,
+    items,
+    source = 'direct',
+    onSlideProgress = null,
+    progressContext = null
+  ) {
     const validItems = (items || []).filter((it) => it?.url && !it.url.startsWith('blob:'));
+    const fileOffset = Math.max(0, Number(progressContext?.fileOffset) || 0);
+    const batchTotalFiles = Math.max(
+      fileOffset + validItems.length,
+      Number(progressContext?.batchTotalFiles) || validItems.length
+    );
     const parentTotals = new Map();
     const parentSuccess = new Map();
     for (const item of validItems) {
@@ -1711,11 +1957,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     for (let i = 0; i < validItems.length; i++) {
       const item = validItems[i];
+      const globalIdx = fileOffset + i + 1;
       const pid = item.parentMediaId || item.pk || '';
       const relPath = buildRelativePathForConfig(item, activeConfig);
       const { dirs, filename } = normalizeRelativeFolderParts(relPath, dirHandle.name);
+      handleIncomingFileProgress({
+        source,
+        phase: 'downloading',
+        fileIndex: globalIdx,
+        totalFiles: batchTotalFiles,
+        filename,
+        bytesReceived: 0,
+        totalBytes: 0,
+        alreadyLogged: true,
+      });
       try {
-        const bytes = await fetchBytesForDirectWrite(item.url);
+        const bytes = await fetchBytesForDirectWrite(item.url, {
+          source,
+          fileIndex: globalIdx,
+          totalFiles: batchTotalFiles,
+          filename,
+        });
         let curDir = dirHandle;
         for (const seg of dirs) {
           curDir = await curDir.getDirectoryHandle(seg, { create: true });
@@ -1744,6 +2006,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           source: \`\${source}:direct\`,
           unsaved: false,
         });
+        handleIncomingFileProgress({
+          source,
+          phase: 'complete',
+          fileIndex: globalIdx,
+          totalFiles: batchTotalFiles,
+          filename: finalName,
+          bytesReceived: bytes.byteLength,
+          totalBytes: bytes.byteLength,
+          alreadyLogged: true,
+        });
+        if (source === 'saved' || source === 'profile') {
+          addDiagLog('FILE', \`\${globalIdx}/\${batchTotalFiles} OK \${finalName} (\${formatCompactByteSize(bytes.byteLength)})\`);
+        }
       } catch (err) {
         results.push({
           id: item.id,
@@ -1752,6 +2027,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           completed: false,
           error: err?.message || 'write error',
         });
+        handleIncomingFileProgress({
+          source,
+          phase: 'error',
+          fileIndex: globalIdx,
+          totalFiles: batchTotalFiles,
+          filename,
+          bytesReceived: 0,
+          totalBytes: 0,
+          error: err?.message || 'write error',
+          alreadyLogged: true,
+        });
+        if (source === 'saved' || source === 'profile') {
+          addDiagLog('FILE', \`\${globalIdx}/\${batchTotalFiles} ERR \${filename} · \${err?.message || 'write error'}\`);
+        }
       }
       if (typeof onSlideProgress === 'function') {
         try {
@@ -3603,17 +3892,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     bar.appendChild(dot);
 
     const textEl = document.createElement('span');
+    textEl.style.fontVariantNumeric = 'tabular-nums';
     if (hasWork) {
       const waiting = postDownloadQueue.length;
       const base =
         waiting > 0
           ? t('queueActiveWithWaiting', { waiting })
           : t('queueActiveOnly');
+      let fileNote = '';
+      if (activeLiveFileProgress && activeLiveFileProgress.source === 'post') {
+        const pct = computeFileProgressPercent(
+          activeLiveFileProgress.bytesReceived,
+          activeLiveFileProgress.totalBytes
+        );
+        if (pct !== null) {
+          fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)} / \${formatCompactByteSize(activeLiveFileProgress.totalBytes)} (\${pct}%)\`;
+        } else if (activeLiveFileProgress.bytesReceived > 0) {
+          fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)}\`;
+        }
+      }
       const slideNote =
         activePostSlideProgress && activePostSlideProgress.total > 1
           ? \` (\${activePostSlideProgress.done}/\${activePostSlideProgress.total})\`
           : '';
-      textEl.textContent = base + slideNote;
+      textEl.textContent = base + slideNote + fileNote;
     } else {
       textEl.textContent = summaryMessage;
     }
@@ -3732,6 +4034,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         activePostQueueJob = null;
         activePostSlideProgress = null;
+        activeLiveFileProgress = null;
         refreshAllPostButtons();
         syncPostQueueBar();
 
@@ -3743,6 +4046,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     } finally {
       activePostQueueJob = null;
       activePostSlideProgress = null;
+      activeLiveFileProgress = null;
       postQueueRunning = false;
       refreshAllPostButtons();
       if (postQueueCancelled) {
@@ -4206,6 +4510,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       summaryBar.style.cssText =
         'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
 
+      const fileProgressWrap = document.createElement('div');
+      fileProgressWrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+      const fileProgressLabel = document.createElement('div');
+      fileProgressLabel.style.cssText =
+        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      const fileProgressTrack = document.createElement('div');
+      fileProgressTrack.style.cssText =
+        'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
+      const fileProgressFill = document.createElement('div');
+      fileProgressFill.style.cssText =
+        'width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,#e1306c,#f56040);transition:width .16s ease;';
+      fileProgressTrack.appendChild(fileProgressFill);
+      fileProgressWrap.appendChild(fileProgressLabel);
+      fileProgressWrap.appendChild(fileProgressTrack);
+
+      const updateSavedFileProgress = (ev) => {
+        if (!ev) {
+          fileProgressWrap.style.display = 'none';
+          fileProgressFill.style.width = '0%';
+          fileProgressLabel.textContent = '';
+          return;
+        }
+        if (ev.source !== 'saved') return;
+        fileProgressWrap.style.display = 'flex';
+        fileProgressLabel.textContent = formatLiveFileProgressLabel(ev);
+        const pct = computeFileProgressPercent(ev.bytesReceived, ev.totalBytes);
+        if (ev.phase === 'complete') {
+          fileProgressFill.style.width = '100%';
+        } else if (pct !== null) {
+          fileProgressFill.style.width = \`\${pct}%\`;
+        } else {
+          const fallbackPct = Math.min(95, Math.round((Math.max(1, ev.fileIndex || 1) / Math.max(1, ev.totalFiles || 1)) * 100));
+          fileProgressFill.style.width = \`\${fallbackPct}%\`;
+        }
+      };
+      onLiveFileProgress = updateSavedFileProgress;
+
       const statusRow = document.createElement('div');
       statusRow.style.cssText =
         'width:100%;display:none;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;';
@@ -4389,7 +4731,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.7 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.8 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -4547,6 +4889,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                   : t('downloadingFiles', { files: targetFiles, posts: targetPosts })
               );
 
+              let savedFileOffset = 0;
               for (let idx = 0; idx < postGroups.length; idx++) {
                 if (stopScrollRequested) break;
                 const group = postGroups[idx];
@@ -4558,7 +4901,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 );
 
                 const dlRes = directHandle
-                  ? await writeItemsToDirectFolder(directHandle, group.items, 'saved')
+                  ? await writeItemsToDirectFolder(directHandle, group.items, 'saved', null, {
+                      fileOffset: savedFileOffset,
+                      batchTotalFiles: targetFiles,
+                    })
                   : await new Promise((resolve) => {
                       chrome.runtime.sendMessage(
                         {
@@ -4566,6 +4912,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                           items: group.items,
                           options: {
                             verifyCompletion: shouldUnsave,
+                            trackProgress: true,
+                            fileOffset: savedFileOffset,
+                            batchTotalFiles: targetFiles,
                             source: 'saved',
                             downloadMode: 'browser',
                           },
@@ -4579,6 +4928,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                         }
                       );
                     });
+                savedFileOffset += group.items.length;
 
                 const postFilesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
                 const postCompleted = Boolean(
@@ -4711,6 +5061,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           savedBatchRunning = false;
+          updateSavedFileProgress(null);
           persistDiagLogs(true);
           startBtn.disabled = false;
           stopBtn.style.display = 'none';
@@ -4725,6 +5076,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(startBtn);
       dock.appendChild(stopBtn);
       dock.appendChild(summaryBar);
+      dock.appendChild(fileProgressWrap);
       dock.appendChild(statusRow);
       dock.appendChild(logBox);
     } else if (mode === 'profile') {
@@ -4765,14 +5117,145 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       summaryBar.style.cssText =
         'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
 
+      const profileFileProgressWrap = document.createElement('div');
+      profileFileProgressWrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+      const profileFileProgressLabel = document.createElement('div');
+      profileFileProgressLabel.style.cssText =
+        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      const profileFileProgressTrack = document.createElement('div');
+      profileFileProgressTrack.style.cssText =
+        'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
+      const profileFileProgressFill = document.createElement('div');
+      profileFileProgressFill.style.cssText =
+        'width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,#e1306c,#f56040);transition:width .16s ease;';
+      profileFileProgressTrack.appendChild(profileFileProgressFill);
+      profileFileProgressWrap.appendChild(profileFileProgressLabel);
+      profileFileProgressWrap.appendChild(profileFileProgressTrack);
+
+      const updateProfileFileProgress = (ev) => {
+        if (!ev) {
+          profileFileProgressWrap.style.display = 'none';
+          profileFileProgressFill.style.width = '0%';
+          profileFileProgressLabel.textContent = '';
+          return;
+        }
+        if (ev.source !== 'profile') return;
+        profileFileProgressWrap.style.display = 'flex';
+        profileFileProgressLabel.textContent = formatLiveFileProgressLabel(ev);
+        const pct = computeFileProgressPercent(ev.bytesReceived, ev.totalBytes);
+        if (ev.phase === 'complete') {
+          profileFileProgressFill.style.width = '100%';
+        } else if (pct !== null) {
+          profileFileProgressFill.style.width = \`\${pct}%\`;
+        } else {
+          const fallbackPct = Math.min(95, Math.round((Math.max(1, ev.fileIndex || 1) / Math.max(1, ev.totalFiles || 1)) * 100));
+          profileFileProgressFill.style.width = \`\${fallbackPct}%\`;
+        }
+      };
+      onLiveFileProgress = updateProfileFileProgress;
+
+      const statusRow = document.createElement('div');
+      statusRow.style.cssText =
+        'width:100%;display:none;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;';
+
       const statusNote = document.createElement('div');
       statusNote.style.cssText =
-        'width:100%;font-size:11px;color:#cbd5e1;line-height:1.4;display:none;padding-left:4px;';
+        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1;min-width:0;';
+
+      const logActions = document.createElement('div');
+      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;';
+
+      const toggleLogBtn = document.createElement('button');
+      toggleLogBtn.type = 'button';
+      toggleLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const copyLogBtn = document.createElement('button');
+      copyLogBtn.type = 'button';
+      copyLogBtn.textContent = t('copyLog');
+      copyLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const clearLogBtn = document.createElement('button');
+      clearLogBtn.type = 'button';
+      clearLogBtn.textContent = t('clearLog');
+      clearLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const logBox = document.createElement('pre');
+      logBox.style.cssText =
+        'width:100%;max-height:160px;overflow:auto;margin:0;padding:8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;display:none;';
+
+      let profileLogVisible = false;
+      let currentProfileStatusText = '';
+
+      const renderProfileLogs = (lines) => {
+        const count = lines.length;
+        logActions.style.display = count > 0 ? 'inline-flex' : 'none';
+        toggleLogBtn.textContent = profileLogVisible
+          ? t('logHide', { count })
+          : t('logShow', { count });
+        logBox.textContent = lines.join('\\n');
+        logBox.style.display = profileLogVisible && count > 0 ? 'block' : 'none';
+        statusRow.style.display = currentProfileStatusText || count > 0 ? 'flex' : 'none';
+        if (profileLogVisible) logBox.scrollTop = logBox.scrollHeight;
+      };
+      onDiagLogUpdate = renderProfileLogs;
+
+      toggleLogBtn.addEventListener('click', () => {
+        profileLogVisible = !profileLogVisible;
+        renderProfileLogs(diagLogs);
+      });
+
+      copyLogBtn.addEventListener('click', async () => {
+        const payload = diagLogs.join('\\n');
+        if (!payload) return;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(payload);
+          copied = true;
+        } catch {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = payload;
+            ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            ta.remove();
+          } catch {
+            copied = false;
+          }
+        }
+        if (copied) {
+          copyLogBtn.textContent = t('copiedLog');
+          setTimeout(() => {
+            copyLogBtn.textContent = t('copyLog');
+          }, 1800);
+        }
+      });
+
+      clearLogBtn.addEventListener('click', () => {
+        clearDiagLogs();
+        currentProfileStatusText = '';
+        summaryBar.style.display = 'none';
+        summaryBar.textContent = '';
+        statusNote.textContent = '';
+        statusRow.style.display = 'none';
+        updateProfileFileProgress(null);
+      });
+
+      logActions.appendChild(toggleLogBtn);
+      logActions.appendChild(copyLogBtn);
+      logActions.appendChild(clearLogBtn);
+      statusRow.appendChild(statusNote);
+      statusRow.appendChild(logActions);
 
       const setProfileStatus = (msg) => {
-        const text = String(msg || '');
-        statusNote.textContent = text;
-        statusNote.style.display = text ? 'block' : 'none';
+        currentProfileStatusText = String(msg || '');
+        statusNote.textContent = currentProfileStatusText;
+        statusRow.style.display = currentProfileStatusText || diagLogs.length > 0 ? 'flex' : 'none';
       };
 
       const setProfileSummary = (metrics) => {
@@ -4789,6 +5272,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         });
         summaryBar.style.display = 'block';
       };
+
+      if (diagLogs.length > 0) renderProfileLogs(diagLogs);
 
       let folderBtn = null;
       if (dlMode === 'direct_folder') {
@@ -4808,8 +5293,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const picked = await ensureDirectFolderHandle(true);
           if (picked.ok && picked.handle?.name) {
             renderFolderBtnLabel(picked.handle.name);
+            addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
             setProfileStatus(t('folderSelected', { name: picked.handle.name }));
           } else {
+            addDiagLog(
+              'FS',
+              \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
+            );
             setProfileStatus(describeDirectFolderFailure(picked));
           }
         });
@@ -4817,6 +5307,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
+        addDiagLog('USER', 'Stop requested by user');
         setProfileStatus(t('stopping'));
       });
 
@@ -4834,6 +5325,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             directHandle = pick.handle;
             if (folderBtn) folderBtn.textContent = \`📁 \${directHandle.name}\`;
           } else {
+            addDiagLog(
+              'FS',
+              \`Direct folder unavailable before profile batch: unsupported=\${Boolean(pick.unsupported)} brave=\${Boolean(pick.isBrave)} aborted=\${Boolean(pick.aborted)} err=\${pick.error || 'none'}\`
+            );
             setProfileStatus(describeDirectFolderFailure(pick));
             return;
           }
@@ -4841,10 +5336,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
         profileBatchRunning = true;
         stopScrollRequested = false;
+        clearDiagLogs();
+        updateProfileFileProgress(null);
         setProfileSummary(null);
         startBtn.disabled = true;
         stopBtn.style.display = 'inline-flex';
         if (span) span.textContent = t('scanning');
+        addDiagLog(
+          'ENV',
+          \`v1.6.8 scope=profile(@\${profileUser}) mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
+        );
         setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
 
         try {
@@ -4866,6 +5367,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const resolvedUser = scanResult.username || profileUser;
 
           if (items.length === 0) {
+            addDiagLog('PROFILE:SCAN', \`0 posts found for @\${resolvedUser}\`);
             setProfileStatus(t('noProfileFound'));
           } else {
             const allPostGroups = groupItemsByParentPost(items);
@@ -4875,6 +5377,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             const skippedVideoPosts = filtered.skippedPostsCount;
             const skippedSuffix =
               skippedVideoPosts > 0 ? t('skippedVideoSuffix', { skipped: skippedVideoPosts }) : '';
+
+            addDiagLog(
+              'PROFILE:SCAN',
+              \`Found \${allPostGroups.length} posts (\${items.length} HD files) for @\${resolvedUser}\${skippedVideoPosts > 0 ? ', skippedVideoOnly=' + skippedVideoPosts + ' posts (' + filtered.skippedFilesCount + ' files)' : ''}\`
+            );
 
             if (postGroups.length === 0) {
               setProfileStatus(t('allSkippedVideoOnly', { skipped: skippedVideoPosts }));
@@ -4901,6 +5408,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     items: keptItems,
                     options: {
                       verifyCompletion: false,
+                      trackProgress: true,
                       source: 'profile',
                       downloadMode: 'zip_bundle',
                       forceZip: true,
@@ -4917,6 +5425,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               });
               totalFilesSaved = zipRes?.ok ? zipRes.succeededCount || 0 : 0;
               totalPostsSaved = zipRes?.ok ? targetPosts : 0;
+              addDiagLog(
+                'ZIP',
+                \`Bundled \${totalFilesSaved}/\${targetFiles} files into \${(zipRes?.zipFiles || []).length} zip(s)\${zipRes?.error ? ' err=' + zipRes.error : ''}\`
+              );
               setProfileSummary({
                 targetPosts,
                 targetFiles,
@@ -4929,13 +5441,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 setProfileStatus(t('downloadFailed', { error: zipRes?.error || t('unknownError') }));
               }
             } else {
+              let profileFileOffset = 0;
               for (let idx = 0; idx < postGroups.length; idx++) {
                 if (stopScrollRequested) break;
                 const group = postGroups[idx];
                 setProfileStatus(t('processingDownloadOnly', { current: idx + 1, total: targetPosts }));
 
                 const dlRes = directHandle
-                  ? await writeItemsToDirectFolder(directHandle, group.items, 'profile')
+                  ? await writeItemsToDirectFolder(directHandle, group.items, 'profile', null, {
+                      fileOffset: profileFileOffset,
+                      batchTotalFiles: targetFiles,
+                    })
                   : await new Promise((resolve) => {
                       chrome.runtime.sendMessage(
                         {
@@ -4943,6 +5459,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                           items: group.items,
                           options: {
                             verifyCompletion: false,
+                            trackProgress: true,
+                            fileOffset: profileFileOffset,
+                            batchTotalFiles: targetFiles,
                             source: 'profile',
                             downloadMode: 'browser',
                           },
@@ -4956,8 +5475,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                         }
                       );
                     });
+                profileFileOffset += group.items.length;
 
                 const postFilesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
+                addDiagLog(
+                  directHandle ? 'DIRECT' : 'DL',
+                  \`Post \${idx + 1}/\${targetPosts} pk=\${group.parentMediaId} sc=\${group.shortcode} slides=\${group.items.length} -> ok=\${Boolean(dlRes?.ok)} filesOk=\${postFilesOk}\${dlRes?.error ? ' err=' + dlRes.error : ''}\`
+                );
                 if (dlRes?.ok) {
                   totalFilesSaved += postFilesOk;
                   if (postFilesOk > 0) totalPostsSaved++;
@@ -4991,9 +5515,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             }
           }
         } catch (err) {
+          addDiagLog('ERR', err?.message || String(err));
           setProfileStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           profileBatchRunning = false;
+          updateProfileFileProgress(null);
+          persistDiagLogs(true);
           startBtn.disabled = false;
           stopBtn.style.display = 'none';
           if (span) span.textContent = t('downloadProfile');
@@ -5006,7 +5533,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(startBtn);
       dock.appendChild(stopBtn);
       dock.appendChild(summaryBar);
-      dock.appendChild(statusNote);
+      dock.appendChild(profileFileProgressWrap);
+      dock.appendChild(statusRow);
+      dock.appendChild(logBox);
     } else if (mode === 'story') {
       const singleBtn = makeDockBtn(t('downloadThisSlide'), true);
       const allBtn = makeDockBtn(t('allSlides'), false);
@@ -5137,6 +5666,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   runInjectors();
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === 'RUSTY_SQUIRREL_FILE_PROGRESS') {
+      handleIncomingFileProgress(message);
+      return false;
+    }
     if (message?.type === 'RUSTY_SQUIRREL_SCAN_PAGE') {
       scanCurrentView(message.options || {})
         .then((data) => sendResponse({ ok: true, data }))
@@ -8125,8 +8658,8 @@ init().then(() => loadLocalRecords());
   - **Single .zip Bundle**: Combines multi-slide or Saved Posts batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
 - **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates the Popup, Settings page, and all floating Instagram docks immediately.
 - **Extension Settings Page from Popup**: Click **Settings** in the top-right corner of the popup to customize download mode, base folder, subfolder grouping, filename template, conflict policy, dark/light theme, and Saved Posts defaults locally.
-- **Profile Floating Dock (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Bulk-download posts and reels directly from any public or private profile page with a post limit, live progress bar, Stop button, and full support for Standard, Direct Folder, and Single \`.zip\` modes.
-- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), optional **Skip video-only posts** filter (skips Reels & pure-video posts while keeping mixed photo+video carousels and never auto-unsaving skipped posts), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
+- **Profile Floating Dock (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Bulk-download posts and reels directly from any public or private profile page with a post limit, live per-file progress bar (bytes & %), collapsible Diagnostic Log panel (Copy/Clear), Stop button, and full support for Standard, Direct Folder, and Single \`.zip\` modes.
+- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), live per-file byte/% progress bar, optional **Skip video-only posts** filter (skips Reels & pure-video posts while keeping mixed photo+video carousels and never auto-unsaving skipped posts), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
 - **Original Rusty Squirrel PNG Icons (16/48/128px)**: Anti-aliased copper squirrel Manifest V3 icons ready for *Load unpacked* in Chrome & Brave.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
@@ -8161,8 +8694,8 @@ chmod +x build-wasm.sh
   - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Tersimpan ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.
 - **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa antarmuka kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, halaman Pengaturan, dan seluruh dock mengambang di Instagram.
 - **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah mode unduhan, folder utama, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
-- **Dock Mengambang di Halaman Profil (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Unduh massal postingan & reels langsung dari halaman profil publik/privat lengkap dengan batas jumlah post, progres langsung, tombol Hentikan, serta dukungan mode Standar, Tulis Langsung ke Folder, dan \`.zip\`.
-- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), opsi **Lewati video murni** (melewati Reels & video murni tanpa memengaruhi carousel campuran foto+video dan tanpa meng-unsave postingan yang dilewati), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
+- **Dock Mengambang di Halaman Profil (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Unduh massal postingan & reels langsung dari halaman profil publik/privat lengkap dengan batas jumlah post, bilah progres per file langsung (MB & %), panel Log Diagnostik (Lihat/Salin/Hapus), tombol Hentikan, serta dukungan mode Standar, Tulis Langsung ke Folder, dan \`.zip\`.
+- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), bilah progres per file langsung (MB & %), opsi **Lewati video murni** (melewati Reels & video murni tanpa memengaruhi carousel campuran foto+video dan tanpa meng-unsave postingan yang dilewati), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
 - **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.

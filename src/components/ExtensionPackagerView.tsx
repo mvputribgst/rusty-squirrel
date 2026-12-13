@@ -73,8 +73,8 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.6.7 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.6.7 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.6.8 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.6.8 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
