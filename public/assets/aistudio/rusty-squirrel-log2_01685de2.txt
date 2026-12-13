@@ -1,0 +1,24 @@
+Jika tab tidak terfokus (pindah ke jendela/tab lain), modal yang sudah tertutup ternyata tetap menyisakan overlay, sehingga tidak bisa unsave untuk berikutnya.
+
+Update: ternyata itu dari video iklan.
+
+[00:35:16.978] [ENV] v1.6.2 mode=direct_folder(Rusty Squirrel) fsApi=true brave=true path="/wtf.post.id/saved/all-posts/" limit=30 autoUnsave=true csrf=true claim=true ajax=true
+[00:35:20.355] [SCAN] Found 30 posts (59 HD files), collectionId=all-posts
+[00:35:22.764] [DIRECT] Post 1/30 pk=3767929469194220513 sc=DRKX-OODDPh slides=1 -> ok=true filesOk=1 completedParent=true
+[00:35:23.064] [UNSAVE:API] POST /api/v1/web/save/3767929469194220513/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[00:35:23.328] [UNSAVE:API] POST /api/v1/media/3767929469194220513/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[00:35:23.792] [UNSAVE:API] POST /web/save/3767929469194220513/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[00:35:24.051] [UNSAVE:API] POST /api/v1/media/3767929469194220513_72839248647/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[00:35:24.052] [UNSAVE:API] Legacy REST unsave endpoints returned HTTP 404 HTML — fast-pathing remaining posts via native modal
+[00:35:24.053] [UNSAVE:DOM] Opening native modal for sc=DRKX-OODDPh
+[00:35:51.264] [UNSAVE:DOM] Modal dialog did not appear for sc=DRKX-OODDPh
+[00:35:51.265] [UNSAVE] Post 1/30 FAILED method=none lastHTTP=404
+[00:36:44.952] [DIRECT] Post 2/30 pk=3767762883258133182 sc=DRJyGE-gKq- slides=1 -> ok=true filesOk=1 completedParent=true
+[00:36:44.954] [UNSAVE:DOM] Opening native modal for sc=DRJyGE-gKq-
+[00:36:50.240] [UNSAVE:DOM] Modal dialog did not appear for sc=DRJyGE-gKq-
+[00:36:50.241] [UNSAVE] Post 2/30 FAILED method=none lastHTTP=0
+[00:36:52.271] [DIRECT] Post 3/30 pk=3767087826966704035 sc=DRHYmt0DG-j slides=1 -> ok=true filesOk=1 completedParent=true
+[00:36:52.273] [UNSAVE:DOM] Opening native modal for sc=DRHYmt0DG-j
+[00:36:53.541] [USER] Stop requested by user
+[00:36:55.989] [UNSAVE:DOM] Modal dialog did not appear for sc=DRHYmt0DG-j
+[00:36:55.992] [UNSAVE] Post 3/30 FAILED method=none lastHTTP=0

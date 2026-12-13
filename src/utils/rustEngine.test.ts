@@ -8,6 +8,7 @@ import {
   calculateSelectionStats,
   computeDownloadStats,
   computeFloatingDockPlacement,
+  decideSavedTileScrollAction,
   extractHighlightIdFromUrl,
   extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
@@ -27,6 +28,7 @@ import {
   sanitizePathSegment,
   selectHighestResolution,
   shortcodeToMediaId,
+  shouldCleanupModalOverlay,
   shouldPreserveFloatingDock,
   shouldShowPopupAutoUnsave,
   validateFolderSettings,
@@ -734,10 +736,103 @@ test('computeFloatingDockPlacement and shouldPreserveFloatingDock support profil
   );
 });
 
-test('extension generator v1.6.3 emits Profile Floating Dock, Saved-only popup auto-unsave, Collection confirm-modal unsave, Direct Folder, ZIP Bundle, and valid JS', () => {
+test('shouldCleanupModalOverlay catches stray overlays from Ad/Sponsored Reels and unfocused background tabs', () => {
+  // Even when findActivePostDialog() is null (e.g. broken Ad Reel overlay), visible dialog or Close button MUST trigger cleanup
+  assert.equal(
+    shouldCleanupModalOverlay({
+      hasPostDialog: false,
+      anyVisibleDialogCount: 1,
+      hasCloseButton: false,
+      currentUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+      startedUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+    }),
+    true
+  );
+  assert.equal(
+    shouldCleanupModalOverlay({
+      hasPostDialog: false,
+      anyVisibleDialogCount: 0,
+      hasCloseButton: true,
+      currentUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+      startedUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+    }),
+    true
+  );
+  // Route drift to /p/... or /reel/... triggers cleanup even if dialog already disappeared
+  assert.equal(
+    shouldCleanupModalOverlay({
+      hasPostDialog: false,
+      anyVisibleDialogCount: 0,
+      hasCloseButton: false,
+      currentUrl: 'https://www.instagram.com/reel/DRKX-OODDPh/',
+      startedUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+    }),
+    true
+  );
+  // Clean Saved page -> no cleanup needed
+  assert.equal(
+    shouldCleanupModalOverlay({
+      hasPostDialog: false,
+      anyVisibleDialogCount: 0,
+      hasCloseButton: false,
+      currentUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+      startedUrl: 'https://www.instagram.com/wtf.post.id/saved/all-posts/',
+    }),
+    false
+  );
+});
+
+test('decideSavedTileScrollAction scrolls for tiles 31..100+ and aborts cleanly when stagnant or stopped', () => {
+  assert.equal(
+    decideSavedTileScrollAction({
+      foundTile: true,
+      step: 2,
+      maxSteps: 14,
+      stagnantSteps: 0,
+      maxStagnantSteps: 3,
+      stopRequested: false,
+    }),
+    'found'
+  );
+  assert.equal(
+    decideSavedTileScrollAction({
+      foundTile: false,
+      step: 1,
+      maxSteps: 14,
+      stagnantSteps: 1,
+      maxStagnantSteps: 3,
+      stopRequested: false,
+    }),
+    'scroll'
+  );
+  assert.equal(
+    decideSavedTileScrollAction({
+      foundTile: false,
+      step: 4,
+      maxSteps: 14,
+      stagnantSteps: 3,
+      maxStagnantSteps: 3,
+      stopRequested: false,
+    }),
+    'abort'
+  );
+  assert.equal(
+    decideSavedTileScrollAction({
+      foundTile: false,
+      step: 1,
+      maxSteps: 14,
+      stagnantSteps: 0,
+      maxStagnantSteps: 3,
+      stopRequested: true,
+    }),
+    'abort'
+  );
+});
+
+test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray overlay cleanup, Profile Floating Dock, Saved-only popup auto-unsave, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.3');
+  assert.equal(manifest.version, '1.6.4');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -794,6 +889,10 @@ test('extension generator v1.6.3 emits Profile Floating Dock, Saved-only popup a
   assert.ok(contentJs.includes('Download Profile'));
   assert.ok(contentJs.includes('parseProfilePageUrl'));
   assert.ok(contentJs.includes('profileBatchRunning'));
+  assert.ok(contentJs.includes('findOrScrollToSavedTile'));
+  assert.ok(contentJs.includes('hasStrayModalOverlay'));
+  assert.ok(contentJs.includes('findVisibleCloseButton'));
+  assert.ok(contentJs.includes('countVisibleDialogs'));
   assert.ok(contentJs.includes('/api/v1/media/'));
   assert.ok(contentJs.includes('x-ig-www-claim'));
   assert.ok(contentJs.includes('resolveExactMediaPk'));

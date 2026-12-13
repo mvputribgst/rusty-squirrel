@@ -39,7 +39,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.3',
+      version: '1.6.4',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -2559,44 +2559,105 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     el.click();
   }
 
+  function countVisibleDialogs() {
+    return Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
+      if (d.id === DOCK_ID || d.closest(\`#\${DOCK_ID}\`)) return false;
+      const r = d.getBoundingClientRect();
+      return r.width >= 100 && r.height >= 60;
+    }).length;
+  }
+
+  function findVisibleCloseButton() {
+    const svgs = Array.from(document.querySelectorAll('svg'));
+    for (const svg of svgs) {
+      if (svg.closest(\`#\${DOCK_ID}\`)) continue;
+      const label = getSvgAccessibleLabel(svg).toLowerCase();
+      if (label !== 'close' && label !== 'tutup') continue;
+      const btn = svg.closest('button, [role="button"]') || svg.parentElement;
+      if (!btn) continue;
+      const r = btn.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const inDialog = Boolean(btn.closest('div[role="dialog"]'));
+      const isBackdropCornerX =
+        r.top >= 0 && r.top <= 130 && r.right >= Math.max(200, window.innerWidth - 160);
+      if (inDialog || isBackdropCornerX) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  function hasStrayModalOverlay(startedUrl) {
+    if (findActivePostDialog()) return true;
+    if (countVisibleDialogs() > 0) return true;
+    if (findVisibleCloseButton()) return true;
+    if (startedUrl && window.location.href !== startedUrl) return true;
+    return false;
+  }
+
+  function dispatchEscapeKey() {
+    const evtInit = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', evtInit));
+      window.dispatchEvent(new KeyboardEvent('keydown', evtInit));
+      document.dispatchEvent(new KeyboardEvent('keyup', evtInit));
+    } catch {
+      // Ignore KeyboardEvent errors
+    }
+  }
+
   async function closeNativePostModal(startedUrl) {
-    // Dismiss any confirmation dialog first if still visible
+    // 1. Dismiss any confirmation dialog first if still visible
     const strayConfirm = findUnsaveConfirmDialog(null);
     if (strayConfirm) {
       const cancelBtn = Array.from(
         strayConfirm.dialog.querySelectorAll('button, [role="button"]')
       ).find((b) => /^(cancel|batal)$/i.test(String(b.textContent || '').trim()));
-      if (cancelBtn) cancelBtn.click();
-      else {
-        document.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
-        );
-      }
+      if (cancelBtn) triggerSingleReactClick(cancelBtn);
+      else dispatchEscapeKey();
       await sleep(160);
     }
 
-    const dialog = findActivePostDialog();
-    if (!dialog) return;
-    const closeSvg = Array.from(document.querySelectorAll('svg[aria-label]')).find((svg) => {
-      const l = (svg.getAttribute('aria-label') || '').trim().toLowerCase();
-      return l === 'close' || l === 'tutup';
-    });
-    const closeBtn = closeSvg?.closest('button, [role="button"]');
+    if (!hasStrayModalOverlay(startedUrl)) return;
+
+    // 2. Click Close/Tutup button (works for both standard modals and Ad/Sponsored Reel overlays) or press Escape
+    const closeBtn = findVisibleCloseButton();
     if (closeBtn) {
-      closeBtn.click();
+      triggerSingleReactClick(closeBtn);
     } else {
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
-      );
+      dispatchEscapeKey();
     }
-    for (let i = 0; i < 12; i++) {
-      await sleep(100);
-      if (!findActivePostDialog()) return;
+
+    // 3. Wall-clock deadline wait (never hangs for 15s when browser throttles background tab timers)
+    const closeDeadline = Date.now() + 1400;
+    let polls = 0;
+    while (polls < 2 || Date.now() < closeDeadline) {
+      await sleep(120);
+      polls++;
+      if (!hasStrayModalOverlay(startedUrl)) return;
+    }
+
+    // 4. Hard recovery: send Escape + history.back() if overlay or URL drift still remains
+    dispatchEscapeKey();
+    const stillCloseBtn = findVisibleCloseButton();
+    if (stillCloseBtn) {
+      triggerSingleReactClick(stillCloseBtn);
     }
     if (startedUrl && window.location.href !== startedUrl) {
       window.history.back();
-      await sleep(300);
     }
+    const recoveryDeadline = Date.now() + 1200;
+    let recoveryPolls = 0;
+    while (recoveryPolls < 2 || Date.now() < recoveryDeadline) {
+      await sleep(140);
+      recoveryPolls++;
+      if (!hasStrayModalOverlay(startedUrl)) return;
+    }
+
+    addDiagLog(
+      'UNSAVE:DOM',
+      \`Overlay cleanup finished (dialogs=\${countVisibleDialogs()}, closeBtn=\${Boolean(findVisibleCloseButton())}, path="\${window.location.pathname}")\`
+    );
   }
 
   function markSavedTileUnsaved(shortcode) {
@@ -2611,41 +2672,117 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
   }
 
+  function querySavedTileLink(safePrefix) {
+    return (
+      Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')).find((a) =>
+        a.href.includes(\`/\${safePrefix}\`)
+      ) || null
+    );
+  }
+
+  // Auto-scrolls Instagram's /saved/ infinite grid when batching >30 posts so tiles 31..100+ render into DOM
+  async function findOrScrollToSavedTile(shortcode) {
+    const safePrefix = String(shortcode || '').slice(0, 11);
+    if (!safePrefix) return { tile: null, scrolled: false };
+
+    const immediate = querySavedTileLink(safePrefix);
+    if (immediate) return { tile: immediate, scrolled: false };
+
+    addDiagLog('UNSAVE:DOM', \`Tile sc=\${safePrefix} not yet in DOM — auto-scrolling Saved grid...\`);
+    const maxSteps = 14;
+    const maxStagnant = 3;
+    let stagnantSteps = 0;
+
+    for (let step = 1; step <= maxSteps; step++) {
+      if (stopScrollRequested) break;
+      const beforeHeight = document.body.scrollHeight;
+      const beforeLinks = document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').length;
+
+      window.scrollBy(0, Math.max(window.innerHeight * 0.9, 850));
+      await sleep(750);
+
+      const found = querySavedTileLink(safePrefix);
+      if (found) {
+        addDiagLog('UNSAVE:DOM', \`Found tile sc=\${safePrefix} after \${step} scroll step(s)\`);
+        return { tile: found, scrolled: true };
+      }
+
+      const afterHeight = document.body.scrollHeight;
+      const afterLinks = document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]').length;
+      if (afterHeight <= beforeHeight && afterLinks <= beforeLinks) {
+        stagnantSteps++;
+        if (stagnantSteps >= maxStagnant) break;
+      } else {
+        stagnantSteps = 0;
+      }
+    }
+
+    return { tile: null, scrolled: true };
+  }
+
   // Layer 3 Fallback: triggers Instagram's own live Polaris GraphQL mutation via native post modal Bookmark click
   async function unsaveViaNativePostModal(shortcode) {
     if (!shortcode) return false;
     const safePrefix = String(shortcode).slice(0, 11);
-    const tileLink = Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')).find(
-      (a) => a.href.includes(\`/\${safePrefix}\`)
-    );
+
+    // Pre-flight cleanup: if a previous post (e.g. Sponsored/Ad Reel or background tab) left a stray overlay or drifted URL, clear it first
+    if (!parseSavedPageUrl(window.location.href) && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(window.location.pathname)) {
+      addDiagLog('UNSAVE:DOM', \`Pre-flight: restoring Saved page from drifted route "\${window.location.pathname}"\`);
+      window.history.back();
+      const backDeadline = Date.now() + 1500;
+      while (Date.now() < backDeadline && !parseSavedPageUrl(window.location.href)) {
+        await sleep(150);
+      }
+    }
+    if (hasStrayModalOverlay('')) {
+      addDiagLog('UNSAVE:DOM', 'Pre-flight: clearing stray overlay before next post');
+      await closeNativePostModal('');
+    }
+
+    const { tile: tileLink, scrolled } = await findOrScrollToSavedTile(safePrefix);
     if (!tileLink) {
-      addDiagLog('UNSAVE:DOM', \`Tile link not in DOM for sc=\${safePrefix}\`);
+      addDiagLog('UNSAVE:DOM', \`Tile link not in DOM for sc=\${safePrefix} (even after scrolling grid)\`);
       return false;
     }
 
     const startedUrl = window.location.href;
     const savedScrollY = window.scrollY;
+    try {
+      tileLink.scrollIntoView({ block: 'center', behavior: 'instant' });
+    } catch {
+      // Ignore scrollIntoView errors
+    }
     addDiagLog('UNSAVE:DOM', \`Opening native modal for sc=\${safePrefix}\`);
     tileLink.click();
 
+    // Wall-clock deadline (max ~4.5s even when browser throttles background tabs to 1s/tick)
     let dialog = null;
     let bookmarkBtn = null;
-    for (let attempt = 0; attempt < 28; attempt++) {
-      await sleep(125);
+    const openDeadline = Date.now() + 4500;
+    let openAttempts = 0;
+    while (openAttempts < 3 || Date.now() < openDeadline) {
+      await sleep(130);
+      openAttempts++;
       dialog = findActivePostDialog();
       if (dialog) {
         bookmarkBtn = findBookmarkButtonInDialog(dialog, false);
         if (bookmarkBtn) break;
       }
+      if (stopScrollRequested) break;
     }
 
     if (!dialog) {
-      addDiagLog('UNSAVE:DOM', \`Modal dialog did not appear for sc=\${safePrefix}\`);
+      addDiagLog(
+        'UNSAVE:DOM',
+        \`Modal dialog did not appear for sc=\${safePrefix} (dialogs=\${countVisibleDialogs()}, closeBtn=\${Boolean(findVisibleCloseButton())}, path="\${window.location.pathname}", hidden=\${document.hidden}) — cleaning overlay\`
+      );
+      await closeNativePostModal(startedUrl);
+      if (!scrolled) window.scrollTo(0, savedScrollY);
       return false;
     }
 
     // Wait briefly for modal animation & React hydration to settle before clicking
-    await sleep(350);
+    await sleep(320);
 
     // Log exact Action Bar contents & get nested Bookmark candidates (innermost first)
     const candidates = findBookmarkCandidatesInDialog(dialog, true);
@@ -2654,7 +2791,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!bookmarkBtn) {
       addDiagLog('UNSAVE:DOM', \`No safe Bookmark button found in modal for sc=\${safePrefix} — aborted click safely\`);
       await closeNativePostModal(startedUrl);
-      window.scrollTo(0, savedScrollY);
+      if (!scrolled) window.scrollTo(0, savedScrollY);
       return false;
     }
 
@@ -2667,7 +2804,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     // If already unsaved, count as success without accidentally re-saving it
     if (!savedBefore) {
       await closeNativePostModal(startedUrl);
-      window.scrollTo(0, savedScrollY);
+      if (!scrolled) window.scrollTo(0, savedScrollY);
       return true;
     }
 
@@ -2682,11 +2819,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         'UNSAVE:DOM',
         \`Clicking candidate #\${tIdx + 1}/\${tryTargets.length} (\${targetEl.tagName}, descendants=\${targetEl.querySelectorAll('*').length})\`
       );
+      const clickStartedAt = Date.now();
       triggerSingleReactClick(targetEl);
 
-      let maxChecks = tIdx === 0 ? 11 : 13;
-      for (let check = 0; check < maxChecks; check++) {
+      let verifyDeadline = Date.now() + (tIdx === 0 ? 1800 : 2200);
+      let checkCount = 0;
+      while (checkCount < 2 || Date.now() < verifyDeadline) {
         await sleep(140);
+        checkCount++;
 
         // Handle Instagram's "Remove From Saved and Collections?" confirmation modal on Collection pages
         if (!confirmClicked) {
@@ -2699,8 +2839,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               \`Confirm dialog detected (buttons=[\${confirm.allLabels.join(' | ')}]) -> clicking "\${confirm.label}"\`
             );
             triggerSingleReactClick(confirm.button);
-            // Extend polling window so Instagram can close the confirm modal and flip Bookmark -> Save
-            maxChecks = Math.max(maxChecks, check + 16);
+            // Extend wall-clock deadline so Instagram can close confirm modal and flip Bookmark -> Save
+            verifyDeadline = Math.max(verifyDeadline, Date.now() + 2600);
             continue;
           }
         }
@@ -2712,7 +2852,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             verifiedUnsaved = true;
             addDiagLog(
               'UNSAVE:DOM',
-              \`Confirm "\${lastConfirmLabel}" closed modal (UNSAVED verified in \${(check + 1) * 140}ms)\`
+              \`Confirm "\${lastConfirmLabel}" closed modal (UNSAVED verified in \${Date.now() - clickStartedAt}ms)\`
             );
             break;
           }
@@ -2723,7 +2863,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           verifiedUnsaved = true;
           addDiagLog(
             'UNSAVE:DOM',
-            \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${(check + 1) * 140}ms\${confirmClicked ? ', after confirm "' + lastConfirmLabel + '"' : ''})\`
+            \`Bookmark flipped -> \${describeSvgControl(currentBtn)} (UNSAVED verified in \${Date.now() - clickStartedAt}ms\${confirmClicked ? ', after confirm "' + lastConfirmLabel + '"' : ''})\`
           );
           break;
         }
@@ -2740,7 +2880,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
 
     await closeNativePostModal(startedUrl);
-    window.scrollTo(0, savedScrollY);
+    if (!scrolled) window.scrollTo(0, savedScrollY);
     return verifiedUnsaved;
   }
 
@@ -3776,7 +3916,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.3 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.4 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0

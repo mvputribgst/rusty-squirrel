@@ -884,4 +884,52 @@ export function pickUnsaveConfirmButtonIndex(labels: string[]): number {
   return -1;
 }
 
+export interface OverlayCleanupState {
+  hasPostDialog: boolean;
+  anyVisibleDialogCount: number;
+  hasCloseButton: boolean;
+  currentUrl: string;
+  startedUrl: string;
+}
+
+/**
+ * Mirrors content.js::hasStrayModalOverlay.
+ * Ensures stray overlays from Ad/Sponsored Reels or unfocused background tabs
+ * are ALWAYS detected and dismissed (even when findActivePostDialog() returns null).
+ */
+export function shouldCleanupModalOverlay(state: OverlayCleanupState): boolean {
+  if (state.hasPostDialog) return true;
+  if (state.anyVisibleDialogCount > 0) return true;
+  if (state.hasCloseButton) return true;
+  if (state.startedUrl && state.currentUrl && state.currentUrl !== state.startedUrl) {
+    return true;
+  }
+  return false;
+}
+
+export interface SavedTileScrollState {
+  foundTile: boolean;
+  step: number;
+  maxSteps: number;
+  stagnantSteps: number;
+  maxStagnantSteps: number;
+  stopRequested: boolean;
+}
+
+/**
+ * Mirrors content.js::findOrScrollToSavedTile stop/continue decision.
+ * Automatically scrolls the /saved/ infinite grid down when batching >30 posts
+ * so tiles 31..100+ render into the DOM before clicking to unsave.
+ */
+export function decideSavedTileScrollAction(
+  state: SavedTileScrollState
+): 'found' | 'scroll' | 'abort' {
+  if (state.foundTile) return 'found';
+  if (state.stopRequested) return 'abort';
+  if (state.step >= state.maxSteps) return 'abort';
+  if (state.stagnantSteps >= state.maxStagnantSteps) return 'abort';
+  return 'scroll';
+}
+
+
 
