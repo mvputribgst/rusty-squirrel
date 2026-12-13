@@ -1223,8 +1223,8 @@ export async function runSimulatedVerificationScan(
   const simFiles: ScannedMediaFile[] = [
     {
       id: 'sim-exact-1',
-      name: 'nadia.arsitektur_2026-12-10_DD9xK2pL8mQ.jpg',
-      relativePath: 'nadia.arsitektur/postingan/nadia.arsitektur_2026-12-10_DD9xK2pL8mQ.jpg',
+      name: 'rusty.acorns_2026-12-10_DD9xK2pL8mQ.jpg',
+      relativePath: 'rusty.acorns/Posts/rusty.acorns_2026-12-10_DD9xK2pL8mQ.jpg',
       sizeBytes: exactBytes.byteLength,
       lastModified: now - 86400_000 * 3,
       kind: 'photo',
@@ -1233,8 +1233,8 @@ export async function runSimulatedVerificationScan(
     },
     {
       id: 'sim-exact-2',
-      name: 'nadia.arsitektur_2026-12-10_DD9xK2pL8mQ (1).jpg',
-      relativePath: 'nadia.arsitektur/tersimpan/nadia.arsitektur_2026-12-10_DD9xK2pL8mQ (1).jpg',
+      name: 'rusty.acorns_2026-12-10_DD9xK2pL8mQ (1).jpg',
+      relativePath: 'rusty.acorns/Posts/rusty.acorns_2026-12-10_DD9xK2pL8mQ (1).jpg',
       sizeBytes: exactCopyBytes.byteLength,
       lastModified: now - 86400_000,
       kind: 'photo',
@@ -1243,8 +1243,8 @@ export async function runSimulatedVerificationScan(
     },
     {
       id: 'sim-res-hd',
-      name: 'arief.visual_2026-12-09_KyotoDusk92_1200x900.jpg',
-      relativePath: 'arief.visual/postingan/arief.visual_2026-12-09_KyotoDusk92_1200x900.jpg',
+      name: 'oakhollow.vault_2026-12-09_AutumnOak92_1200x900.jpg',
+      relativePath: 'oakhollow.vault/Posts/oakhollow.vault_2026-12-09_AutumnOak92_1200x900.jpg',
       sizeBytes: kyotoHdBytes.byteLength,
       lastModified: now - 86400_000 * 2,
       kind: 'photo',
@@ -1253,8 +1253,8 @@ export async function runSimulatedVerificationScan(
     },
     {
       id: 'sim-res-sd',
-      name: 'saved_kyoto_preview_600x450.jpg',
-      relativePath: 'arief.visual/tersimpan/saved_kyoto_preview_600x450.jpg',
+      name: 'oakhollow_preview_600x450.jpg',
+      relativePath: 'oakhollow.vault/Posts/oakhollow_preview_600x450.jpg',
       sizeBytes: kyotoSdBytes.byteLength,
       lastModified: now - 3600_000,
       kind: 'photo',
@@ -1263,8 +1263,8 @@ export async function runSimulatedVerificationScan(
     },
     {
       id: 'sim-unique-1',
-      name: 'nadia.arsitektur_2026-12-11_CeramicStudy.jpg',
-      relativePath: 'nadia.arsitektur/postingan/nadia.arsitektur_2026-12-11_CeramicStudy.jpg',
+      name: 'rusty.acorns_2026-12-11_OakHarvest.jpg',
+      relativePath: 'rusty.acorns/Posts/rusty.acorns_2026-12-11_OakHarvest.jpg',
       sizeBytes: ceramicUniqueBytes.byteLength,
       lastModified: now - 7200_000,
       kind: 'photo',
@@ -1273,8 +1273,8 @@ export async function runSimulatedVerificationScan(
     },
     {
       id: 'sim-unique-2',
-      name: 'arief.visual_2026-12-12_CoastalLight.jpg',
-      relativePath: 'arief.visual/postingan/arief.visual_2026-12-12_CoastalLight.jpg',
+      name: 'oakhollow.vault_2026-12-12_HazelnutStash.jpg',
+      relativePath: 'oakhollow.vault/Posts/oakhollow.vault_2026-12-12_HazelnutStash.jpg',
       sizeBytes: coastalUniqueBytes.byteLength,
       lastModified: now - 1800_000,
       kind: 'photo',
@@ -1283,7 +1283,7 @@ export async function runSimulatedVerificationScan(
     },
   ];
 
-  return runVerifiedDuplicateScan(simFiles, 'Rusty Squirrel (Simulasi)', {
+  return runVerifiedDuplicateScan(simFiles, 'RustySquirrel (Simulasi)', {
     canDeleteDirectly: true,
     isSimulation: true,
     onProgress,

@@ -97,6 +97,11 @@ export function FolderSettingsView({
             ? 'Configure your destination folder inside Chrome & Brave Downloads. These defaults update the live preview immediately and are bundled into your downloadable .zip extension.'
             : 'Tentukan folder tujuan di dalam direktori Unduhan Chrome & Brave. Konfigurasi ini langsung aktif di pratinjau dan tersimpan ke paket ekstensi .zip Anda.'}
         </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {isEn
+            ? 'Stash (single save) and Hoard (bulk archive) stay in the UI — your folders always stay cleanly organized as RustySquirrel / username / Posts, Reels, Stories, Highlights.'
+            : 'Stash (memungut satuan) dan Hoard (mengumpulkan massal) dipakai di antarmuka — folder Anda tetap rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights.'}
+        </p>
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -124,8 +129,8 @@ export function FolderSettingsView({
               }}
               placeholder={
                 isEn
-                  ? 'e.g. Rusty Squirrel or Archive/Rusty Squirrel'
-                  : 'Contoh: Rusty Squirrel atau Arsip/Rusty Squirrel'
+                  ? 'e.g. RustySquirrel or Archive/RustySquirrel'
+                  : 'Contoh: RustySquirrel atau Arsip/RustySquirrel'
               }
               aria-invalid={Boolean(validationError)}
               className="w-full h-11 px-4 rounded-2xl liquid-glass-control text-sm font-mono text-slate-950 dark:text-white focus-visible:outline-2 focus-visible:outline-[#E1306C]"
@@ -241,13 +246,13 @@ export function FolderSettingsView({
               <span>
                 <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
                   {isEn
-                    ? 'Group by media type (posts, story, highlight, reels, saved)'
-                    : 'Pisahkan jenis konten (postingan, story, highlight, reels, tersimpan)'}
+                    ? 'Group by Instagram category (Posts, Reels, Stories, Highlights)'
+                    : 'Pisahkan kategori Instagram (Posts, Reels, Stories, Highlights)'}
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
                   {isEn
-                    ? 'Helpful when bulk-archiving highlights, reels, and saved posts.'
-                    : 'Sangat membantu saat mengunduh massal highlight, reels, dan postingan tersimpan.'}
+                    ? 'Items hoarded from Saved automatically route into Posts or Reels—no redundant saved folder.'
+                    : 'Konten yang dikumpulkan dari Saved otomatis masuk ke Posts atau Reels—tanpa folder saved terpisah.'}
                 </span>
               </span>
             </label>
@@ -468,8 +473,8 @@ export function FolderSettingsView({
                 {isEn ? 'Batch / Carousel .zip Archive (1x Save As)' : 'Arsip .zip Batch / Carousel (1x Save As)'}
               </div>
               <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all">
-                Downloads/{(draft.baseFolder || 'Rusty Squirrel').trim()}/
-                {buildZipBundleFilename('saved', 'nadia.arsitektur', 5, '2026-12-11')}
+                Downloads/{(draft.baseFolder || 'RustySquirrel').trim()}/
+                {buildZipBundleFilename('saved', 'rusty.acorns', 5, '2026-12-11')}
               </div>
             </div>
           )}
@@ -479,7 +484,7 @@ export function FolderSettingsView({
               const previewPath = buildAutoSavePath(item, draft);
               const normalized = normalizeRelativeFolderParts(
                 previewPath,
-                (draft.baseFolder || 'Rusty Squirrel').trim()
+                (draft.baseFolder || 'RustySquirrel').trim()
               );
               const directRelative = [...normalized.dirs, normalized.filename].join('/');
               const renderedPath =

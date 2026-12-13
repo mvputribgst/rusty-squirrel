@@ -32,7 +32,11 @@ function loadInitialSettings(): FolderSettings {
     const rawV2 = localStorage.getItem(STORAGE_SETTINGS_KEY);
     if (rawV2) {
       const parsed = JSON.parse(rawV2) as Partial<FolderSettings>;
-      return { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
+      const merged = { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
+      if (merged.baseFolder === 'Rusty Squirrel') {
+        merged.baseFolder = DEFAULT_FOLDER_SETTINGS.baseFolder;
+      }
+      return merged;
     }
     const rawLegacy =
       localStorage.getItem('rusty_squirrel_folder_settings_v1') ??
@@ -40,7 +44,7 @@ function loadInitialSettings(): FolderSettings {
     if (!rawLegacy) return DEFAULT_FOLDER_SETTINGS;
     const parsed = JSON.parse(rawLegacy) as Partial<FolderSettings>;
     const merged = { ...DEFAULT_FOLDER_SETTINGS, ...parsed };
-    if (merged.baseFolder === 'Instagram_HD') {
+    if (merged.baseFolder === 'Instagram_HD' || merged.baseFolder === 'Rusty Squirrel') {
       merged.baseFolder = DEFAULT_FOLDER_SETTINGS.baseFolder;
     }
     if (merged.filenameTemplate === 'date_shortcode') {

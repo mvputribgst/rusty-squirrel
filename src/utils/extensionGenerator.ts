@@ -16,7 +16,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
 
   const defaultConfigJson = JSON.stringify(
     {
-      baseFolder: settings.baseFolder.trim() || 'Rusty Squirrel',
+      baseFolder: settings.baseFolder.trim() || 'RustySquirrel',
       groupByUsername: settings.groupByUsername,
       groupByCategory: settings.groupByCategory,
       groupHighlightSubfolder: settings.groupHighlightSubfolder,
@@ -26,8 +26,8 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       alwaysSelectHighestHd: settings.alwaysSelectHighestHd,
       skipVideoOnlyPosts: Boolean(settings.skipVideoOnlyPosts),
       defaultDarkMode: settings.defaultDarkMode,
-      defaultSavedLimit: 20,
-      defaultAutoUnsave: false,
+      defaultSavedLimit: 30,
+      defaultAutoUnsave: true,
       language: lang,
     },
     null,
@@ -38,12 +38,12 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
     {
       manifest_version: 3,
       name: isEn
-        ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
-        : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.8',
+        ? 'Rusty Squirrel — Local Instagram Media Stash & Hoard'
+        : 'Rusty Squirrel — Pungut & Kumpulkan Media Instagram Lokal',
+      version: '1.7.0',
       description: isEn
-        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
-        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
+        ? 'Stash single posts, Reels, and Story slides or Hoard entire Profiles, Highlights, and Saved Posts locally in highest native quality—with unified floating docks, live per-file progress, Direct Folder/.zip modes, and verified auto-unsave.'
+        : 'Stash (pungut satuan) atau Hoard (kumpulkan massal) foto, carousel, Reels, Story, Highlight, Profil, dan Postingan Tersimpan dalam kualitas asli tertinggi secara 100% lokal dengan dock seragam, progres per file langsung, dan auto-unsave terverifikasi.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -53,8 +53,8 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       action: {
         default_popup: 'popup.html',
         default_title: isEn
-          ? 'Rusty Squirrel — Save Instagram HD Locally'
-          : 'Rusty Squirrel — Simpan Media IG Lokal',
+          ? 'Rusty Squirrel — Stash & Hoard Instagram Media'
+          : 'Rusty Squirrel — Stash & Hoard Media Instagram',
         default_icon: {
           '16': 'icons/icon16.png',
           '48': 'icons/icon48.png',
@@ -375,22 +375,22 @@ pub fn build_relative_path(
         .collect();
 
     if parts.is_empty() {
-        parts.push("Rusty Squirrel".to_string());
+        parts.push("RustySquirrel".to_string());
     }
 
     if config.group_by_username {
         let user = sanitize_segment(username);
-        parts.push(if user.is_empty() { "akun_ig".into() } else { user });
+        parts.push(if user.is_empty() { "instagram_user".into() } else { user });
     }
 
     if config.group_by_category {
         let cat_folder = match category {
-            "post" => "postingan",
-            "story" => "story",
-            "highlight" => "highlight",
-            "reel" => "reels",
-            "saved" => "tersimpan",
-            other => other,
+            "post" | "posts" => "Posts",
+            "story" | "stories" => "Stories",
+            "highlight" | "highlights" => "Highlights",
+            "reel" | "reels" => "Reels",
+            "saved" => if format == "video" { "Reels" } else { "Posts" },
+            _ => "Posts",
         };
         parts.push(sanitize_segment(cat_folder));
     }
@@ -445,6 +445,10 @@ chrome.runtime.onInstalled.addListener(async () => {
   const existing = await chrome.storage.local.get('rustySquirrelConfig');
   if (!existing.rustySquirrelConfig) {
     await chrome.storage.local.set({ rustySquirrelConfig: DEFAULT_CONFIG });
+  } else if (existing.rustySquirrelConfig.baseFolder === 'Rusty Squirrel') {
+    await chrome.storage.local.set({
+      rustySquirrelConfig: { ...existing.rustySquirrelConfig, baseFolder: 'RustySquirrel' },
+    });
   }
 });
 
@@ -467,22 +471,24 @@ function sanitizeFolderSegment(input) {
     .slice(0, 64);
 }
 
+function resolveCategoryFolder(category, format) {
+  const cat = String(category || '').toLowerCase();
+  if (cat === 'reel' || cat === 'reels') return 'Reels';
+  if (cat === 'story' || cat === 'stories') return 'Stories';
+  if (cat === 'highlight' || cat === 'highlights') return 'Highlights';
+  if (cat === 'saved') return String(format || '').toLowerCase() === 'video' ? 'Reels' : 'Posts';
+  return 'Posts';
+}
+
 function buildPath(item, config) {
-  const categoryMap = {
-    post: 'postingan',
-    story: 'story',
-    highlight: 'highlight',
-    reel: 'reels',
-    saved: 'tersimpan',
-  };
-  const folders = String(config.baseFolder || 'Rusty Squirrel')
+  const folders = String(config.baseFolder || 'RustySquirrel')
     .split(/[\\\\/]/)
     .map(sanitizeFolderSegment)
     .filter(Boolean);
 
-  if (folders.length === 0) folders.push('Rusty Squirrel');
-  if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || 'akun_ig');
-  if (config.groupByCategory) folders.push(categoryMap[item.category] || 'media');
+  if (folders.length === 0) folders.push('RustySquirrel');
+  if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || 'instagram_user');
+  if (config.groupByCategory) folders.push(resolveCategoryFolder(item.category, item.format));
   if (item.category === 'highlight' && config.groupHighlightSubfolder && item.highlightName) {
     const cleanHl = sanitizeSegment(item.highlightName);
     if (cleanHl) folders.push(cleanHl);
@@ -866,11 +872,11 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
 
   const fetched = [];
   const results = [];
-  const baseFolders = String(config.baseFolder || 'Rusty Squirrel')
+  const baseFolders = String(config.baseFolder || 'RustySquirrel')
     .split(/[\\\\/]/)
     .map(sanitizeFolderSegment)
     .filter(Boolean);
-  const basePrefix = (baseFolders.length > 0 ? baseFolders : ['Rusty Squirrel']).join('/');
+  const basePrefix = (baseFolders.length > 0 ? baseFolders : ['RustySquirrel']).join('/');
 
   for (let i = 0; i < validItems.length; i++) {
     const item = validItems[i];
@@ -1457,169 +1463,199 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   const EXT_I18N = {
     id: {
-      postBtnTitle: 'Unduh HD dengan Rusty Squirrel',
+      stashBtn: 'Stash',
+      hoardBtn: 'Hoard',
+      postBtnTitle: 'Stash — pungut postingan ini dalam kualitas asli tertinggi',
+      storyStashTitle: 'Stash — pungut slide aktif saat ini',
+      storyHoardTitle: 'Hoard — kumpulkan semua slide di Story/Highlight ini',
+      reelStashTitle: 'Stash — pungut video Reels ini',
+      savedHoardTitle: 'Hoard — kumpulkan postingan tersimpan sesuai batas',
+      profileHoardTitle: 'Hoard — kumpulkan postingan dari @{user}',
+      dockModeSaved: 'Saved',
+      dockModeProfile: 'Profile',
+      dockModeStory: 'Story',
+      dockModeHighlight: 'Highlight',
+      dockModeReel: 'Reels',
       dragDockTitle: 'Tahan & geser posisi dock',
       loading: 'Memuat...',
-      loadingHd: 'Memuat HD...',
-      saved: 'Tersimpan',
-      savedCount: 'Tersimpan ({count})',
+      loadingHd: 'Memungut...',
+      saved: 'Stashed',
+      savedCount: 'Stashed ({count})',
       failed: 'Gagal',
       notFound: 'Tidak Ditemukan',
       loadFailed: 'Gagal Muat',
-      limitLabel: 'Jumlah',
-      limitTitle: '0 = unduh semua postingan tersimpan',
-      autoUnsave: 'Unsave otomatis',
-      downloadSaved: 'Unduh Tersimpan',
+      limitLabel: 'Batas',
+      limitTitle: '0 = kumpulkan semua postingan tersimpan',
+      autoUnsave: 'Auto-unsave',
+      downloadSaved: 'Hoard',
       stop: 'Hentikan',
-      stopping: 'Menghentikan proses setelah item saat ini...',
+      stopping: 'Menghentikan setelah item saat ini...',
       scanning: 'Memindai...',
-      downloading: 'Mengunduh...',
+      downloading: 'Mengumpulkan...',
       unsavingBtn: 'Meng-unsave...',
-      fetchingLimit: 'Memindai maksimal {max} postingan tersimpan...',
-      fetchingAll: 'Memindai seluruh postingan tersimpan...',
+      fetchingLimit: 'Rusty memindai maksimal {max} postingan tersimpan...',
+      fetchingAll: 'Rusty memindai seluruh postingan tersimpan...',
       noSavedFound: 'Tidak ada postingan tersimpan yang berhasil dimuat.',
-      downloadingVerify: 'Memulai unduh {files} file HD ({posts} post) + verifikasi sebelum unsave...',
-      downloadingFiles: 'Memulai unduh {files} file HD ({posts} post) ke folder Rusty Squirrel...',
-      processingPost: 'Memproses post {current}/{total}...',
-      processingDownloadOnly: 'Mengunduh post {current}/{total}...',
-      summaryWithUnsave: 'Akan diunduh: {targetPosts} post ({targetFiles} file) · Terunduh: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post) · Ter-unsave: {unsaved}/{targetPosts} post',
-      summaryDownloadOnly: 'Akan diunduh: {targetPosts} post ({targetFiles} file) · Terunduh: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post)',
+      downloadingVerify: 'Rusty mulai mengumpulkan {files} file ({posts} post) + verifikasi sebelum unsave...',
+      downloadingFiles: 'Rusty mulai mengumpulkan {files} file ({posts} post) ke folder RustySquirrel...',
+      processingPost: 'Mengumpulkan post {current}/{total}...',
+      processingDownloadOnly: 'Mengumpulkan post {current}/{total}...',
+      summaryWithUnsave: 'Target Hoard: {targetPosts} post ({targetFiles} file) · Terkumpul: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post) · Ter-unsave: {unsaved}/{targetPosts} post',
+      summaryDownloadOnly: 'Target Hoard: {targetPosts} post ({targetFiles} file) · Terkumpul: {doneFiles}/{targetFiles} file ({donePosts}/{targetPosts} post)',
       logShow: 'Lihat Log ({count})',
       logHide: 'Tutup Log ({count})',
       copyLog: 'Salin Log',
       copiedLog: 'Log Tersalin!',
       clearLog: 'Hapus',
-      downloadFailed: 'Gagal mengunduh: {error}',
+      downloadFailed: 'Gagal mengumpulkan: {error}',
       unknownError: 'kesalahan tidak diketahui',
-      unsavingStatus: '{count} file tersimpan. Meng-unsave {total} postingan...',
-      savedAndUnsaved: 'Selesai! {count} file diunduh & {unsaved}/{total} postingan berhasil di-unsave.',
-      savedPartialUnsave: 'Selesai: {count} file diunduh, {unsaved}/{total} di-unsave (HTTP {status}) — buka Log untuk detail.',
-      savedRateLimited: 'Dihentikan sementara: {count} file diunduh, {unsaved}/{total} di-unsave — Instagram membatasi permintaan (HTTP 429).',
-      savedDone: 'Selesai! {count} file HD berhasil diunduh.',
+      unsavingStatus: '{count} file terkumpul. Meng-unsave {total} postingan...',
+      savedAndUnsaved: 'Selesai! Rusty mengumpulkan {count} file & {unsaved}/{total} postingan berhasil di-unsave.',
+      savedPartialUnsave: 'Selesai: {count} file terkumpul, {unsaved}/{total} di-unsave (HTTP {status}) — buka Log untuk detail.',
+      savedRateLimited: 'Dijeda: {count} file terkumpul, {unsaved}/{total} di-unsave — Instagram membatasi permintaan (HTTP 429).',
+      savedDone: 'Selesai! Rusty berhasil mengumpulkan {count} file.',
       errorOccurred: 'Terjadi kendala: {error}',
-      downloadThisSlide: 'Unduh Slide Ini',
-      allSlides: 'Semua Slide',
-      downloadReelHd: 'Unduh Reel HD',
+      downloadThisSlide: 'Stash',
+      allSlides: 'Hoard',
+      downloadReelHd: 'Stash',
+      storyStashDone: 'Rusty berhasil memungut {count} slide.',
+      storyHoardDone: 'Rusty berhasil mengumpulkan {count} slide.',
+      reelStashDone: 'Rusty berhasil memungut video Reels ini.',
       pickFolder: 'Pilih Folder',
       changeFolderTitle: 'Klik untuk mengganti folder tujuan langsung',
-      folderSelected: 'Folder langsung siap: "{name}" — unduhan akan ditulis tanpa dialog Save As.',
+      folderSelected: 'Folder langsung siap: "{name}" — berkas ditulis tanpa dialog Save As.',
       folderCancelled: 'Pemilihan folder dibatalkan.',
       fsUnsupportedBrave: 'Brave menonaktifkan File System Access API secara bawaan. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU ganti ke mode Bundel 1 File .zip di Pengaturan.',
       fsUnsupported: 'Browser ini tidak mendukung Tulis Langsung ke Folder (showDirectoryPicker tidak tersedia). Gunakan mode Bundel 1 File .zip di Pengaturan.',
-      fsSystemFolderErr: 'Browser menolak folder sistem utama (mis. root Downloads). Pilih/buat subfolder di dalamnya, misalnya Downloads/Rusty Squirrel.',
+      fsSystemFolderErr: 'Browser menolak folder sistem utama (mis. root Downloads). Pilih/buat subfolder di dalamnya, misalnya Downloads/RustySquirrel.',
       fsGenericErr: 'Gagal memilih folder ({error}). Klik "Pilih Folder" lagi atau pakai mode Bundel 1 File .zip di Pengaturan.',
-      zipPacking: 'Mengemas {files} file HD menjadi 1 file .zip...',
+      zipPacking: 'Mengemas {files} file menjadi 1 arsip .zip...',
       zipDone: 'Arsip .zip selesai ({files} file).',
       zipSavedAndUnsaved: 'Selesai! {count} file dikemas ke .zip & {unsaved}/{total} postingan berhasil di-unsave.',
-      directSavedDone: 'Selesai! {count} file HD ditulis langsung ke folder "{folder}".',
+      directSavedDone: 'Selesai! Rusty mengumpulkan {count} file ke folder "{folder}".',
       directSavedAndUnsaved: 'Selesai! {count} file ditulis ke folder "{folder}" & {unsaved}/{total} postingan berhasil di-unsave.',
-      downloadProfile: 'Unduh Profil',
-      profileLimitTitle: '0 = unduh semua postingan di profil ini',
-      scrollingProfile: 'Menggulir profil @{user}... ({links} tautan)',
-      resolvingProfile: 'Memuat URL HD ({processed}/{total}) — {media} file...',
+      downloadProfile: 'Hoard',
+      profileLimitTitle: '0 = kumpulkan semua postingan di profil ini',
+      scrollingProfile: 'Rusty menelusuri profil @{user}... ({links} tautan)',
+      resolvingProfile: 'Menyiapkan media asli ({processed}/{total}) — {media} file...',
       noProfileFound: 'Tidak ada postingan yang ditemukan di profil ini.',
-      profileDone: 'Selesai! {count} file HD dari @{user} berhasil diunduh.',
-      profileDirectDone: 'Selesai! {count} file HD dari @{user} ditulis ke folder "{folder}".',
-      profileZipDone: 'Selesai! {count} file HD dari @{user} dikemas ke file .zip.',
-      profileStopped: 'Dihentikan: {count} file HD dari @{user} sudah diunduh.',
+      profileDone: 'Selesai! Rusty mengumpulkan {count} file dari @{user}.',
+      profileDirectDone: 'Selesai! Rusty mengumpulkan {count} file dari @{user} ke folder "{folder}".',
+      profileZipDone: 'Selesai! {count} file dari @{user} dikemas ke arsip .zip.',
+      profileStopped: 'Dihentikan: {count} file dari @{user} sudah terkumpul.',
       skipVideoOnly: 'Lewati video',
-      skipVideoOnlyTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh',
+      skipVideoOnlyTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap dikumpulkan',
       allSkippedVideoOnly: 'Semua {skipped} post adalah video murni — dilewati.',
       skippedVideoSuffix: ' (dilewati {skipped} video murni)',
       postQueued: 'Antre #{pos}',
-      postQueuedTitle: 'Dalam antrean unduh (posisi #{pos})',
-      postDownloading: 'Mengunduh...',
-      postDownloadingSlides: 'Unduh {done}/{total}',
-      postDownloaded: 'Terunduh',
-      postDownloadedTitle: 'Sudah terunduh · Klik untuk unduh ulang',
-      postFailedTitle: 'Unduhan gagal · Klik untuk coba lagi',
-      queueActiveOnly: 'Antrean Unduh: memproses 1 postingan...',
-      queueActiveWithWaiting: 'Antrean Unduh: 1 diproses · {waiting} menunggu',
-      queueDoneSummary: 'Selesai mengunduh {count} postingan dari antrean.',
-      queueCancelledSummary: 'Antrean dibatalkan ({count} selesai).',
+      postQueuedTitle: 'Dalam antrean pungut / Stash (posisi #{pos})',
+      postDownloading: 'Memungut...',
+      postDownloadingSlides: 'Pungut {done}/{total}',
+      postDownloaded: 'Stashed',
+      postDownloadedTitle: 'Sudah dipungut (Stashed) · Klik untuk pungut ulang',
+      postFailedTitle: 'Gagal memungut · Klik untuk coba lagi',
+      queueActiveOnly: 'Rusty sedang memungut 1 postingan...',
+      queueActiveWithWaiting: 'Rusty memungut 1 post · {waiting} antre',
+      queueDoneSummary: 'Rusty selesai memungut {count} postingan!',
+      queueCancelledSummary: 'Antrean dibatalkan ({count} selesai dipungut).',
       queueCancelBtn: 'Batal Antrean',
     },
     en: {
-      postBtnTitle: 'Download HD with Rusty Squirrel',
+      stashBtn: 'Stash',
+      hoardBtn: 'Hoard',
+      postBtnTitle: 'Stash — grab this post in highest native quality',
+      storyStashTitle: 'Stash — grab the current active slide',
+      storyHoardTitle: 'Hoard — collect all slides in this Story/Highlight',
+      reelStashTitle: 'Stash — grab this Reel video',
+      savedHoardTitle: 'Hoard — collect saved posts up to the limit',
+      profileHoardTitle: 'Hoard — collect posts from @{user}',
+      dockModeSaved: 'Saved',
+      dockModeProfile: 'Profile',
+      dockModeStory: 'Story',
+      dockModeHighlight: 'Highlight',
+      dockModeReel: 'Reels',
       dragDockTitle: 'Drag to reposition dock',
       loading: 'Loading...',
-      loadingHd: 'Loading HD...',
-      saved: 'Saved',
-      savedCount: 'Saved ({count})',
+      loadingHd: 'Stashing...',
+      saved: 'Stashed',
+      savedCount: 'Stashed ({count})',
       failed: 'Failed',
       notFound: 'Not Found',
       loadFailed: 'Load Failed',
       limitLabel: 'Limit',
-      limitTitle: '0 = download all saved posts',
+      limitTitle: '0 = hoard all saved posts',
       autoUnsave: 'Auto-unsave',
-      downloadSaved: 'Download Saved',
+      downloadSaved: 'Hoard',
       stop: 'Stop',
       stopping: 'Stopping after the current item...',
       scanning: 'Scanning...',
-      downloading: 'Downloading...',
+      downloading: 'Hoarding...',
       unsavingBtn: 'Unsaving...',
-      fetchingLimit: 'Scanning up to {max} saved posts...',
-      fetchingAll: 'Scanning all saved posts...',
+      fetchingLimit: 'Rusty is scanning up to {max} saved posts...',
+      fetchingAll: 'Rusty is scanning all saved posts...',
       noSavedFound: 'No saved posts could be loaded.',
-      downloadingVerify: 'Starting download of {files} HD files ({posts} posts) + verifying before unsave...',
-      downloadingFiles: 'Starting download of {files} HD files ({posts} posts) to Rusty Squirrel folder...',
-      processingPost: 'Processing post {current}/{total}...',
-      processingDownloadOnly: 'Downloading post {current}/{total}...',
-      summaryWithUnsave: 'Queued: {targetPosts} posts ({targetFiles} files) · Downloaded: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts) · Unsaved: {unsaved}/{targetPosts} posts',
-      summaryDownloadOnly: 'Queued: {targetPosts} posts ({targetFiles} files) · Downloaded: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts)',
+      downloadingVerify: 'Rusty is hoarding {files} files ({posts} posts) + verifying before unsave...',
+      downloadingFiles: 'Rusty is hoarding {files} files ({posts} posts) into RustySquirrel...',
+      processingPost: 'Hoarding post {current}/{total}...',
+      processingDownloadOnly: 'Hoarding post {current}/{total}...',
+      summaryWithUnsave: 'Hoard queue: {targetPosts} posts ({targetFiles} files) · Collected: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts) · Unsaved: {unsaved}/{targetPosts} posts',
+      summaryDownloadOnly: 'Hoard queue: {targetPosts} posts ({targetFiles} files) · Collected: {doneFiles}/{targetFiles} files ({donePosts}/{targetPosts} posts)',
       logShow: 'Show Log ({count})',
       logHide: 'Hide Log ({count})',
       copyLog: 'Copy Log',
       copiedLog: 'Log Copied!',
       clearLog: 'Clear',
-      downloadFailed: 'Download failed: {error}',
+      downloadFailed: 'Hoard failed: {error}',
       unknownError: 'unknown error',
-      unsavingStatus: '{count} files saved. Unsaving {total} posts...',
-      savedAndUnsaved: 'Done! {count} files downloaded & {unsaved}/{total} posts unsaved.',
-      savedPartialUnsave: 'Finished: {count} files downloaded, {unsaved}/{total} unsaved (HTTP {status}) — open Log for details.',
-      savedRateLimited: 'Paused: {count} files downloaded, {unsaved}/{total} unsaved — Instagram rate-limited unsave (HTTP 429).',
-      savedDone: 'Done! {count} HD files downloaded.',
+      unsavingStatus: '{count} files hoarded. Unsaving {total} posts...',
+      savedAndUnsaved: 'Done! Rusty hoarded {count} files & unsaved {unsaved}/{total} posts.',
+      savedPartialUnsave: 'Finished: {count} files hoarded, {unsaved}/{total} unsaved (HTTP {status}) — open Log for details.',
+      savedRateLimited: 'Paused: {count} files hoarded, {unsaved}/{total} unsaved — Instagram rate-limited unsave (HTTP 429).',
+      savedDone: 'Done! Rusty hoarded {count} files.',
       errorOccurred: 'Something went wrong: {error}',
-      downloadThisSlide: 'Download This Slide',
-      allSlides: 'All Slides',
-      downloadReelHd: 'Download HD Reel',
+      downloadThisSlide: 'Stash',
+      allSlides: 'Hoard',
+      downloadReelHd: 'Stash',
+      storyStashDone: 'Rusty stashed {count} slide.',
+      storyHoardDone: 'Rusty hoarded {count} slides.',
+      reelStashDone: 'Rusty stashed this Reel.',
       pickFolder: 'Pick Folder',
       changeFolderTitle: 'Click to change direct target folder',
-      folderSelected: 'Direct folder ready: "{name}" — files will save with zero Save As dialogs.',
+      folderSelected: 'Direct folder ready: "{name}" — files write directly with zero Save As dialogs.',
       folderCancelled: 'Folder selection cancelled.',
       fsUnsupportedBrave: 'Brave disables the File System Access API by default. Open brave://flags/#file-system-access-api -> Enabled -> Relaunch, OR switch to Single .zip Bundle mode in Settings.',
       fsUnsupported: 'This browser does not support Direct Folder write (showDirectoryPicker unavailable). Switch to Single .zip Bundle mode in Settings.',
-      fsSystemFolderErr: 'Browser blocked selecting a protected root folder (e.g. Downloads root). Pick or create a subfolder inside it, like Downloads/Rusty Squirrel.',
+      fsSystemFolderErr: 'Browser blocked selecting a protected root folder (e.g. Downloads root). Pick or create a subfolder inside it, like Downloads/RustySquirrel.',
       fsGenericErr: 'Could not open folder picker ({error}). Click "Pick Folder" again or use Single .zip Bundle mode in Settings.',
-      zipPacking: 'Packing {files} HD files into a single .zip archive...',
+      zipPacking: 'Packing {files} files into a single .zip archive...',
       zipDone: '.zip archive ready ({files} files).',
       zipSavedAndUnsaved: 'Done! {count} files bundled into .zip & {unsaved}/{total} posts unsaved.',
-      directSavedDone: 'Done! {count} HD files written directly to "{folder}".',
+      directSavedDone: 'Done! Rusty hoarded {count} files directly into "{folder}".',
       directSavedAndUnsaved: 'Done! {count} files written to "{folder}" & {unsaved}/{total} posts unsaved.',
-      downloadProfile: 'Download Profile',
-      profileLimitTitle: '0 = download all posts on this profile',
-      scrollingProfile: 'Scrolling @{user}... ({links} links)',
-      resolvingProfile: 'Resolving HD URLs ({processed}/{total}) — {media} files...',
+      downloadProfile: 'Hoard',
+      profileLimitTitle: '0 = hoard all posts on this profile',
+      scrollingProfile: 'Rusty is scanning @{user}... ({links} links)',
+      resolvingProfile: 'Resolving native media ({processed}/{total}) — {media} files...',
       noProfileFound: 'No posts found on this profile.',
-      profileDone: 'Done! {count} HD files from @{user} downloaded.',
-      profileDirectDone: 'Done! {count} HD files from @{user} written to "{folder}".',
-      profileZipDone: 'Done! {count} HD files from @{user} bundled into .zip.',
-      profileStopped: 'Stopped: {count} HD files from @{user} downloaded.',
+      profileDone: 'Done! Rusty hoarded {count} files from @{user}.',
+      profileDirectDone: 'Done! Rusty hoarded {count} files from @{user} into "{folder}".',
+      profileZipDone: 'Done! {count} files from @{user} bundled into .zip.',
+      profileStopped: 'Stopped: {count} files from @{user} hoarded.',
       skipVideoOnly: 'Skip videos',
-      skipVideoOnlyTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded',
+      skipVideoOnlyTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still hoarded',
       allSkippedVideoOnly: 'All {skipped} posts are video-only — skipped.',
       skippedVideoSuffix: ' ({skipped} video-only skipped)',
       postQueued: 'Queue #{pos}',
-      postQueuedTitle: 'Queued for download (position #{pos})',
-      postDownloading: 'Downloading...',
-      postDownloadingSlides: 'Saving {done}/{total}',
-      postDownloaded: 'Downloaded',
-      postDownloadedTitle: 'Already downloaded · Click to re-download',
-      postFailedTitle: 'Download failed · Click to retry',
-      queueActiveOnly: 'Download Queue: saving 1 post...',
-      queueActiveWithWaiting: 'Download Queue: 1 active · {waiting} waiting',
-      queueDoneSummary: 'Finished downloading {count} queued post(s).',
-      queueCancelledSummary: 'Queue cancelled ({count} finished).',
+      postQueuedTitle: 'Queued to Stash (position #{pos})',
+      postDownloading: 'Stashing...',
+      postDownloadingSlides: 'Stash {done}/{total}',
+      postDownloaded: 'Stashed',
+      postDownloadedTitle: 'Already stashed · Click to stash again',
+      postFailedTitle: 'Stash failed · Click to retry',
+      queueActiveOnly: 'Rusty is stashing 1 post...',
+      queueActiveWithWaiting: 'Rusty is stashing 1 post · {waiting} queued',
+      queueDoneSummary: 'Rusty stashed {count} queued post(s)!',
+      queueCancelledSummary: 'Queue cancelled ({count} stashed).',
       queueCancelBtn: 'Cancel Queue',
     },
   };
@@ -1695,21 +1731,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .slice(0, 64);
   }
 
+  function resolveLocalCategoryFolder(category, format) {
+    const cat = String(category || '').toLowerCase();
+    if (cat === 'reel' || cat === 'reels') return 'Reels';
+    if (cat === 'story' || cat === 'stories') return 'Stories';
+    if (cat === 'highlight' || cat === 'highlights') return 'Highlights';
+    if (cat === 'saved') return String(format || '').toLowerCase() === 'video' ? 'Reels' : 'Posts';
+    return 'Posts';
+  }
+
   function buildRelativePathForConfig(item, cfg) {
-    const categoryMap = {
-      post: 'postingan',
-      story: 'story',
-      highlight: 'highlight',
-      reel: 'reels',
-      saved: 'tersimpan',
-    };
-    const folders = String(cfg.baseFolder || 'Rusty Squirrel')
+    const folders = String(cfg.baseFolder || 'RustySquirrel')
       .split(/[\\\\/]/)
       .map(sanitizeLocalFolderSegment)
       .filter(Boolean);
-    if (folders.length === 0) folders.push('Rusty Squirrel');
-    if (cfg.groupByUsername) folders.push(sanitizeLocalSegment(item.username) || 'akun_ig');
-    if (cfg.groupByCategory) folders.push(categoryMap[item.category] || 'media');
+    if (folders.length === 0) folders.push('RustySquirrel');
+    if (cfg.groupByUsername) folders.push(sanitizeLocalSegment(item.username) || 'instagram_user');
+    if (cfg.groupByCategory) folders.push(resolveLocalCategoryFolder(item.category, item.format));
     if (item.category === 'highlight' && cfg.groupHighlightSubfolder && item.highlightName) {
       const cleanHl = sanitizeLocalSegment(item.highlightName);
       if (cleanHl) folders.push(cleanHl);
@@ -2597,7 +2635,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         for (const entry of batch) {
           if (postCount >= limit || stopScrollRequested) break;
           const rawMedia = entry?.media || entry;
-          const normalized = normalizeIgMediaPayload(rawMedia, 'saved');
+          // Keep real Instagram content category ('post' or 'reel'), never a separate 'saved' folder
+          const normalized = normalizeIgMediaPayload(rawMedia, null);
           if (normalized.length > 0) {
             collectedMedia.push(...normalized);
             postCount++;
@@ -2629,7 +2668,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     // Cadangan DOM auto-scroll bila endpoint feed/saved/posts dibatasi
-    return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, 'saved');
+    return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, null);
   }
 
   function groupItemsByParentPost(items) {
@@ -3825,8 +3864,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
-    // Idle state
-    btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
+    // Idle state — clean single-word 'Stash' brand button (always highest native quality)
+    btn.innerHTML = \`\${createDownloadSvg()}<span>\${t('stashBtn')}</span>\`;
     btn.title = t('postBtnTitle');
     btn.style.cursor = 'pointer';
     if (hovered) {
@@ -4424,14 +4463,124 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     applyDockPosition(dock, mode);
     dock.appendChild(createDragHandle(dock, mode));
 
-    const makeDockBtn = (text, primary) => {
+    const isHighlightPage = mode === 'story' && window.location.pathname.includes('/stories/highlights/');
+    const modeLabelText =
+      mode === 'saved'
+        ? t('dockModeSaved')
+        : mode === 'profile'
+          ? t('dockModeProfile')
+          : mode === 'story'
+            ? isHighlightPage
+              ? t('dockModeHighlight')
+              : t('dockModeStory')
+            : t('dockModeReel');
+
+    const dockBrand = document.createElement('div');
+    dockBrand.dataset.rustyDockHeader = '1';
+    dockBrand.style.cssText =
+      'display:inline-flex;align-items:center;gap:6px;padding-right:8px;margin-right:2px;border-right:1px solid rgba(255,255,255,0.14);white-space:nowrap;user-select:none;flex-shrink:0;';
+    const brandIconUrl = (() => {
+      try {
+        return chrome.runtime?.getURL?.('icons/icon48.png') || '';
+      } catch {
+        return '';
+      }
+    })();
+    if (brandIconUrl) {
+      const iconImg = document.createElement('img');
+      iconImg.src = brandIconUrl;
+      iconImg.alt = 'Rusty';
+      iconImg.width = 16;
+      iconImg.height = 16;
+      iconImg.style.cssText = 'width:16px;height:16px;border-radius:4px;display:block;flex-shrink:0;';
+      dockBrand.appendChild(iconImg);
+    }
+    const brandMeta = document.createElement('span');
+    brandMeta.style.cssText = 'font-size:11px;font-weight:600;color:#cbd5e1;letter-spacing:0.01em;';
+    brandMeta.textContent = \`Rusty · \${modeLabelText}\`;
+    dockBrand.appendChild(brandMeta);
+    dock.appendChild(dockBrand);
+
+    const makeDockBtn = (text, primary, tooltip = '') => {
       const b = document.createElement('button');
       b.type = 'button';
       b.innerHTML = \`\${createDownloadSvg()}<span>\${text}</span>\`;
+      if (tooltip) b.title = tooltip;
       b.style.cssText = primary
         ? 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;'
         : 'display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;';
       return b;
+    };
+
+    const createDirectFolderDockBtn = (onFolderStatus) => {
+      if (dlMode !== 'direct_folder') return null;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.title = t('changeFolderTitle');
+      btn.style.cssText =
+        'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;';
+      const renderLabel = (name) => {
+        btn.textContent = name ? \`📁 \${name}\` : \`📁 \${t('pickFolder')}\`;
+      };
+      renderLabel(activeDirectFolderName);
+      loadSavedDirHandle().then((h) => {
+        if (h?.name) renderLabel(h.name);
+      });
+      btn.addEventListener('click', async () => {
+        const picked = await ensureDirectFolderHandle(true);
+        if (picked.ok && picked.handle?.name) {
+          renderLabel(picked.handle.name);
+          addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
+          onFolderStatus?.(t('folderSelected', { name: picked.handle.name }));
+        } else {
+          addDiagLog(
+            'FS',
+            \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
+          );
+          onFolderStatus?.(describeDirectFolderFailure(picked));
+        }
+      });
+      return btn;
+    };
+
+    const createCompactFileProgress = (allowedSources) => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+      const label = document.createElement('div');
+      label.style.cssText =
+        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      const track = document.createElement('div');
+      track.style.cssText =
+        'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
+      const fill = document.createElement('div');
+      fill.style.cssText =
+        'width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,#e1306c,#f56040);transition:width .16s ease;';
+      track.appendChild(fill);
+      wrap.appendChild(label);
+      wrap.appendChild(track);
+
+      const update = (ev) => {
+        if (!ev) {
+          wrap.style.display = 'none';
+          fill.style.width = '0%';
+          label.textContent = '';
+          return;
+        }
+        if (!allowedSources.includes(ev.source)) return;
+        wrap.style.display = 'flex';
+        label.textContent = formatLiveFileProgressLabel(ev);
+        const pct = computeFileProgressPercent(ev.bytesReceived, ev.totalBytes);
+        if (ev.phase === 'complete') {
+          fill.style.width = '100%';
+        } else if (pct !== null) {
+          fill.style.width = \`\${pct}%\`;
+        } else {
+          const fallbackPct = Math.min(95, Math.round((Math.max(1, ev.fileIndex || 1) / Math.max(1, ev.totalFiles || 1)) * 100));
+          fill.style.width = \`\${fallbackPct}%\`;
+        }
+      };
+      return { wrap, update };
     };
 
     if (mode === 'saved') {
@@ -4439,14 +4588,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       limitLabel.style.cssText =
         'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
       limitLabel.innerHTML =
-        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="20" title="\${t('limitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('limitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
       const unsaveLabel = document.createElement('label');
       unsaveLabel.style.cssText =
         'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
       unsaveLabel.innerHTML =
-        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
+        \`<input type="checkbox" checked style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
       const unsaveCheck = unsaveLabel.querySelector('input');
 
       const skipVideoLabel = document.createElement('label');
@@ -4472,38 +4621,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      const startBtn = makeDockBtn(t('downloadSaved'), true);
+      const startBtn = makeDockBtn(t('downloadSaved'), true, t('savedHoardTitle'));
       const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
       let folderBtn = null;
       if (dlMode === 'direct_folder') {
-        folderBtn = document.createElement('button');
-        folderBtn.type = 'button';
-        folderBtn.title = t('changeFolderTitle');
-        folderBtn.style.cssText =
-          'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;';
-        const renderFolderBtnLabel = (name) => {
-          folderBtn.textContent = name ? \`📁 \${name}\` : \`📁 \${t('pickFolder')}\`;
-        };
-        renderFolderBtnLabel(activeDirectFolderName);
-        loadSavedDirHandle().then((h) => {
-          if (h?.name) renderFolderBtnLabel(h.name);
-        });
-        folderBtn.addEventListener('click', async () => {
-          const picked = await ensureDirectFolderHandle(true);
-          if (picked.ok && picked.handle?.name) {
-            renderFolderBtnLabel(picked.handle.name);
-            addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
-            setStatus(t('folderSelected', { name: picked.handle.name }), false);
-          } else {
-            addDiagLog(
-              'FS',
-              \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
-            );
-            setStatus(describeDirectFolderFailure(picked), false);
-          }
-        });
+        folderBtn = createDirectFolderDockBtn((msg) => setStatus(msg, false));
       }
 
       const summaryBar = document.createElement('div');
@@ -4731,7 +4855,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.8 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.7.0 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -5085,7 +5209,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       limitLabel.style.cssText =
         'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
       limitLabel.innerHTML =
-        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="20" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
       const skipVideoLabel = document.createElement('label');
@@ -5108,8 +5232,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
 
-      const startBtn = makeDockBtn(t('downloadProfile'), true);
-      startBtn.title = \`@\${profileUser}\`;
+      const startBtn = makeDockBtn(t('downloadProfile'), true, t('profileHoardTitle', { user: profileUser }));
       const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
@@ -5344,7 +5467,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.8 scope=profile(@\${profileUser}) mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
+          \`v1.7.0 scope=profile(@\${profileUser}) mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
         );
         setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
 
@@ -5537,13 +5660,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       dock.appendChild(statusRow);
       dock.appendChild(logBox);
     } else if (mode === 'story') {
-      const singleBtn = makeDockBtn(t('downloadThisSlide'), true);
-      const allBtn = makeDockBtn(t('allSlides'), false);
+      const singleBtn = makeDockBtn(t('downloadThisSlide'), true, t('storyStashTitle'));
+      const allBtn = makeDockBtn(t('allSlides'), false, t('storyHoardTitle'));
+      const storyProgress = createCompactFileProgress(['story', 'highlight']);
+      onLiveFileProgress = storyProgress.update;
+
+      const storyStatusNote = document.createElement('div');
+      storyStatusNote.style.cssText =
+        'width:100%;display:none;font-size:11px;color:#cbd5e1;line-height:1.35;padding:2px 4px 0;';
+      let storyStatusTimer = null;
+      const setStoryNote = (msg, autoHideMs = 3200) => {
+        if (storyStatusTimer) clearTimeout(storyStatusTimer);
+        if (!msg) {
+          storyStatusNote.style.display = 'none';
+          storyStatusNote.textContent = '';
+          return;
+        }
+        storyStatusNote.style.display = 'block';
+        storyStatusNote.textContent = msg;
+        if (autoHideMs > 0) {
+          storyStatusTimer = setTimeout(() => {
+            storyStatusNote.style.display = 'none';
+          }, autoHideMs);
+        }
+      };
+
+      const storyFolderBtn = createDirectFolderDockBtn((msg) => setStoryNote(msg, 3600));
 
       const triggerStoryDownload = async (button, downloadAll) => {
         const span = button.querySelector('span');
         const originalKey = downloadAll ? 'allSlides' : 'downloadThisSlide';
-        if (span) span.textContent = t('loadingHd');
+        if (span) span.textContent = downloadAll ? t('downloading') : t('loadingHd');
+        singleBtn.disabled = true;
+        allBtn.disabled = true;
         try {
           let directHandle = null;
           if (activeConfig.downloadMode === 'direct_folder') {
@@ -5569,23 +5718,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (toDownload.length > 0) {
             const src = target?.kind === 'highlight' ? 'highlight' : 'story';
             if (directHandle) {
-              const wr = await writeItemsToDirectFolder(directHandle, toDownload, src);
-              if (span) {
-                span.textContent = wr.succeededCount > 0 ? t('savedCount', { count: wr.succeededCount }) : t('loadFailed');
+              const wr = await writeItemsToDirectFolder(directHandle, toDownload, src, null, {
+                fileOffset: 0,
+                batchTotalFiles: toDownload.length,
+              });
+              const okCount = wr?.succeededCount || 0;
+              if (span) span.textContent = okCount > 0 ? t('savedCount', { count: okCount }) : t('loadFailed');
+              if (okCount > 0) {
+                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }));
               }
             } else {
-              chrome.runtime.sendMessage({
-                type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                items: toDownload,
-                options: { source: src },
+              const effectiveMode = activeConfig.downloadMode || 'browser';
+              const res = await sendBatchDownloadAndVerify(toDownload, {
+                verifyCompletion: false,
+                trackProgress: true,
+                source: src,
+                downloadMode: effectiveMode,
+                forceZip: effectiveMode === 'zip_bundle' && toDownload.length > 1,
               });
-              if (span) span.textContent = t('savedCount', { count: toDownload.length });
+              const okCount = res?.ok ? res.succeededCount || toDownload.length : 0;
+              if (span) span.textContent = okCount > 0 ? t('savedCount', { count: okCount }) : t('loadFailed');
+              if (okCount > 0) {
+                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }));
+              }
             }
           } else if (span) {
             span.textContent = t('notFound');
           }
         } catch {
           if (span) span.textContent = t('loadFailed');
+        } finally {
+          storyProgress.update(null);
+          singleBtn.disabled = false;
+          allBtn.disabled = false;
         }
         setTimeout(() => {
           if (span) span.textContent = t(originalKey);
@@ -5594,13 +5759,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       singleBtn.addEventListener('click', () => triggerStoryDownload(singleBtn, false));
       allBtn.addEventListener('click', () => triggerStoryDownload(allBtn, true));
+      if (storyFolderBtn) dock.appendChild(storyFolderBtn);
       dock.appendChild(singleBtn);
       dock.appendChild(allBtn);
+      dock.appendChild(storyProgress.wrap);
+      dock.appendChild(storyStatusNote);
     } else {
-      const reelBtn = makeDockBtn(t('downloadReelHd'), true);
+      const reelBtn = makeDockBtn(t('downloadReelHd'), true, t('reelStashTitle'));
+      const reelProgress = createCompactFileProgress(['reel']);
+      onLiveFileProgress = reelProgress.update;
+
+      const reelStatusNote = document.createElement('div');
+      reelStatusNote.style.cssText =
+        'width:100%;display:none;font-size:11px;color:#cbd5e1;line-height:1.35;padding:2px 4px 0;';
+      let reelStatusTimer = null;
+      const setReelNote = (msg, autoHideMs = 3200) => {
+        if (reelStatusTimer) clearTimeout(reelStatusTimer);
+        if (!msg) {
+          reelStatusNote.style.display = 'none';
+          reelStatusNote.textContent = '';
+          return;
+        }
+        reelStatusNote.style.display = 'block';
+        reelStatusNote.textContent = msg;
+        if (autoHideMs > 0) {
+          reelStatusTimer = setTimeout(() => {
+            reelStatusNote.style.display = 'none';
+          }, autoHideMs);
+        }
+      };
+
+      const reelFolderBtn = createDirectFolderDockBtn((msg) => setReelNote(msg, 3600));
+
       reelBtn.addEventListener('click', async () => {
         const span = reelBtn.querySelector('span');
         if (span) span.textContent = t('loadingHd');
+        reelBtn.disabled = true;
         try {
           let directHandle = null;
           if (activeConfig.downloadMode === 'direct_folder') {
@@ -5615,27 +5809,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const items = await fetchActiveReelItems();
           if (items.length > 0) {
             if (directHandle) {
-              const wr = await writeItemsToDirectFolder(directHandle, items, 'reel');
-              if (span) span.textContent = wr.succeededCount > 0 ? t('saved') : t('loadFailed');
-            } else {
-              chrome.runtime.sendMessage({
-                type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                items,
-                options: { source: 'reel' },
+              const wr = await writeItemsToDirectFolder(directHandle, items, 'reel', null, {
+                fileOffset: 0,
+                batchTotalFiles: items.length,
               });
-              if (span) span.textContent = t('saved');
+              if (span) span.textContent = wr.succeededCount > 0 ? t('saved') : t('loadFailed');
+              if (wr.succeededCount > 0) setReelNote(t('reelStashDone'));
+            } else {
+              const effectiveMode = activeConfig.downloadMode || 'browser';
+              const res = await sendBatchDownloadAndVerify(items, {
+                verifyCompletion: false,
+                trackProgress: true,
+                source: 'reel',
+                downloadMode: effectiveMode,
+              });
+              if (span) span.textContent = res?.ok ? t('saved') : t('loadFailed');
+              if (res?.ok) setReelNote(t('reelStashDone'));
             }
           } else if (span) {
             span.textContent = t('loadFailed');
           }
         } catch {
           if (span) span.textContent = t('loadFailed');
+        } finally {
+          reelProgress.update(null);
+          reelBtn.disabled = false;
         }
         setTimeout(() => {
           if (span) span.textContent = t('downloadReelHd');
         }, 2200);
       });
+      if (reelFolderBtn) dock.appendChild(reelFolderBtn);
       dock.appendChild(reelBtn);
+      dock.appendChild(reelProgress.wrap);
+      dock.appendChild(reelStatusNote);
     }
 
     document.body.appendChild(dock);
@@ -5735,6 +5942,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         <button id="themeToggle" type="button" class="icon-btn" aria-label="${isEn ? 'Toggle theme' : 'Ubah tema'}">${isEn ? 'Theme' : 'Tema'}</button>
       </div>
     </header>
+    <div id="brandHint" class="brand-hint">${isEn ? 'Stash = single save · Hoard = bulk archive · Folders stay sorted by username & Instagram type' : 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Folder rapi per username & kategori'}</div>
     <main class="content">
       <div class="toolbar">
         <button id="scanBtn" type="button" class="btn-primary">${isEn ? 'Scan This Page' : 'Pindai Halaman Ini'}</button>
@@ -5742,24 +5950,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       </div>
       <div class="options-bar">
         <label class="opt-field">
-          <span id="limitLabelText">${isEn ? 'Post limit' : 'Batas post'}</span>
-          <input id="limitInput" type="number" min="0" max="500" value="20" title="${isEn ? '0 = download all' : '0 = unduh semua'}" />
+          <span id="limitLabelText">${isEn ? 'Hoard limit' : 'Batas Hoard'}</span>
+          <input id="limitInput" type="number" min="0" max="500" value="30" title="${isEn ? '0 = hoard all' : '0 = kumpulkan semua'}" />
         </label>
         <label id="skipVideoWrap" class="opt-check" title="${isEn ? 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded' : 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh'}">
           <input id="skipVideoToggle" type="checkbox" />
           <span id="skipVideoLabelText">${isEn ? 'Skip video-only' : 'Lewati video murni'}</span>
         </label>
         <label id="unsaveWrap" class="opt-check hidden">
-          <input id="unsaveToggle" type="checkbox" />
-          <span id="unsaveLabelText">${isEn ? 'Auto-unsave after download' : 'Unsave setelah diunduh'}</span>
+          <input id="unsaveToggle" type="checkbox" checked />
+          <span id="unsaveLabelText">${isEn ? 'Auto-unsave after hoard' : 'Unsave setelah dikumpulkan'}</span>
         </label>
       </div>
       <div class="subbar">
         <button id="selectAllBtn" type="button" class="link-btn">${isEn ? 'Select All' : 'Pilih Semua'}</button>
         <button id="stopScrollBtn" type="button" class="link-btn hidden">${isEn ? 'Stop' : 'Hentikan'}</button>
-        <button id="downloadSelectedBtn" type="button" class="btn-primary compact" disabled>${isEn ? 'Download (0)' : 'Unduh (0)'}</button>
+        <button id="downloadSelectedBtn" type="button" class="btn-primary compact" disabled>Hoard (0)</button>
       </div>
-      <div id="statusText" class="status">${isEn ? 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan.' : 'Buka postingan, story, highlight, reels, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.'}</div>
+      <div id="statusText" class="status">${isEn ? 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan to hoard.' : 'Buka postingan, story, highlight, reels, profil, atau Tersimpan (/saved/all-posts/), lalu pindai untuk mulai mengumpulkan.'}</div>
       <div id="mediaGrid" class="grid"></div>
     </main>
     <script type="module" src="popup.js"></script>
@@ -5821,7 +6029,15 @@ body {
   gap: 6px;
   flex-shrink: 0;
 }
-.content { padding: 14px 16px; }
+.brand-hint {
+  padding: 6px 14px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.content { padding: 12px 16px 14px; }
 .toolbar, .subbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .subbar { justify-content: space-between; }
 .options-bar {
@@ -5945,92 +6161,95 @@ const skipVideoWrap = document.getElementById('skipVideoWrap');
 const skipVideoToggle = document.getElementById('skipVideoToggle');
 const skipVideoLabelText = document.getElementById('skipVideoLabelText');
 const statusText = document.getElementById('statusText');
+const brandHint = document.getElementById('brandHint');
 const mediaGrid = document.getElementById('mediaGrid');
 
 const POPUP_I18N = {
   id: {
+    brandHint: 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Folder rapi per username & kategori',
     options: 'Pengaturan',
     optionsTitle: 'Buka halaman pengaturan ekstensi',
     theme: 'Tema',
     themeAria: 'Ubah tema',
     scan: 'Pindai Halaman Ini',
     autoScroll: 'Auto-Scroll Profil',
-    limitLabel: 'Batas post',
-    limitTitle: '0 = unduh semua',
-    unsaveLabel: 'Unsave setelah diunduh',
+    limitLabel: 'Batas Hoard',
+    limitTitle: '0 = kumpulkan semua',
+    unsaveLabel: 'Unsave setelah dikumpulkan',
     skipVideoLabel: 'Lewati video murni',
     skipVideoTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh',
     allSkippedVideoOnly: 'Semua {skipped} post terpilih adalah video murni — dilewati.',
     skippedVideoSuffix: ' (dilewati {skipped} video murni)',
     selectAll: 'Pilih Semua',
     stop: 'Hentikan',
-    downloadCount: 'Unduh ({count})',
-    idleStatus: 'Buka postingan, story, highlight, reels, profil, atau halaman Postingan Tersimpan (/saved/all-posts/), lalu pindai.',
+    downloadCount: 'Hoard ({count})',
+    idleStatus: 'Buka postingan, story, highlight, reels, profil, atau Tersimpan (/saved/all-posts/), lalu pindai untuk mulai mengumpulkan.',
     openIgFirst: 'Buka halaman instagram.com terlebih dahulu.',
-    scanning: 'Memindai media HD dari sesi login aktif...',
+    scanning: 'Rusty sedang memindai media kualitas asli dari sesi aktif...',
     reloadTab: 'Muat ulang tab Instagram Anda lalu coba pindai lagi.',
-    foundItems: 'Ditemukan {count} file HD dari @{username}.',
-    startAutoScroll: 'Memulai auto-scroll profil / tab Reels (anti rate-limit)...',
+    foundItems: 'Ditemukan {count} file dari @{username} — siap dikumpulkan.',
+    startAutoScroll: 'Rusty mulai menggulir profil / tab Reels (anti rate-limit)...',
     autoScrollFailed: 'Gagal memindai profil. Pastikan Anda berada di halaman profil Instagram.',
-    autoScrollDone: 'Selesai! {count} file HD siap dipilih dari @{username}.',
-    progressSaved: 'Memindai Postingan Tersimpan: {posts}{limit} postingan ({media} file HD)...',
+    autoScrollDone: 'Selesai! {count} file siap dipilih untuk dikumpulkan dari @{username}.',
+    progressSaved: 'Memindai Tersimpan: {posts}{limit} postingan ({media} file)...',
     progressScroll: 'Menggulir profil otomatis... {links} tautan terkumpul.',
-    progressResolve: 'Mengambil URL HD ({processed}/{total}) — {media} media ditemukan...',
+    progressResolve: 'Mengambil URL kualitas asli ({processed}/{total}) — {media} media ditemukan...',
     progressUnsave: 'Meng-unsave otomatis ({processed}/{total}) — {unsaved} berhasil...',
-    downloadingVerify: 'Mengunduh {count} file HD & memverifikasi selesai sebelum unsave...',
-    downloadingBatch: 'Mengunduh {count} file HD berjeda aman ke folder Rusty Squirrel...',
-    zipPacking: 'Mengemas {count} file HD menjadi 1 arsip .zip...',
-    directWriting: 'Menyimpan {count} file HD langsung ke folder pilihan...',
-    downloadFailed: 'Gagal mengunduh: {error}',
+    downloadingVerify: 'Rusty sedang mengumpulkan {count} file & memverifikasi selesai sebelum unsave...',
+    downloadingBatch: 'Rusty sedang mengumpulkan {count} file berjeda aman ke folder RustySquirrel...',
+    zipPacking: 'Rusty sedang mengemas {count} file ke 1 arsip .zip...',
+    directWriting: 'Rusty sedang mengumpulkan {count} file langsung ke folder pilihan...',
+    downloadFailed: 'Gagal mengumpulkan: {error}',
     unknownError: 'kesalahan tidak diketahui',
-    unsavingPosts: '{count} file terunduh. Meng-unsave {total} postingan...',
-    doneWithUnsave: 'Selesai! {count} file HD diunduh & {unsaved}/{total} postingan di-unsave.',
-    unsaveFailed: '{count} file terunduh, tetapi unsave otomatis gagal. Pastikan tab Instagram masih terbuka.',
-    doneSimple: 'Berhasil mengunduh {count} file HD ke folder otomatis.',
-    doneZip: 'Berhasil mengemas {count} file HD ke {zips} arsip .zip.',
-    doneDirect: 'Berhasil menyimpan {count} file HD langsung ke folder "{folder}".',
+    unsavingPosts: '{count} file berhasil dikumpulkan. Meng-unsave {total} postingan...',
+    doneWithUnsave: 'Selesai! Rusty mengumpulkan {count} file & meng-unsave {unsaved}/{total} postingan.',
+    unsaveFailed: '{count} file berhasil dikumpulkan, tetapi unsave otomatis gagal. Pastikan tab Instagram masih terbuka.',
+    doneSimple: 'Selesai! Rusty berhasil mengumpulkan {count} file ke folder RustySquirrel.',
+    doneZip: 'Selesai! Rusty mengemas {count} file ke {zips} arsip .zip.',
+    doneDirect: 'Selesai! Rusty mengumpulkan {count} file langsung ke folder "{folder}".',
   },
   en: {
+    brandHint: 'Stash = single save · Hoard = bulk archive · Folders stay sorted by username & Instagram type',
     options: 'Settings',
     optionsTitle: 'Open extension settings',
     theme: 'Theme',
     themeAria: 'Toggle theme',
     scan: 'Scan This Page',
     autoScroll: 'Auto-Scroll Profile',
-    limitLabel: 'Post limit',
-    limitTitle: '0 = download all',
-    unsaveLabel: 'Auto-unsave after download',
+    limitLabel: 'Hoard limit',
+    limitTitle: '0 = hoard all',
+    unsaveLabel: 'Auto-unsave after hoard',
     skipVideoLabel: 'Skip video-only',
     skipVideoTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded',
     allSkippedVideoOnly: 'All {skipped} selected posts are video-only — skipped.',
     skippedVideoSuffix: ' ({skipped} video-only skipped)',
     selectAll: 'Select All',
     stop: 'Stop',
-    downloadCount: 'Download ({count})',
-    idleStatus: 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan.',
+    downloadCount: 'Hoard ({count})',
+    idleStatus: 'Open a post, story, highlight, reel, profile, or Saved Posts (/saved/all-posts/), then click Scan to hoard.',
     openIgFirst: 'Please open an instagram.com tab first.',
-    scanning: 'Scanning HD media using your active session...',
+    scanning: 'Rusty is scanning original-quality media using your active session...',
     reloadTab: 'Reload your Instagram tab and try scanning again.',
-    foundItems: 'Found {count} HD files from @{username}.',
-    startAutoScroll: 'Starting rate-limit-safe profile / Reels auto-scroll...',
+    foundItems: 'Found {count} files from @{username} — ready to hoard.',
+    startAutoScroll: 'Rusty is starting rate-limit-safe profile / Reels auto-scroll...',
     autoScrollFailed: 'Profile scan failed. Make sure you are on an Instagram profile page.',
-    autoScrollDone: 'Done! {count} HD files ready to select from @{username}.',
-    progressSaved: 'Scanning Saved Posts: {posts}{limit} posts ({media} HD files)...',
+    autoScrollDone: 'Done! {count} files ready to hoard from @{username}.',
+    progressSaved: 'Scanning Saved: {posts}{limit} posts ({media} files)...',
     progressScroll: 'Auto-scrolling profile... {links} links collected.',
-    progressResolve: 'Resolving HD URLs ({processed}/{total}) — {media} media found...',
+    progressResolve: 'Resolving original URLs ({processed}/{total}) — {media} media found...',
     progressUnsave: 'Auto-unsaving ({processed}/{total}) — {unsaved} done...',
-    downloadingVerify: 'Downloading {count} HD files & verifying completion before unsave...',
-    downloadingBatch: 'Downloading {count} HD files with safe pacing to Rusty Squirrel folder...',
-    zipPacking: 'Bundling {count} HD files into 1 .zip archive...',
-    directWriting: 'Saving {count} HD files directly to your chosen folder...',
-    downloadFailed: 'Download failed: {error}',
+    downloadingVerify: 'Rusty is hoarding {count} files & verifying completion before unsave...',
+    downloadingBatch: 'Rusty is hoarding {count} files with safe pacing to RustySquirrel...',
+    zipPacking: 'Rusty is bundling {count} files into 1 .zip archive...',
+    directWriting: 'Rusty is hoarding {count} files directly to your chosen folder...',
+    downloadFailed: 'Hoard failed: {error}',
     unknownError: 'unknown error',
-    unsavingPosts: '{count} files saved. Unsaving {total} posts...',
-    doneWithUnsave: 'Done! {count} HD files downloaded & {unsaved}/{total} posts unsaved.',
-    unsaveFailed: '{count} files saved, but auto-unsave failed. Keep the Instagram tab open.',
-    doneSimple: 'Successfully downloaded {count} HD files to your auto-save folder.',
-    doneZip: 'Bundled {count} HD files into {zips} .zip archive(s).',
-    doneDirect: 'Saved {count} HD files directly into "{folder}".',
+    unsavingPosts: '{count} files hoarded. Unsaving {total} posts...',
+    doneWithUnsave: 'Done! Rusty hoarded {count} files & unsaved {unsaved}/{total} posts.',
+    unsaveFailed: '{count} files hoarded, but auto-unsave failed. Keep the Instagram tab open.',
+    doneSimple: 'Done! Rusty hoarded {count} files to your RustySquirrel folder.',
+    doneZip: 'Done! Rusty bundled {count} files into {zips} .zip archive(s).',
+    doneDirect: 'Done! Rusty hoarded {count} files directly into "{folder}".',
   },
 };
 
@@ -6038,7 +6257,7 @@ let activeLang = '${lang}';
 let activeDownloadMode = '${settings.downloadMode || 'browser'}';
 let hasCustomStatus = false;
 let isOnSavedPage = false;
-let configuredDefaultAutoUnsave = false;
+let configuredDefaultAutoUnsave = true;
 
 function isVideoOnlyPostGroup(items) {
   if (!Array.isArray(items) || items.length === 0) return false;
@@ -6077,6 +6296,7 @@ function t(key, vars = {}) {
 function applyPopupLanguage(lang) {
   activeLang = lang === 'en' ? 'en' : 'id';
   document.documentElement.lang = activeLang;
+  if (brandHint) brandHint.textContent = t('brandHint');
   if (optionsLabel) optionsLabel.textContent = t('options');
   if (openOptionsBtn) {
     openOptionsBtn.title = t('optionsTitle');
@@ -6176,7 +6396,7 @@ function renderGrid() {
       <img src="\${item.thumbnailUrl || item.url}" alt="Preview \${item.shortcode}" />
       <div class="card-meta">
         <span><input type="checkbox" \${selectedIds.has(item.id) ? 'checked' : ''} data-id="\${item.id}" /> \${item.width}x\${item.height}</span>
-        <span>\${item.format === 'video' ? 'MP4 HD' : 'JPG HD'}</span>
+        <span>\${item.format === 'video' ? 'MP4' : 'JPG'}</span>
       </div>
     \`;
     const checkbox = card.querySelector('input');
@@ -6410,7 +6630,7 @@ downloadBtn.addEventListener('click', async () => {
           setStatus(
             t('doneDirect', {
               count: downloadedCount,
-              folder: directRes.folderName || 'Rusty Squirrel',
+              folder: directRes.folderName || 'RustySquirrel',
             }) + skippedSuffix
           );
         }
@@ -6570,6 +6790,7 @@ themeToggle.addEventListener('click', async () => {
         </div>
         <button id="themeBtn" type="button" class="btn-secondary" data-i18n="toggleTheme">Ubah Tema</button>
       </header>
+      <p class="brand-glossary" data-i18n="brandGlossary">Stash = memungut (unduh satuan) · Hoard = mengumpulkan (unduh massal) · Folder tetap rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights</p>
 
       <form id="settingsForm" class="card-stack">
         <section class="glass-card">
@@ -6596,7 +6817,7 @@ themeToggle.addEventListener('click', async () => {
           <h2 data-i18n="folderSection">Folder Simpan Otomatis</h2>
           <div class="field">
             <label for="baseFolder" data-i18n="baseFolderLabel">Folder utama di dalam Downloads</label>
-            <input id="baseFolder" name="baseFolder" type="text" placeholder="Rusty Squirrel" autocomplete="off" />
+            <input id="baseFolder" name="baseFolder" type="text" placeholder="RustySquirrel" autocomplete="off" />
             <small id="baseFolderError" class="error-text hidden"></small>
           </div>
 
@@ -6621,8 +6842,8 @@ themeToggle.addEventListener('click', async () => {
             </label>
             <label class="toggle-row">
               <span>
-                <strong data-i18n="groupCatTitle">Kelompokkan per kategori</strong>
-                <small data-i18n="groupCatDesc">Pisahkan postingan, story, highlight, reels, dan tersimpan</small>
+                <strong data-i18n="groupCatTitle">Kelompokkan per kategori Instagram</strong>
+                <small data-i18n="groupCatDesc">Pisahkan ke Posts, Reels, Stories, dan Highlights (konten Saved otomatis masuk kategori aslinya)</small>
               </span>
               <input id="groupByCategory" type="checkbox" />
             </label>
@@ -6669,23 +6890,23 @@ themeToggle.addEventListener('click', async () => {
 
           <div class="preview-box">
             <span class="preview-label" data-i18n="previewLabel">Pratinjau jalur simpan</span>
-            <code id="pathPreview">Downloads/Rusty Squirrel/nadia.arsitektur/postingan/nadia.arsitektur_2026-12-11_DD9xK2pL8mQ.jpg</code>
+            <code id="pathPreview">Downloads/RustySquirrel/rusty.acorns/Posts/rusty.acorns_2026-12-11_DD9xK2pL8mQ.jpg</code>
           </div>
         </section>
 
         <section class="glass-card">
-          <h2 data-i18n="savedSection">Default Postingan Tersimpan (/saved/all-posts/)</h2>
+          <h2 data-i18n="savedSection">Default Hoard & Postingan Tersimpan (/saved/all-posts/)</h2>
           <div class="field-row">
             <div class="field">
-              <label for="defaultSavedLimit" data-i18n="savedLimitLabel">Batas jumlah postingan default (0 = semua)</label>
-              <input id="defaultSavedLimit" type="number" min="0" max="500" value="20" />
+              <label for="defaultSavedLimit" data-i18n="savedLimitLabel">Batas jumlah post Hoard default (0 = semua)</label>
+              <input id="defaultSavedLimit" type="number" min="0" max="500" value="30" />
             </div>
             <label class="toggle-row inline-toggle">
               <span>
-                <strong data-i18n="autoUnsaveTitle">Aktifkan unsave otomatis secara default</strong>
-                <small data-i18n="autoUnsaveDesc">Hanya meng-unsave setelah semua slide selesai diunduh</small>
+                <strong data-i18n="autoUnsaveTitle">Aktifkan unsave otomatis di halaman Saved</strong>
+                <small data-i18n="autoUnsaveDesc">Aktif secara default di /saved/ — hanya meng-unsave setelah semua slide selesai diunduh</small>
               </span>
-              <input id="defaultAutoUnsave" type="checkbox" />
+              <input id="defaultAutoUnsave" type="checkbox" checked />
             </label>
           </div>
           <div class="toggle-list" style="margin-top: 12px;">
@@ -6873,7 +7094,17 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 24px;
+  margin-bottom: 12px;
+}
+.brand-glossary {
+  margin: 0 0 22px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
 }
 .hero-brand {
   display: flex;
@@ -7323,7 +7554,8 @@ const OPTIONS_I18N = {
   id: {
     pageTitle: 'Pengaturan — Rusty Squirrel',
     title: 'Pengaturan Rusty Squirrel',
-    subtitle: 'Atur bahasa, folder simpan otomatis, format nama file, dan opsi default Postingan Tersimpan secara 100% lokal di browser Anda.',
+    subtitle: 'Atur bahasa, folder simpan otomatis, format nama file, dan opsi default Hoard secara 100% lokal di browser Anda.',
+    brandGlossary: 'Stash = memungut (unduh satuan) · Hoard = mengumpulkan (unduh massal) · Folder tetap rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights',
     toggleTheme: 'Ubah Tema',
     langSection: 'Bahasa & Tampilan',
     languageLabel: 'Bahasa Antarmuka (Popup, Pengaturan & Dock)',
@@ -7337,14 +7569,14 @@ const OPTIONS_I18N = {
     modeZipBundle: 'Bundel 1 File .zip — Gabungkan batch agar dialog muncul 1x saja',
     hintBrowser: 'Menyimpan file satu per satu melalui manajer unduhan browser ke subfolder Downloads.',
     hintDirectFolder: 'Pilih folder tujuan sekali di Instagram (File System Access API). Setelah diizinkan, semua file langsung ditulis tanpa dialog Save As sama sekali.',
-    hintZipBundle: 'Menggabungkan banyak slide atau batch Tersimpan ke 1 arsip .zip (otomatis terpecah per ~40 MB jika sangat besar), sehingga dialog Save As hanya muncul sekali.',
+    hintZipBundle: 'Menggabungkan banyak slide atau batch Hoard ke 1 arsip .zip (otomatis terpecah per ~40 MB jika sangat besar), sehingga dialog Save As hanya muncul sekali.',
     directNoticeBraveOff: 'Perhatian (Brave): File System Access API (showDirectoryPicker) nonaktif secara bawaan di Brave. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU pilih mode "Bundel 1 File .zip" yang langsung berfungsi tanpa ubah pengaturan browser.',
     directNoticeUnsupported: 'Perhatian: Browser ini tidak mendukung showDirectoryPicker (File System Access API). Gunakan mode "Bundel 1 File .zip" agar dialog Save As hanya muncul sekali per batch.',
-    directNoticeReady: 'Browser Anda mendukung Tulis Langsung ke Folder! Saat memilih folder di Instagram, pilih subfolder khusus (misalnya Downloads/Rusty Squirrel), bukan folder Downloads utama karena browser memblokir folder sistem.',
+    directNoticeReady: 'Browser Anda mendukung Tulis Langsung ke Folder! Saat memilih folder di Instagram, pilih subfolder khusus (misalnya Downloads/RustySquirrel), bukan folder Downloads utama karena browser memblokir folder sistem.',
     groupUserTitle: 'Kelompokkan per username',
     groupUserDesc: 'Buat subfolder berdasarkan nama akun Instagram',
-    groupCatTitle: 'Kelompokkan per kategori',
-    groupCatDesc: 'Pisahkan postingan, story, highlight, reels, dan tersimpan',
+    groupCatTitle: 'Kelompokkan per kategori Instagram',
+    groupCatDesc: 'Pisahkan ke Posts, Reels, Stories, dan Highlights (konten Saved otomatis masuk kategori aslinya)',
     groupHlTitle: 'Subfolder judul Highlight',
     groupHlDesc: 'Simpan tiap koleksi Highlight di foldernya masing-masing',
     namingSection: 'Penamaan & Kualitas File',
@@ -7356,13 +7588,13 @@ const OPTIONS_I18N = {
     conflictLabel: 'Jika nama file sudah ada',
     conflictUniquify: 'Tambah angka unik (Aman)',
     conflictOverwrite: 'Timpa file lama',
-    hdTitle: 'Selalu pilih resolusi HD tertinggi',
-    hdDesc: 'Otomatis memilih gambar & video MP4 non-blob resolusi asli',
+    hdTitle: 'Selalu pilih resolusi asli tertinggi',
+    hdDesc: 'Otomatis memilih gambar & video MP4 non-blob kualitas terbaik tanpa perlu label tambahan',
     previewLabel: 'Pratinjau jalur simpan',
-    savedSection: 'Default Postingan Tersimpan (/saved/all-posts/)',
-    savedLimitLabel: 'Batas jumlah postingan default (0 = semua)',
-    autoUnsaveTitle: 'Aktifkan unsave otomatis secara default',
-    autoUnsaveDesc: 'Hanya meng-unsave setelah semua slide selesai diunduh',
+    savedSection: 'Default Hoard & Postingan Tersimpan (/saved/all-posts/)',
+    savedLimitLabel: 'Batas jumlah post Hoard default (0 = semua)',
+    autoUnsaveTitle: 'Aktifkan unsave otomatis di halaman Saved',
+    autoUnsaveDesc: 'Aktif secara default di /saved/ — hanya meng-unsave setelah semua slide selesai diunduh',
     skipVideoTitle: 'Lewati postingan video murni secara default',
     skipVideoDesc: 'Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave',
     resetBtn: 'Reset Default',
@@ -7387,8 +7619,8 @@ const OPTIONS_I18N = {
     copyLogs: 'Salin Log',
     copiedLogs: 'Log Tersalin!',
     clearLogs: 'Hapus Log',
-    lastBatchLabel: 'Ringkasan batch tersimpan terakhir',
-    diagEmpty: 'Belum ada log diagnostik tersimpan. Jalankan unduh Postingan Tersimpan untuk merekam log.',
+    lastBatchLabel: 'Ringkasan batch Hoard terakhir',
+    diagEmpty: 'Belum ada log diagnostik tersimpan. Jalankan Hoard di Profil atau Saved untuk merekam log.',
     dupSection: 'Deteksi & Hapus Duplikat Folder Utama',
     dupSub: 'Verifikasi ketat 100% lokal: duplikat identik dicek SHA-256 + byte-per-byte, sedangkan duplikat beda resolusi diverifikasi visual (dHash + piksel RGB 32×32) dan didaftarkan terpisah.',
     dupScanBtn: 'Pilih Folder & Pindai',
@@ -7403,7 +7635,8 @@ const OPTIONS_I18N = {
   en: {
     pageTitle: 'Settings — Rusty Squirrel',
     title: 'Rusty Squirrel Settings',
-    subtitle: 'Configure language, auto-save folders, filename templates, and Saved Posts defaults 100% locally in your browser.',
+    subtitle: 'Configure language, auto-save folders, filename templates, and Hoard defaults 100% locally in your browser.',
+    brandGlossary: 'Stash = single download · Hoard = bulk archive · Folders stay sorted: RustySquirrel / username / Posts, Reels, Stories, Highlights',
     toggleTheme: 'Toggle Theme',
     langSection: 'Language & Appearance',
     languageLabel: 'Interface Language (Popup, Settings & Docks)',
@@ -7417,14 +7650,14 @@ const OPTIONS_I18N = {
     modeZipBundle: 'Single .zip Bundle — Combine batches so Save As opens once',
     hintBrowser: 'Saves each file through Chrome/Brave download manager into your Downloads subfolder.',
     hintDirectFolder: 'Pick a local folder once on Instagram (File System Access API). Once granted, files write directly with zero browser Save As popups.',
-    hintZipBundle: 'Packs multi-slide or Saved batches into a single .zip archive (auto-splits every ~40 MB if very large), so Save As only prompts once per batch.',
+    hintZipBundle: 'Packs multi-slide or Hoard batches into a single .zip archive (auto-splits every ~40 MB if very large), so Save As only prompts once per batch.',
     directNoticeBraveOff: 'Heads-up (Brave): Brave disables the File System Access API (showDirectoryPicker) by default. Open brave://flags/#file-system-access-api -> set to Enabled -> Relaunch, OR choose "Single .zip Bundle" which works immediately with zero browser flags.',
     directNoticeUnsupported: 'Heads-up: This browser does not expose showDirectoryPicker (File System Access API). Use "Single .zip Bundle" mode instead so Save As only prompts once per batch.',
-    directNoticeReady: 'Your browser supports Direct Folder Write! When picking a folder on Instagram, pick a dedicated subfolder (e.g. Downloads/Rusty Squirrel) rather than the root Downloads directory.',
+    directNoticeReady: 'Your browser supports Direct Folder Write! When picking a folder on Instagram, pick a dedicated subfolder (e.g. Downloads/RustySquirrel) rather than the root Downloads directory.',
     groupUserTitle: 'Group by username',
     groupUserDesc: 'Create a subfolder for each Instagram username',
-    groupCatTitle: 'Group by category',
-    groupCatDesc: 'Separate posts, stories, highlights, reels, and saved posts',
+    groupCatTitle: 'Group by Instagram category',
+    groupCatDesc: 'Sort into Posts, Reels, Stories, and Highlights (Saved items route automatically to Posts or Reels)',
     groupHlTitle: 'Highlight title subfolder',
     groupHlDesc: 'Save each Highlight album into its own dedicated folder',
     namingSection: 'Filename & Quality',
@@ -7436,13 +7669,13 @@ const OPTIONS_I18N = {
     conflictLabel: 'When filename already exists',
     conflictUniquify: 'Append unique number (Safe)',
     conflictOverwrite: 'Overwrite existing file',
-    hdTitle: 'Always pick highest HD resolution',
+    hdTitle: 'Always pick highest native resolution',
     hdDesc: 'Automatically chooses original-resolution images & non-blob MP4 videos',
     previewLabel: 'Save path preview',
-    savedSection: 'Saved Posts Defaults (/saved/all-posts/)',
-    savedLimitLabel: 'Default post limit (0 = all)',
-    autoUnsaveTitle: 'Enable auto-unsave by default',
-    autoUnsaveDesc: 'Only unsaves a post after every slide finishes downloading',
+    savedSection: 'Hoard & Saved Posts Defaults (/saved/all-posts/)',
+    savedLimitLabel: 'Default Hoard post limit (0 = all)',
+    autoUnsaveTitle: 'Enable auto-unsave on Saved pages by default',
+    autoUnsaveDesc: 'Enabled by default on /saved/ — only unsaves a post after every slide finishes downloading',
     skipVideoTitle: 'Skip video-only posts by default',
     skipVideoDesc: 'Skips Reels & pure-video posts — mixed photo + video carousels are still downloaded in full and skipped posts are never auto-unsaved',
     resetBtn: 'Reset Defaults',
@@ -7467,8 +7700,8 @@ const OPTIONS_I18N = {
     copyLogs: 'Copy Log',
     copiedLogs: 'Log Copied!',
     clearLogs: 'Clear Log',
-    lastBatchLabel: 'Latest Saved Posts batch summary',
-    diagEmpty: 'No diagnostic logs recorded yet. Run a Saved Posts batch to capture logs.',
+    lastBatchLabel: 'Latest Hoard batch summary',
+    diagEmpty: 'No diagnostic logs recorded yet. Run a Profile or Saved Hoard to capture logs.',
     dupSection: 'Main Folder Verified Duplicate Scanner',
     dupSub: '100% local multi-stage verification: exact duplicates are verified via SHA-256 + byte-for-byte comparison, while different-resolution duplicates are verified visually (dHash + 32×32 RGB pixels) and listed separately.',
     dupScanBtn: 'Pick Folder & Scan',
@@ -7561,7 +7794,7 @@ function readFormConfig() {
     alwaysSelectHighestHd: Boolean(alwaysSelectHighestHdInput.checked),
     skipVideoOnlyPosts: Boolean(skipVideoOnlyPostsInput?.checked),
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
-    defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 20,
+    defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 30,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
     language: getLang(),
   };
@@ -7584,8 +7817,8 @@ function applyConfigToForm(cfg) {
   alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
   if (skipVideoOnlyPostsInput) skipVideoOnlyPostsInput.checked = Boolean(cfg.skipVideoOnlyPosts);
   defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
-  defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 20);
-  defaultAutoUnsaveInput.checked = Boolean(cfg.defaultAutoUnsave);
+  defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 30);
+  defaultAutoUnsaveInput.checked = cfg.defaultAutoUnsave !== false;
   document.documentElement.classList.toggle('dark', Boolean(cfg.defaultDarkMode));
   updatePreview();
 }
@@ -7624,15 +7857,15 @@ function updatePreview() {
     .split(/[\\\\/]/)
     .map(sanitizeFolderSegment)
     .filter(Boolean);
-  if (folders.length === 0) folders.push('Rusty Squirrel');
-  if (cfg.groupByUsername) folders.push('nadia.arsitektur');
-  if (cfg.groupByCategory) folders.push('postingan');
+  if (folders.length === 0) folders.push('RustySquirrel');
+  if (cfg.groupByUsername) folders.push('rusty.acorns');
+  if (cfg.groupByCategory) folders.push('Posts');
 
-  let filename = 'nadia.arsitektur_2026-12-11_DD9xK2pL8mQ.jpg';
+  let filename = 'rusty.acorns_2026-12-11_DD9xK2pL8mQ.jpg';
   if (cfg.filenameTemplate === 'date_shortcode') {
     filename = '2026-12-11_DD9xK2pL8mQ_2048x1536.jpg';
   } else if (cfg.filenameTemplate === 'username_shortcode') {
-    filename = 'nadia.arsitektur_DD9xK2pL8mQ_2048x1536.jpg';
+    filename = 'rusty.acorns_DD9xK2pL8mQ_2048x1536.jpg';
   } else if (cfg.filenameTemplate === 'shortcode_only') {
     filename = 'DD9xK2pL8mQ_2048x1536.jpg';
   }
@@ -7644,8 +7877,8 @@ function updatePreview() {
       ? \`\${chosenLabel}/\${subParts.join('/')}/\${filename}\`
       : \`\${chosenLabel}/\${filename}\`;
   } else if (cfg.downloadMode === 'zip_bundle') {
-    const baseOnly = folders[0] || 'Rusty Squirrel';
-    pathPreview.textContent = \`Downloads/\${baseOnly}/rusty_squirrel_saved_nadia.arsitektur_2026-12-11_5files.zip\`;
+    const baseOnly = folders[0] || 'RustySquirrel';
+    pathPreview.textContent = \`Downloads/\${baseOnly}/rusty_squirrel_saved_rusty.acorns_2026-12-11_5files.zip\`;
   } else {
     pathPreview.textContent = \`Downloads/\${folders.join('/')}/\${filename}\`;
   }
@@ -8650,22 +8883,23 @@ init().then(() => loadLocalRecords());
 `;
 
   const readmeMd = isEn
-    ? `# Rusty Squirrel v1.6 — Local Instagram HD Media Downloader for Chrome & Brave
+    ? `# Rusty Squirrel v1.7.0 — Stash & Hoard Instagram Media Locally for Chrome & Brave
+
+## Stash vs Hoard
+- **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
+- **Hoard** (bulk archive): Collect many posts at once from Profiles, Saved Posts, or all Story/Highlight slides (default limit: **30** posts, \`0\` = all).
+- **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Verified Features
+- **Unified 4-Mode Floating Docks**: Consistent dark Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with live per-file progress bars (MB & %), \`📁 Folder\` quick picker in Direct Folder mode, and collapsible Diagnostic Logs (Copy/Clear).
+- **Smart Operational Defaults**: Bulk **Hoard** defaults to **30** posts, and **Auto-unsave** is enabled by default exclusively on Saved pages (\`/saved/\`) after verified completion.
 - **Optional Download Modes to Bypass Save As Dialogs**: Keeps standard Chrome/Brave downloads as default, with two optional modes in **Settings**:
-  - **Direct Folder Write**: Uses the File System Access API to write HD files directly into a user-chosen folder with zero browser Save As popups.
-  - **Single .zip Bundle**: Combines multi-slide or Saved Posts batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
-- **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates the Popup, Settings page, and all floating Instagram docks immediately.
-- **Extension Settings Page from Popup**: Click **Settings** in the top-right corner of the popup to customize download mode, base folder, subfolder grouping, filename template, conflict policy, dark/light theme, and Saved Posts defaults locally.
-- **Profile Floating Dock (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Bulk-download posts and reels directly from any public or private profile page with a post limit, live per-file progress bar (bytes & %), collapsible Diagnostic Log panel (Copy/Clear), Stop button, and full support for Standard, Direct Folder, and Single \`.zip\` modes.
-- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), live per-file byte/% progress bar, optional **Skip video-only posts** filter (skips Reels & pure-video posts while keeping mixed photo+video carousels and never auto-unsaving skipped posts), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
-- **Original Rusty Squirrel PNG Icons (16/48/128px)**: Anti-aliased copper squirrel Manifest V3 icons ready for *Load unpacked* in Chrome & Brave.
+  - **Direct Folder Write**: Uses the File System Access API to write files directly into a user-chosen folder with zero browser Save As popups.
+  - **Single .zip Bundle**: Combines multi-slide or Hoard batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
+- **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates Popup, Settings, and all 4 floating docks immediately.
+- **Sequential Stash Queue & Persistent ✓ Stashed Badges**: Clicking **Stash** on multiple posts adds them to a rate-limit-safe FIFO queue (with a live mini queue bar & cancel button), waits for verified completion, and marks each post permanently as **✓ Stashed** across scrolling and reloads.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
-- **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
-- **Stories & Highlights with Active-Slide Detection**: Resolves all slides via \`web_profile_info\` + \`/api/v1/feed/reels_media/\` with progress-bar & CDN filename matching for *Download This Slide* and *All Slides*.
-- **Sequential Individual Post Queue & Persistent Downloaded Badges**: Clicking **HD** on multiple posts adds them to a rate-limit-safe FIFO queue (with a live mini queue bar & cancel button), waits for verified completion, and marks each post permanently as **✓ Downloaded** across scrolling and reloads via your local history.
-- **Verified Local Duplicate Scanner (Settings Page)**: Scans your main downloaded folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution or re-encoded duplicates listed separately, with selective safe deletion.
+- **Verified Local Duplicate Scanner (Settings Page)**: Scans your \`RustySquirrel\` folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates listed separately.
 - **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only \`host_permissions\`.
 
 ## How to Install in Google Chrome / Brave
@@ -8676,7 +8910,7 @@ init().then(() => loadLocalRecords());
 
 ## Background Downloads & Large Batch Tips
 - **Switching tabs**: Downloads continue running in the background across all modes (Standard, Direct Folder, and \`.zip\`), as long as the Instagram tab stays open and is not put to sleep by Chrome/Brave **Memory Saver**.
-- **Large batches with Auto-Unsave**: Because auto-unsave opens Instagram's native post modal in the page DOM, background tabs may slow down slightly due to browser throttling. For large batches, keep Instagram in a separate window or add \`instagram.com\` to your browser's **Memory Saver** always-active list.
+- **Large batches with Auto-Unsave**: Keep Instagram in a separate window or add \`instagram.com\` to your browser's **Memory Saver** always-active list.
 - **Direct Folder Write on Brave**: Brave disables \`showDirectoryPicker\` by default — open \`brave://flags/#file-system-access-api\`, set it to **Enabled**, and relaunch Brave (or use **Single .zip Bundle** mode with zero flags).
 
 ## Optional: Recompile Rust Core to WebAssembly
@@ -8686,21 +8920,23 @@ chmod +x build-wasm.sh
 ./build-wasm.sh
 \`\`\`
 `
-    : `# Rusty Squirrel v1.6 — Ekstensi Chrome & Brave Pengunduh Media Instagram Lokal
+    : `# Rusty Squirrel v1.7.0 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
+
+## Kamus si Rusty: Stash vs Hoard
+- **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
+- **Hoard** (*mengumpulkan / mengoleksi* — massal): Mengunduh banyak konten sekaligus dari Profil, Saved, atau seluruh slide Story/Highlight (batas default **30** post, \`0\` = semua).
+- **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
 
 ## Fitur Terverifikasi
+- **Dock 4 Mode yang Seragam**: Header seragam bergaya Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) lengkap dengan bilah progres per file langsung (MB & %), tombol \`📁 Folder\` otomatis di mode Tulis Langsung, dan Log Diagnostik (Lihat/Salin/Hapus).
+- **Default Cerdas Siap Pakai**: Batas default **Hoard** diatur ke **30** post, dan **Unsave otomatis** aktif secara bawaan khusus di halaman Tersimpan (\`/saved/\`) setelah seluruh slide benar-benar selesai terunduh.
 - **Mode Unduhan Opsional untuk Melewati Dialog Save As**: Mempertahankan unduhan standar Chrome/Brave sebagai bawaan, ditambah dua mode opsional di halaman **Pengaturan**:
-  - **Tulis Langsung ke Folder**: Memakai File System Access API untuk menulis file HD langsung ke folder pilihan Anda tanpa dialog Save As sama sekali.
-  - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Tersimpan ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.
-- **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa antarmuka kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, halaman Pengaturan, dan seluruh dock mengambang di Instagram.
-- **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah mode unduhan, folder utama, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
-- **Dock Mengambang di Halaman Profil (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Unduh massal postingan & reels langsung dari halaman profil publik/privat lengkap dengan batas jumlah post, bilah progres per file langsung (MB & %), panel Log Diagnostik (Lihat/Salin/Hapus), tombol Hentikan, serta dukungan mode Standar, Tulis Langsung ke Folder, dan \`.zip\`.
-- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), bilah progres per file langsung (MB & %), opsi **Lewati video murni** (melewati Reels & video murni tanpa memengaruhi carousel campuran foto+video dan tanpa meng-unsave postingan yang dilewati), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
-- **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
+  - **Tulis Langsung ke Folder**: Memakai File System Access API untuk menulis file langsung ke folder pilihan Anda tanpa dialog Save As sama sekali.
+  - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Hoard ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.
+- **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, Pengaturan, dan seluruh 4 dock mengambang di Instagram.
+- **Antrean Stash Berurutan & Penanda ✓ Stashed Persisten**: Klik **Stash** di beberapa postingan berurutan untuk masuk antrean FIFO anti rate-limit lengkap dengan bilah antrean mini & penanda **✓ Stashed** yang tetap utuh lintas scroll dan reload.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
-- **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.
-- **Story & Highlight dengan Deteksi Slide Aktif**: Memindai seluruh slide lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/\` lengkap dengan dock *Unduh Slide Ini* & *Semua Slide*.
-- **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Pengaturan)**: Memindai folder unduhan utama secara 100% lokal dengan verifikasi SHA-256 + byte-per-byte untuk duplikat identik, serta dHash/aHash + korelasi warna piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi yang didaftarkan terpisah, lengkap dengan pilihan hapus yang aman.
+- **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Pengaturan)**: Memindai folder \`RustySquirrel\` secara 100% lokal dengan SHA-256 + byte-per-byte untuk duplikat identik, serta dHash/aHash + piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi yang didaftarkan terpisah.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
 
 ## Cara Memasang di Google Chrome / Brave
@@ -8711,7 +8947,7 @@ chmod +x build-wasm.sh
 
 ## Tips Unduh di Latar Belakang & Batch Besar
 - **Berpindah tab**: Proses unduh tetap berjalan di latar belakang pada semua mode (Standar, Tulis Langsung ke Folder, maupun \`.zip\`), selama tab Instagram tidak ditutup atau ditidurkan oleh fitur **Memory Saver** Chrome/Brave.
-- **Batch besar dengan Unsave otomatis**: Karena unsave otomatis membuka modal postingan Instagram di DOM, tab di latar belakang bisa sedikit melambat akibat pembatasan timer browser. Untuk batch besar, letakkan Instagram di jendela terpisah atau kecualikan \`instagram.com\` dari **Memory Saver**.
+- **Batch besar dengan Unsave otomatis**: Letakkan Instagram di jendela terpisah atau kecualikan \`instagram.com\` dari **Memory Saver**.
 - **Tulis Langsung ke Folder di Brave**: Brave menonaktifkan \`showDirectoryPicker\` secara bawaan — buka \`brave://flags/#file-system-access-api\`, ubah ke **Enabled**, lalu **Relaunch** (atau pilih mode **Bundel 1 File .zip** tanpa ubah flag).
 
 ## Opsional: Kompilasi Inti Rust ke WebAssembly

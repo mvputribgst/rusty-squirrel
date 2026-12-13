@@ -34,14 +34,14 @@ export function ExtensionPackagerView({
           'Open Google Chrome and navigate to chrome://extensions in the address bar.',
           'Enable Developer mode in the top-right corner.',
           'Click Load unpacked and select the extracted rusty-squirrel-extension folder.',
-          'Visit instagram.com (posts, stories, highlights, reels, private profiles, or /saved/all-posts/) and download HD locally.',
+          'Visit instagram.com (posts, stories, highlights, reels, private profiles, or /saved/all-posts/) and Stash or Hoard media locally.',
         ]
       : [
           'Click Download Extension Package (.zip) and extract the archive into a permanent folder on your computer.',
           'Open Brave Browser and navigate to brave://extensions in the address bar.',
           'Enable Developer mode in the top-right corner — works smoothly alongside Brave Shields.',
           'Click Load unpacked and select the extracted rusty-squirrel-extension folder.',
-          'Open instagram.com in Brave and use the HD button, Story/Reels/Saved floating docks, or the extension popup.',
+          'Open instagram.com in Brave and use the Stash button, unified Profile/Saved/Story/Reels floating docks, or the extension popup.',
         ]
     : browserTab === 'chrome'
     ? [
@@ -49,14 +49,14 @@ export function ExtensionPackagerView({
         'Buka Google Chrome dan ketik chrome://extensions di bilah alamat.',
         'Aktifkan Developer mode (Mode pengembang) di pojok kanan atas.',
         'Klik Load unpacked (Muat yang belum dikemas) lalu pilih folder rusty-squirrel-extension.',
-        'Buka instagram.com (postingan, story, highlight, reels, profil privat, atau /saved/all-posts/) lalu unduh HD secara lokal.',
+        'Buka instagram.com (postingan, story, highlight, reels, profil privat, atau /saved/all-posts/) lalu mulai Stash atau Hoard secara lokal.',
       ]
     : [
         'Klik Unduh Paket Ekstensi (.zip) lalu ekstrak arsip ke folder permanen di komputer Anda.',
         'Buka Brave Browser dan ketik brave://extensions di bilah alamat.',
         'Aktifkan Developer mode di pojok kanan atas — berjalan mulus bersama Brave Shields.',
         'Klik Load unpacked lalu pilih folder rusty-squirrel-extension.',
-        'Buka instagram.com di Brave lalu pakai tombol HD, dock Story/Reels/Tersimpan, atau popup ekstensi.',
+        'Buka instagram.com di Brave lalu pakai tombol Stash, dock seragam Profil/Saved/Story/Reels, atau popup ekstensi.',
       ];
 
   return (
@@ -73,13 +73,13 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.6.8 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.6.8 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.7.0 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.7.0 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Complete Manifest V3 bundle with optional Direct Folder Write & Single .zip Bundle modes, floating docks for Profiles, Saved Posts (+ auto-unsave), Stories/Highlights & Fullscreen Reels, bilingual ID/EN UI, Popup & Options page, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan opsi mode Tulis Langsung ke Folder & Bundel 1 File .zip, dock mengambang untuk Profil, Postingan Tersimpan (+ unsave otomatis), Story/Highlight & Reels layar penuh, dwibahasa ID/EN, popup & halaman opsi ekstensi, serta crate Rust/WASM.'}
+                ? 'Manifest V3 bundle with Stash (single) & Hoard (bulk, default 30) controls, unified 4-mode floating docks, clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Saved auto-unsave default, Direct Folder & .zip modes, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan kontrol Stash (memungut satuan) & Hoard (mengumpulkan massal, default 30), dock seragam 4 mode, folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, unsave otomatis default di Saved, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>
@@ -115,7 +115,7 @@ export function ExtensionPackagerView({
             </span>
           </span>
           <span className="font-mono text-[11px] opacity-80">
-            Downloads/{settings.baseFolder || 'Rusty Squirrel'}/
+            Downloads/{settings.baseFolder || 'RustySquirrel'}/
           </span>
         </div>
       )}
@@ -142,16 +142,16 @@ export function ExtensionPackagerView({
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <BookmarkCheck className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            {isEn ? 'Saved Posts & Verified Auto-Unsave' : 'Postingan Tersimpan & Unsave Otomatis'}
+            {isEn ? 'Hoard Saved & Default Auto-Unsave' : 'Hoard Saved & Unsave Otomatis'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {isEn ? (
               <>
-                Open <code className="font-mono text-[11px]">/saved/all-posts/</code> or any collection, set a post limit, and optionally auto-unsave each post only after every slide completes downloading.
+                Open <code className="font-mono text-[11px]">/saved/all-posts/</code> or any collection — Hoard defaults to <strong>30</strong> posts, auto-unsaves after verified completion, and sorts files directly into <code className="font-mono text-[11px]">Posts</code> or <code className="font-mono text-[11px]">Reels</code>.
               </>
             ) : (
               <>
-                Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi, tentukan batas jumlah postingan, lalu opsional unsave otomatis setelah file benar-benar selesai diunduh.
+                Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi — batas default Hoard <strong>30</strong> post, unsave otomatis aktif bawaan setelah terverifikasi, dan file langsung masuk ke <code className="font-mono text-[11px]">Posts</code> atau <code className="font-mono text-[11px]">Reels</code>.
               </>
             )}
           </p>

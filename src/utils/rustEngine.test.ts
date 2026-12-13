@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
+  DEFAULT_HOARD_LIMIT,
+  DEFAULT_SAVED_AUTO_UNSAVE,
   buildAutoSavePath,
   buildDownloadedShortcodeSet,
   buildZipBundleFilename,
@@ -33,6 +35,7 @@ import {
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
+  resolveCategoryFolder,
   resolveExactMediaPk,
   sanitizePathSegment,
   selectHighestResolution,
@@ -194,28 +197,40 @@ test('validateFolderSettings rejects empty or traversal base folders in ID and E
   assert.equal(validateFolderSettings({ ...DEFAULT_FOLDER_SETTINGS, baseFolder: 'Arsip/IG_HD' }).valid, true);
 });
 
-test('buildAutoSavePath respects highlight subfolder and filename templates', () => {
+test('resolveCategoryFolder and buildAutoSavePath use RustySquirrel + Posts/Reels/Stories/Highlights and route saved items to true category', () => {
+  assert.equal(DEFAULT_FOLDER_SETTINGS.baseFolder, 'RustySquirrel');
+  assert.equal(DEFAULT_HOARD_LIMIT, 30);
+  assert.equal(DEFAULT_SAVED_AUTO_UNSAVE, true);
+
+  assert.equal(resolveCategoryFolder('post', 'photo'), 'Posts');
+  assert.equal(resolveCategoryFolder('reel', 'video'), 'Reels');
+  assert.equal(resolveCategoryFolder('story', 'photo'), 'Stories');
+  assert.equal(resolveCategoryFolder('highlight', 'photo'), 'Highlights');
+  // Saved items route automatically into Posts (photo) or Reels (video), never a separate saved/tersimpan folder
+  assert.equal(resolveCategoryFolder('saved', 'photo'), 'Posts');
+  assert.equal(resolveCategoryFolder('saved', 'video'), 'Reels');
+
   const sample: InstagramMediaItem = {
     id: 'hl-1',
-    shortcode: 'HL_Kriya01',
-    username: 'nadia.arsitektur',
+    shortcode: 'HL_OakVault01',
+    username: 'rusty.acorns',
     profileType: 'public',
     category: 'highlight',
-    highlightName: 'Material & Keramik',
+    highlightName: 'Oak Harvest',
     format: 'photo',
-    caption: 'Keramik',
+    caption: 'Biji ek',
     takenAt: '2026-11-28',
     aspectRatio: '3:4',
-    thumbnailUrl: '/img.jpg',
+    thumbnailUrl: '/assets/samples/squirrel_highlight_acorn.jpg',
     candidates: [
       {
-        id: 'hd',
-        label: 'HD',
+        id: 'orig',
+        label: 'Original',
         width: 1440,
         height: 1920,
         codec: 'JPEG',
         sizeBytes: 2_310_000,
-        url: '/img.jpg',
+        url: '/assets/samples/squirrel_highlight_acorn.jpg',
       },
     ],
   };
@@ -223,7 +238,33 @@ test('buildAutoSavePath respects highlight subfolder and filename templates', ()
   const fullPath = buildAutoSavePath(sample, DEFAULT_FOLDER_SETTINGS);
   assert.equal(
     fullPath,
-    'Rusty Squirrel/nadia.arsitektur/highlight/Material_&_Keramik/nadia.arsitektur_2026-11-28_HL_Kriya01.jpg'
+    'RustySquirrel/rusty.acorns/Highlights/Oak_Harvest/rusty.acorns_2026-11-28_HL_OakVault01.jpg'
+  );
+
+  const savedPhotoPath = buildAutoSavePath(
+    { ...sample, id: 'sv-1', category: 'saved', highlightName: undefined, format: 'photo', shortcode: 'SV_Post01' },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(
+    savedPhotoPath,
+    'RustySquirrel/rusty.acorns/Posts/rusty.acorns_2026-11-28_SV_Post01.jpg'
+  );
+
+  const savedVideoPath = buildAutoSavePath(
+    {
+      ...sample,
+      id: 'sv-2',
+      category: 'saved',
+      highlightName: undefined,
+      format: 'video',
+      shortcode: 'SV_Reel01',
+      candidates: [{ id: 'vid', label: '1080p MP4', width: 1080, height: 1920, codec: 'MP4 (H.264)', sizeBytes: 5_000_000, url: '/v.mp4' }],
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(
+    savedVideoPath,
+    'RustySquirrel/rusty.acorns/Reels/rusty.acorns_2026-11-28_SV_Reel01.mp4'
   );
 
   const flatPath = buildAutoSavePath(sample, {
@@ -234,7 +275,7 @@ test('buildAutoSavePath respects highlight subfolder and filename templates', ()
     groupHighlightSubfolder: false,
     filenameTemplate: 'shortcode_only',
   });
-  assert.equal(flatPath, 'Koleksi/HL_Kriya01_1440x1920.jpg');
+  assert.equal(flatPath, 'Koleksi/HL_OakVault01_1440x1920.jpg');
 });
 
 test('filterMediaItems and calculateSelectionStats handle categories and queries accurately', () => {
@@ -1066,13 +1107,25 @@ test('computeFileProgressPercent, formatCompactByteSize & formatLiveFileProgress
   assert.ok(longLabel.includes('50%'));
 });
 
-test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-file progress streaming, FIFO post queue, verified Duplicate Scanner, and valid JS', () => {
+test('extension generator v1.7.0 emits Stash/Hoard persona, RustySquirrel folder, Posts/Reels/Stories/Highlights, default limit 30 & Saved auto-unsave, unified 4-mode docks, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.8');
-  assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
+  assert.equal(manifest.version, '1.7.0');
+  assert.ok(String(manifest.name).includes('Rusty Squirrel'));
+
+  const pathBuilderRs = enFiles.find((f) => f.path === 'rust-core/src/path_builder.rs')!.content;
+  assert.ok(pathBuilderRs.includes('"RustySquirrel"'));
+  assert.ok(pathBuilderRs.includes('"Posts"'));
+  assert.ok(pathBuilderRs.includes('"Reels"'));
+  assert.ok(pathBuilderRs.includes('"Stories"'));
+  assert.ok(pathBuilderRs.includes('"Highlights"'));
+  assert.ok(!pathBuilderRs.includes('"tersimpan"'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
+  assert.ok(optionsHtml.includes('placeholder="RustySquirrel"'));
+  assert.ok(optionsHtml.includes('value="30"'));
+  assert.ok(optionsHtml.includes('class="brand-glossary"'));
+  assert.ok(optionsHtml.includes('rusty.acorns/Posts/'));
   assert.ok(optionsHtml.includes('id="language"'));
   assert.ok(optionsHtml.includes('id="downloadMode"'));
   assert.ok(optionsHtml.includes('id="directFolderNotice"'));
@@ -1091,9 +1144,14 @@ test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-fi
 
   const optionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('OPTIONS_I18N'));
+  assert.ok(optionsJs.includes('"baseFolder": "RustySquirrel"'));
+  assert.ok(optionsJs.includes('"defaultSavedLimit": 30'));
+  assert.ok(optionsJs.includes('"defaultAutoUnsave": true'));
   assert.ok(optionsJs.includes('"language": "en"'));
   assert.ok(optionsJs.includes('"downloadMode": "browser"'));
   assert.ok(optionsJs.includes('"skipVideoOnlyPosts": false'));
+  assert.ok(optionsJs.includes('brandGlossary'));
+  assert.ok(optionsJs.includes('rusty.acorns'));
   assert.ok(optionsJs.includes('skipVideoOnlyPostsInput'));
   assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('directFolderNotice'));
@@ -1109,6 +1167,11 @@ test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-fi
   assert.ok(optionsJs.includes('loadLocalRecords'));
 
   const bgJs = enFiles.find((f) => f.path === 'background.js')!.content;
+  assert.ok(bgJs.includes('resolveCategoryFolder'));
+  assert.ok(bgJs.includes("return 'Posts';"));
+  assert.ok(bgJs.includes("return 'Reels';"));
+  assert.ok(bgJs.includes("return 'Stories';"));
+  assert.ok(bgJs.includes("return 'Highlights';"));
   assert.ok(bgJs.includes('recordDownloadHistoryAndStats'));
   assert.ok(bgJs.includes('recordUnsaveInHistory'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_RECORD_UNSAVE'));
@@ -1120,6 +1183,9 @@ test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-fi
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_FILE_PROGRESS'));
 
   const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
+  assert.ok(popupHtml.includes('id="brandHint"'));
+  assert.ok(popupHtml.includes('value="30"'));
+  assert.ok(popupHtml.includes('Hoard (0)'));
   assert.ok(popupHtml.includes('Scan This Page'));
   assert.ok(popupHtml.includes('Auto-Scroll Profile'));
   assert.ok(popupHtml.includes('id="unsaveWrap"'));
@@ -1127,6 +1193,8 @@ test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-fi
 
   const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
   assert.ok(popupJs.includes('POPUP_I18N'));
+  assert.ok(popupJs.includes("downloadCount: 'Hoard ({count})'"));
+  assert.ok(popupJs.includes('let configuredDefaultAutoUnsave = true;'));
   assert.ok(popupJs.includes("let activeLang = 'en'"));
   assert.ok(popupJs.includes("let activeDownloadMode = 'browser'"));
   assert.ok(popupJs.includes('isSavedPageUrl'));
@@ -1139,10 +1207,22 @@ test('extension generator v1.6.8 emits Profile dock diagnostic logs, live per-fi
 
   const contentJs = enFiles.find((f) => f.path === 'content.js')!.content;
   assert.ok(contentJs.includes('EXT_I18N'));
-  assert.ok(contentJs.includes('Download This Slide'));
-  assert.ok(contentJs.includes('Download HD Reel'));
-  assert.ok(contentJs.includes('Download Saved'));
-  assert.ok(contentJs.includes('Download Profile'));
+  // Clean single-word Stash & Hoard buttons (zero redundant "HD" or media-type suffixes)
+  assert.ok(contentJs.includes("stashBtn: 'Stash'"));
+  assert.ok(contentJs.includes("hoardBtn: 'Hoard'"));
+  assert.ok(contentJs.includes("postDownloaded: 'Stashed'"));
+  // Natural Indonesian verb mapping
+  assert.ok(contentJs.includes('memungut'));
+  assert.ok(contentJs.includes('mengumpulkan'));
+  // Unified 4-mode dock header & helpers
+  assert.ok(contentJs.includes("dockBrand.dataset.rustyDockHeader = '1'"));
+  assert.ok(contentJs.includes('dockModeSaved'));
+  assert.ok(contentJs.includes('dockModeProfile'));
+  assert.ok(contentJs.includes('dockModeStory'));
+  assert.ok(contentJs.includes('dockModeReel'));
+  assert.ok(contentJs.includes('createDirectFolderDockBtn'));
+  assert.ok(contentJs.includes('createCompactFileProgress'));
+  assert.ok(contentJs.includes('resolveLocalCategoryFolder'));
   assert.ok(contentJs.includes('RUSTY_SQUIRREL_FILE_PROGRESS'));
   assert.ok(contentJs.includes('handleIncomingFileProgress'));
   assert.ok(contentJs.includes('formatLiveFileProgressLabel'));

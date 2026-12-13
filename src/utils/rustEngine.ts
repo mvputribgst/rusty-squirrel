@@ -50,8 +50,11 @@ export interface FolderSettings {
   language: AppLanguage;
 }
 
+export const DEFAULT_HOARD_LIMIT = 30;
+export const DEFAULT_SAVED_AUTO_UNSAVE = true;
+
 export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
-  baseFolder: 'Rusty Squirrel',
+  baseFolder: 'RustySquirrel',
   groupByUsername: true,
   groupByCategory: true,
   groupHighlightSubfolder: true,
@@ -409,13 +412,35 @@ export function validateFolderSettings(
   return { valid: true };
 }
 
-const CATEGORY_FOLDER_MAP: Record<MediaCategory, string> = {
-  post: 'postingan',
-  story: 'story',
-  highlight: 'highlight',
-  reel: 'reels',
-  saved: 'tersimpan',
-};
+export type InstagramCategoryFolder = 'Posts' | 'Reels' | 'Stories' | 'Highlights';
+
+/**
+ * Resolves the official Instagram English category folder name.
+ * Items from Saved Pages do NOT get a separate 'saved' folder—they route
+ * cleanly into their real Instagram media type ('Reels' or 'Posts').
+ */
+export function resolveCategoryFolder(
+  category: MediaCategory | string,
+  format?: MediaFormat | string
+): InstagramCategoryFolder {
+  switch (String(category || '').toLowerCase()) {
+    case 'reel':
+    case 'reels':
+      return 'Reels';
+    case 'story':
+    case 'stories':
+      return 'Stories';
+    case 'highlight':
+    case 'highlights':
+      return 'Highlights';
+    case 'saved':
+      return String(format || '').toLowerCase() === 'video' ? 'Reels' : 'Posts';
+    case 'post':
+    case 'posts':
+    default:
+      return 'Posts';
+  }
+}
 
 /**
  * Mirrors rust-core/src/path_builder.rs::build_relative_path.
@@ -434,14 +459,14 @@ export function buildAutoSavePath(
     .map((segment) => sanitizeFolderSegment(segment))
     .filter(Boolean);
 
-  const folders: string[] = baseSegments.length > 0 ? [...baseSegments] : ['Rusty Squirrel'];
+  const folders: string[] = baseSegments.length > 0 ? [...baseSegments] : ['RustySquirrel'];
 
   if (settings.groupByUsername) {
-    folders.push(sanitizePathSegment(item.username) || 'akun_instagram');
+    folders.push(sanitizePathSegment(item.username) || 'instagram_user');
   }
 
   if (settings.groupByCategory) {
-    folders.push(CATEGORY_FOLDER_MAP[item.category]);
+    folders.push(resolveCategoryFolder(item.category, item.format));
   }
 
   if (item.category === 'highlight' && settings.groupHighlightSubfolder && item.highlightName) {

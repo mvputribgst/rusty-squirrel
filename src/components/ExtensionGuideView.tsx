@@ -14,20 +14,23 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
-import postArchImg from '../assets/images/ig_post_architecture_1796999336414.jpg';
-import storyCoffeeImg from '../assets/images/ig_story_coffee_1796999337587.jpg';
-import highlightCeramicsImg from '../assets/images/ig_highlight_ceramics_1796999337186.jpg';
-import reelKyotoImg from '../assets/images/ig_reel_kyoto_1796999335622.jpg';
-import reelCoastalImg from '../assets/images/ig_reel_coastal_1796999338679.jpg';
-import privateStudioImg from '../assets/images/ig_private_studio_1796999338592.jpg';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 import {
+  DEFAULT_HOARD_LIMIT,
+  DEFAULT_SAVED_AUTO_UNSAVE,
   buildAutoSavePath,
   formatSavedBatchSummary,
   type AppLanguage,
   type FolderSettings,
   type InstagramMediaItem,
 } from '../utils/rustEngine';
+
+const SQUIRREL_POST_IMG = '/assets/samples/squirrel_post_acorns.jpg';
+const SQUIRREL_STORY_IMG = '/assets/samples/squirrel_story_portrait.jpg';
+const SQUIRREL_HIGHLIGHT_IMG = '/assets/samples/squirrel_highlight_acorn.jpg';
+const SQUIRREL_REEL_AUTUMN_IMG = '/assets/samples/squirrel_reel_autumn.jpg';
+const SQUIRREL_REEL_HAZELNUT_IMG = '/assets/samples/squirrel_reel_hazelnut.jpg';
+const SQUIRREL_PRIVATE_IMG = '/assets/samples/squirrel_private_eating.jpg';
 
 type ExtensionSurfaceId = 'post' | 'story' | 'reels' | 'saved' | 'popup';
 
@@ -56,77 +59,77 @@ const SAMPLE_ITEMS: Record<ExtensionSurfaceId, InstagramMediaItem> = {
   post: {
     id: 'sim-post',
     shortcode: 'DD9xK2pL8mQ',
-    username: 'nadia.arsitektur',
+    username: 'rusty.acorns',
     profileType: 'public',
     category: 'post',
     format: 'photo',
-    caption: 'Ubud courtyard villa — exposed concrete meets warm teak.',
+    caption: 'Panen biji ek musim gugur di dahan Quercus robur.',
     takenAt: '2026-12-11',
     aspectRatio: '4:3',
-    thumbnailUrl: postArchImg,
+    thumbnailUrl: SQUIRREL_POST_IMG,
     candidates: [
-      { id: 'hd', label: 'HD', width: 2048, height: 1536, codec: 'JPEG', sizeBytes: 2_840_000, url: postArchImg },
+      { id: 'orig', label: 'Original', width: 2048, height: 1536, codec: 'JPEG', sizeBytes: 2_840_000, url: SQUIRREL_POST_IMG },
     ],
   },
   story: {
     id: 'sim-highlight',
-    shortcode: 'HL_Kriya02',
-    username: 'nadia.arsitektur',
+    shortcode: 'HL_OakVault02',
+    username: 'rusty.acorns',
     profileType: 'public',
     category: 'highlight',
-    highlightName: 'Material & Keramik',
+    highlightName: 'Oak Harvest',
     format: 'photo',
-    caption: 'Speckled stoneware glaze study.',
+    caption: 'Biji ek matang siap dipungut untuk cadangan musim dingin.',
     takenAt: '2026-12-11',
     aspectRatio: '3:4',
-    thumbnailUrl: highlightCeramicsImg,
+    thumbnailUrl: SQUIRREL_HIGHLIGHT_IMG,
     candidates: [
-      { id: 'hd', label: 'HD', width: 1440, height: 1920, codec: 'JPEG', sizeBytes: 2_310_000, url: highlightCeramicsImg },
+      { id: 'orig', label: 'Original', width: 1440, height: 1920, codec: 'JPEG', sizeBytes: 2_310_000, url: SQUIRREL_HIGHLIGHT_IMG },
     ],
   },
   reels: {
     id: 'sim-reel',
-    shortcode: 'RL_KyotoDusk92',
-    username: 'nadia.arsitektur',
+    shortcode: 'RL_AutumnOak92',
+    username: 'rusty.acorns',
     profileType: 'public',
     category: 'reel',
     format: 'video',
-    caption: 'Evening rain in Gion wooden alleys, Kyoto.',
+    caption: 'Tupai merah melompat di antara dedaunan musim gugur.',
     takenAt: '2026-12-11',
     aspectRatio: '9:16',
-    thumbnailUrl: reelKyotoImg,
+    thumbnailUrl: SQUIRREL_REEL_AUTUMN_IMG,
     candidates: [
-      { id: 'hd', label: '1080p MP4', width: 1080, height: 1920, codec: 'MP4 (H.264)', sizeBytes: 21_600_000, url: reelKyotoImg },
+      { id: 'orig', label: '1080p MP4', width: 1080, height: 1920, codec: 'MP4 (H.264)', sizeBytes: 21_600_000, url: SQUIRREL_REEL_AUTUMN_IMG },
     ],
   },
   saved: {
     id: 'sim-saved',
-    shortcode: 'SV_Arsip04',
-    username: 'ruang.arsip',
+    shortcode: 'SV_OakHollow04',
+    username: 'oakhollow.vault',
     profileType: 'private',
     category: 'saved',
     format: 'photo',
-    caption: 'Brick facade & natural skylight reference.',
+    caption: 'Arsip sarang oak — tupai merah menyantap kacang di dahan.',
     takenAt: '2026-12-11',
     aspectRatio: '4:3',
-    thumbnailUrl: privateStudioImg,
+    thumbnailUrl: SQUIRREL_PRIVATE_IMG,
     candidates: [
-      { id: 'hd', label: 'HD', width: 1440, height: 1440, codec: 'JPEG', sizeBytes: 1_940_000, url: privateStudioImg },
+      { id: 'orig', label: 'Original', width: 1440, height: 1440, codec: 'JPEG', sizeBytes: 1_940_000, url: SQUIRREL_PRIVATE_IMG },
     ],
   },
   popup: {
     id: 'sim-popup',
     shortcode: 'DD9xK2pL8mQ',
-    username: 'nadia.arsitektur',
+    username: 'rusty.acorns',
     profileType: 'public',
     category: 'post',
     format: 'photo',
-    caption: 'Selective preview directly from Chrome & Brave popup.',
+    caption: 'Pratinjau & Hoard selektif langsung dari popup Chrome & Brave.',
     takenAt: '2026-12-11',
     aspectRatio: '4:3',
-    thumbnailUrl: postArchImg,
+    thumbnailUrl: SQUIRREL_POST_IMG,
     candidates: [
-      { id: 'hd', label: 'HD', width: 2048, height: 1536, codec: 'JPEG', sizeBytes: 2_840_000, url: postArchImg },
+      { id: 'orig', label: 'Original', width: 2048, height: 1536, codec: 'JPEG', sizeBytes: 2_840_000, url: SQUIRREL_POST_IMG },
     ],
   },
 };
@@ -136,91 +139,91 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'post',
       label: 'Postingan & Carousel',
-      shortDesc: 'Tombol HD sejajar ikon Bookmark',
+      shortDesc: 'Tombol Stash sejajar ikon Bookmark',
       urlBar: 'https://www.instagram.com/p/DD9xK2pL8mQ/',
-      headline: 'Tombol HD rapi sejajar ikon Bookmark',
+      headline: 'Tombol Stash ringkas sejajar ikon Bookmark',
       summary:
-        'Setiap postingan foto, video, maupun carousel di beranda atau halaman profil otomatis mendapat tombol kaca HD tepat di sebelah ikon Simpan tanpa merusak tata letak Instagram.',
+        'Setiap postingan foto, video, maupun carousel otomatis mendapat tombol Stash (memungut) tepat di sebelah ikon Simpan—tanpa embel-embel "HD" karena Rusty selalu mengambil kualitas asli tertinggi.',
       whereItAppears: 'Beranda, halaman profil, postingan publik & akun privat yang Anda ikuti.',
       howToUse: [
         'Buka beranda atau postingan Instagram seperti biasa.',
-        'Klik tombol HD di sebelah kiri ikon Bookmark — Anda bisa langsung klik beberapa postingan berurutan untuk masuk antrean unduh otomatis.',
-        'Setelah selesai terverifikasi, tombol berubah permanen menjadi hijau ✓ Terunduh (dan tetap diingat saat halaman dibuka lagi).',
+        'Klik Stash di sebelah kiri ikon Bookmark — Anda bisa langsung klik beberapa postingan berurutan untuk masuk antrean memungut otomatis.',
+        'Setelah selesai terverifikasi, tombol berubah permanen menjadi hijau ✓ Stashed dan tetap diingat saat halaman dibuka lagi.',
       ],
       localNote:
-        'Shortcode publik (11 karakter) dan privat (38–39 karakter) didekode lokal di browser lalu diunduh memakai sesi login Anda sendiri.',
+        'Shortcode publik (11 karakter) dan privat (38–39 karakter) didekode lokal di browser lalu disimpan ke subfolder Posts memakai sesi login Anda sendiri.',
       sampleItem: SAMPLE_ITEMS.post,
     },
     {
       id: 'story',
       label: 'Story & Highlight',
-      shortDesc: 'Dock kanan bawah: Slide Ini & Semua Slide',
+      shortDesc: 'Dock Rusty · Story: Stash & Hoard',
       urlBar: 'https://www.instagram.com/stories/highlights/17992837465123456/',
-      headline: 'Dock mengambang dengan deteksi slide aktif',
+      headline: 'Dock seragam dengan Stash (slide ini) & Hoard (semua slide)',
       summary:
-        'Saat membuka Story atau Highlight, dock Liquid Glass muncul otomatis di pojok kanan bawah. Anda bebas mengunduh hanya slide yang sedang diputar atau seluruh slide sekaligus.',
+        'Saat membuka Story atau Highlight, dock Liquid Glass Rusty · Story muncul otomatis di pojok kanan bawah. Pungut hanya slide yang sedang tampil dengan Stash, atau kumpulkan semua slide sekaligus dengan Hoard.',
       whereItAppears: '/stories/<username>/ dan /stories/highlights/<id>/',
       howToUse: [
         'Buka Story aktif atau koleksi Highlight dari profil mana saja.',
-        'Pilih Unduh Slide Ini untuk menyimpan slide yang sedang tampil (dideteksi otomatis dari progress bar).',
-        'Atau klik Semua Slide untuk mengarsipkan seluruh isi Story/Highlight ke subfolder judulnya.',
+        'Klik Stash untuk memungut slide yang sedang tampil (terdeteksi otomatis dari progress bar).',
+        'Atau klik Hoard untuk mengumpulkan seluruh slide ke folder Stories atau Highlights/<Judul>.',
       ],
       localNote:
-        'Mengambil video & foto HD penuh via reels_media dengan jalur cadangan DOM otomatis bila endpoint sementara dibatasi.',
+        'Dilengkapi bilah progres per file (MB & %) serta jalur cadangan DOM otomatis bila endpoint sementara dibatasi.',
       sampleItem: SAMPLE_ITEMS.story,
     },
     {
       id: 'reels',
       label: 'Reels Layar Penuh',
-      shortDesc: 'Dock Unduh Reel HD (MP4 + audio)',
+      shortDesc: 'Dock Rusty · Reels: Stash MP4 + audio',
       urlBar: 'https://www.instagram.com/reels/',
-      headline: 'Video MP4 HD asli lengkap dengan audio',
+      headline: 'Stash video MP4 asli lengkap dengan audio',
       summary:
-        'Di tab Reels layar penuh yang digulir vertikal, dock Unduh Reel HD mendeteksi video yang sedang diputar di tengah layar dan mengunduh berkas MP4 HD asli (bukan potongan blob).',
+        'Di tab Reels layar penuh yang digulir vertikal, dock Rusty · Reels mendeteksi video yang sedang diputar di tengah layar lalu memungut berkas MP4 asli (bukan potongan blob) langsung ke folder Reels.',
       whereItAppears: '/reels/ (feed vertikal layar penuh) dan /reel/<shortcode>/',
       howToUse: [
-        'Gulir tab Reels seperti biasa hingga menemukan video yang ingin disimpan.',
-        'Klik Unduh Reel HD di dock kanan atas (bebas dari widget Pesan di kanan bawah, dan bisa digeser).',
-        'Berkas MP4 beresolusi tertinggi lengkap dengan audio langsung tersimpan ke subfolder reels.',
+        'Gulir tab Reels seperti biasa hingga menemukan video yang ingin dipungut.',
+        'Klik Stash di dock kanan atas (bebas dari widget Pesan di kanan bawah, dan bisa digeser).',
+        'Pantau progres unduhan langsung di dock—berkas MP4 tertinggi otomatis tersimpan ke folder Reels.',
       ],
       localNote:
-        'Tetap akurat meskipun URL bilah alamat masih menampilkan /reels/ tanpa kode video.',
+        'Tetap akurat meskipun bilah alamat hanya menampilkan /reels/ tanpa kode shortcode video.',
       sampleItem: SAMPLE_ITEMS.reels,
     },
     {
       id: 'saved',
       label: 'Postingan Tersimpan',
-      shortDesc: 'Unduh massal + opsi batas & unsave otomatis',
-      urlBar: 'https://www.instagram.com/rusty_user/saved/all-posts/',
-      headline: 'Unduh massal arsip tersimpan + unsave otomatis',
+      shortDesc: 'Dock Rusty · Saved: Hoard (default 30) + unsave',
+      urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
+      headline: 'Hoard arsip Tersimpan + unsave otomatis aktif bawaan',
       summary:
-        'Buka halaman All Posts atau koleksi tersimpan Anda. Dock melayang di kanan atas (aman dari widget Pesan Instagram & bisa digeser) memungkinkan Anda memilih batas postingan dan mengaktifkan unsave otomatis.',
+        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved hadir dengan batas Hoard default 30 post dan Unsave otomatis aktif bawaan—serta otomatis merapikan file ke folder Posts atau Reels tanpa folder saved terpisah.',
       whereItAppears: '/<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
       howToUse: [
         'Buka tab Saved -> All Posts atau koleksi tersimpan tertentu di akun Instagram Anda.',
-        'Isi angka Jumlah postingan (misal 20, atau 0 untuk semua) lalu centang Unsave otomatis jika diinginkan.',
-        'Klik Unduh Tersimpan. Ekstensi memproses per postingan dan baru meng-unsave setelah semua slide selesai diunduh (dengan jalur cadangan tombol Bookmark asli).',
+        'Batas default siap di 30 post (ubah ke 0 untuk semua) dan Unsave otomatis sudah tercentang siap pakai.',
+        'Klik Hoard. Rusty mengumpulkan per postingan lengkap dengan progres per file & log diagnostik, lalu baru meng-unsave setelah semua slide selesai.',
       ],
       localNote:
-        'Dilengkapi ringkasan live (Akan diunduh, Terunduh, Ter-unsave) & log diagnostik yang tersimpan lokal (tetap utuh walau modal terbuka-tertutup), plus dukungan API & fallback klik Bookmark asli.',
+        'Setiap item yang dikumpulkan dari Saved otomatis masuk ke kategori Instagram aslinya (Posts untuk foto/carousel, Reels untuk video) di dalam RustySquirrel/<username>/.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
       id: 'popup',
       label: 'Popup & Pengaturan',
-      shortDesc: 'Auto-scroll profil, riwayat unduhan, log & folder lokal',
+      shortDesc: 'Auto-scroll profil, info Stash/Hoard, riwayat & log',
       urlBar: 'chrome-extension://rusty-squirrel/popup.html',
-      headline: 'Kontrol massal, riwayat unduhan & log lokal kapan saja',
+      headline: 'Kontrol Hoard selektif, kamus singkat & pengaturan lokal',
       summary:
-        'Klik ikon tupai Rusty Squirrel di toolbar Chrome atau Brave untuk memindai halaman aktif, menjalankan Auto-Scroll profil panjang, atau membuka Pengaturan untuk melihat statistik unduhan & menyalin log diagnostik tersimpan.',
+        'Klik ikon tupai Rusty Squirrel di toolbar Chrome atau Brave untuk memindai halaman aktif, menjalankan Auto-Scroll profil panjang, melihat ringkasan Stash/Hoard, atau membuka Pengaturan untuk cek riwayat & deteksi duplikat.',
       whereItAppears: 'Bilah ekstensi Chrome & Brave di kanan atas browser.',
       howToUse: [
         'Klik ikon Rusty Squirrel di toolbar saat membuka tab instagram.com.',
-        'Gunakan Pindai Halaman Ini atau Auto-Scroll Profil untuk memilih media secara selektif sebelum mengunduh.',
-        'Klik tombol Pengaturan di kanan atas popup untuk mengubah bahasa (ID/EN), folder utama, melihat statistik/riwayat unduhan lokal, atau menyalin log diagnostik.',
+        'Gunakan Pindai Halaman Ini atau Auto-Scroll Profil, lalu klik Hoard untuk mengumpulkan item terpilih.',
+        'Klik Pengaturan di kanan atas popup untuk mengatur folder RustySquirrel, bahasa ID/EN, riwayat lokal, atau pemindai duplikat.',
       ],
       localNote:
-        'Preferensi, riwayat unduhan, dan log diagnostik tersimpan di chrome.storage.local tanpa akun tambahan atau sinkronisasi ke server pihak ketiga.',
+        'Preferensi, riwayat unduhan, dan log diagnostik tersimpan 100% di chrome.storage.local tanpa akun tambahan atau server pihak ketiga.',
       sampleItem: SAMPLE_ITEMS.popup,
     },
   ],
@@ -228,52 +231,52 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'post',
       label: 'Posts & Carousels',
-      shortDesc: 'HD button neatly aligned beside Bookmark',
+      shortDesc: 'Clean Stash button aligned beside Bookmark',
       urlBar: 'https://www.instagram.com/p/DD9xK2pL8mQ/',
-      headline: 'Clean HD button right beside the Bookmark icon',
+      headline: 'Clean Stash button right beside the Bookmark icon',
       summary:
-        'Every photo, video, or multi-slide carousel post in your feed or profile automatically receives a subtle glass HD button next to the Save icon without breaking Instagram’s layout.',
+        'Every photo, video, or multi-slide carousel automatically gets a crisp Stash button next to Save—no redundant "HD" badge because Rusty always pulls the highest native quality.',
       whereItAppears: 'Home feed, profile pages, public posts & private accounts you follow.',
       howToUse: [
         'Browse your Instagram feed or open any post as usual.',
-        'Click the HD button beside Bookmark — click multiple posts in a row to line them up in the sequential download queue.',
-        'Once verified complete, the button stays permanently green as ✓ Downloaded (remembered across scrolling and reloads).',
+        'Click Stash beside Bookmark — click multiple posts in a row to queue them sequentially without rate limits.',
+        'Once verified complete, the button stays permanently green as ✓ Stashed across scrolling and reloads.',
       ],
       localNote:
-        'Both public (11-char) and private (38–39-char) shortcodes are decoded locally inside your browser using your own logged-in session.',
+        'Both public (11-char) and private (38–39-char) shortcodes decode locally and save into Posts using your own logged-in session.',
       sampleItem: SAMPLE_ITEMS.post,
     },
     {
       id: 'story',
       label: 'Stories & Highlights',
-      shortDesc: 'Floating dock: This Slide & All Slides',
+      shortDesc: 'Rusty · Story dock: Stash & Hoard',
       urlBar: 'https://www.instagram.com/stories/highlights/17992837465123456/',
-      headline: 'Floating dock with active-slide detection',
+      headline: 'Unified dock with Stash (this slide) & Hoard (all slides)',
       summary:
-        'Whenever you open a Story or Highlight, a Liquid Glass dock appears in the bottom-right corner. Save only the currently visible slide or archive every slide in one click.',
+        'Whenever you open a Story or Highlight, the Liquid Glass Rusty · Story dock appears automatically. Click Stash for the active slide or Hoard to archive every slide into Stories or Highlights.',
       whereItAppears: '/stories/<username>/ and /stories/highlights/<id>/',
       howToUse: [
         'Open an active Story or any Highlight album from any profile.',
-        'Click Download This Slide to save the currently playing slide (automatically detected from the progress bar).',
-        'Or click All Slides to archive the entire Story/Highlight into its titled subfolder.',
+        'Click Stash to save the currently visible slide (detected automatically from the progress bar).',
+        'Or click Hoard to archive every slide into Stories or Highlights/<Title>.',
       ],
       localNote:
-        'Fetches original HD video & photos via reels_media with automatic DOM fallback if an endpoint is temporarily throttled.',
+        'Includes live per-file progress (MB & %) plus automatic DOM fallback if an endpoint is temporarily throttled.',
       sampleItem: SAMPLE_ITEMS.story,
     },
     {
       id: 'reels',
       label: 'Fullscreen Reels',
-      shortDesc: 'Download HD Reel dock (MP4 + audio)',
+      shortDesc: 'Rusty · Reels dock: Stash MP4 + audio',
       urlBar: 'https://www.instagram.com/reels/',
-      headline: 'Original HD MP4 video complete with audio',
+      headline: 'Stash original MP4 video complete with audio',
       summary:
-        'Inside the vertical fullscreen Reels feed, the floating Download HD Reel dock detects whichever video is centered and playing, then saves the original MP4 file (never a broken blob).',
+        'Inside the vertical fullscreen Reels feed, the draggable Rusty · Reels dock detects the centered playing video and saves the original MP4 file (never a broken blob) straight into Reels.',
       whereItAppears: '/reels/ (fullscreen vertical feed) and /reel/<shortcode>/',
       howToUse: [
-        'Scroll through the Reels tab as usual until you find a video worth keeping.',
-        'Click Download HD Reel in the top-right draggable dock (clear of Instagram’s bottom-right Messages widget).',
-        'The highest-resolution MP4 with audio saves straight into your reels subfolder.',
+        'Scroll through the Reels tab until you find a video worth keeping.',
+        'Click Stash in the top-right draggable dock (clear of Instagram’s bottom-right Messages widget).',
+        'Watch live per-file progress right on the dock as the highest-quality MP4 saves into Reels.',
       ],
       localNote:
         'Stays accurate even when the address bar only displays /reels/ without a shortcode.',
@@ -282,37 +285,37 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'saved',
       label: 'Saved Posts',
-      shortDesc: 'Bulk download + limit & auto-unsave',
-      urlBar: 'https://www.instagram.com/rusty_user/saved/all-posts/',
-      headline: 'Bulk archive saved posts + verified auto-unsave',
+      shortDesc: 'Rusty · Saved dock: Hoard (default 30) + auto-unsave',
+      urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
+      headline: 'Hoard Saved posts + auto-unsave enabled by default',
       summary:
-        'Open your All Posts page or any saved collection. The top-right draggable dock stays clear of Instagram’s Messages widget and lets you set a post limit plus verified auto-unsave.',
+        'Open Saved -> All Posts or any collection. The draggable Rusty · Saved dock starts with a 30-post Hoard limit and Auto-unsave checked by default—sorting every file cleanly into Posts or Reels with zero redundant saved folder.',
       whereItAppears: '/<username>/saved/all-posts/ and /saved/<collection>/<id>/',
       howToUse: [
         'Navigate to Saved -> All Posts or a specific collection on your Instagram profile.',
-        'Set the post Limit (e.g. 20, or 0 for all) and check Auto-unsave if desired.',
-        'Click Download Saved. Posts are processed one by one and unsaved only after every slide finishes downloading (with automatic native Bookmark fallback).',
+        'Default Hoard limit is ready at 30 posts (set 0 for all) with Auto-unsave enabled by default.',
+        'Click Hoard. Rusty collects post-by-post with live per-file progress & diagnostic logs, unsaving only after every slide completes.',
       ],
       localNote:
-        'Includes live Queued/Downloaded/Unsaved counters and a locally persisted diagnostic log that never resets when post modals open and close.',
+        'Items hoarded from Saved route automatically to their true Instagram category (Posts or Reels) inside RustySquirrel/<username>/.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
       id: 'popup',
       label: 'Popup & Settings',
-      shortDesc: 'Auto-scroll, local stats/history, logs & folders',
+      shortDesc: 'Auto-scroll, Stash/Hoard hint, history & logs',
       urlBar: 'chrome-extension://rusty-squirrel/popup.html',
-      headline: 'Selective bulk controls, local stats & persisted logs',
+      headline: 'Selective Hoard controls, quick glossary & local settings',
       summary:
-        'Click the Rusty Squirrel icon in your Chrome or Brave toolbar to scan the current tab, auto-scroll long profiles, or open Settings to view local download stats/history and copy saved diagnostic logs.',
+        'Click the Rusty Squirrel icon in Chrome or Brave to scan the active tab, auto-scroll long profiles, glance at the Stash/Hoard guide, or open Settings for local history and duplicate scanning.',
       whereItAppears: 'Chrome & Brave extensions toolbar at the top-right of your browser.',
       howToUse: [
         'Click the Rusty Squirrel squirrel icon in the toolbar while on instagram.com.',
-        'Use Scan This Page or Auto-Scroll Profile to preview and selectively pick media before downloading.',
-        'Click Settings in the popup header to change language (EN/ID), base folder, inspect local download history/stats, or copy saved diagnostic logs.',
+        'Use Scan This Page or Auto-Scroll Profile, then click Hoard to archive selected media.',
+        'Click Settings in the popup header to customize RustySquirrel folders, switch EN/ID, view stats, or run the duplicate scanner.',
       ],
       localNote:
-        'Preferences, download history, and diagnostic logs stay in chrome.storage.local with zero external accounts or cloud sync.',
+        'Preferences, download history, and diagnostic logs stay 100% in chrome.storage.local with zero external servers.',
       sampleItem: SAMPLE_ITEMS.popup,
     },
   ],
@@ -323,14 +326,14 @@ const STORY_SLIDES_BY_LANG: Record<
   { id: number; title: string; image: string; shortcode: string }[]
 > = {
   id: [
-    { id: 0, title: 'Slide 1 · Glasir Stoneware', image: highlightCeramicsImg, shortcode: 'HL_Kriya01' },
-    { id: 1, title: 'Slide 2 · Seduh Pagi V60', image: storyCoffeeImg, shortcode: 'HL_Kriya02' },
-    { id: 2, title: 'Slide 3 · Fasad Beton Ubud', image: postArchImg, shortcode: 'HL_Kriya03' },
+    { id: 0, title: 'Slide 1 · Biji Ek Matang', image: SQUIRREL_HIGHLIGHT_IMG, shortcode: 'HL_OakVault01' },
+    { id: 1, title: 'Slide 2 · Potret Tupai Merah', image: SQUIRREL_STORY_IMG, shortcode: 'HL_OakVault02' },
+    { id: 2, title: 'Slide 3 · Panen Ranting Ek', image: SQUIRREL_POST_IMG, shortcode: 'HL_OakVault03' },
   ],
   en: [
-    { id: 0, title: 'Slide 1 · Stoneware Glaze', image: highlightCeramicsImg, shortcode: 'HL_Kriya01' },
-    { id: 1, title: 'Slide 2 · Morning V60 Pour', image: storyCoffeeImg, shortcode: 'HL_Kriya02' },
-    { id: 2, title: 'Slide 3 · Ubud Concrete Facade', image: postArchImg, shortcode: 'HL_Kriya03' },
+    { id: 0, title: 'Slide 1 · Ripe Oak Acorn', image: SQUIRREL_HIGHLIGHT_IMG, shortcode: 'HL_OakVault01' },
+    { id: 1, title: 'Slide 2 · Red Squirrel Portrait', image: SQUIRREL_STORY_IMG, shortcode: 'HL_OakVault02' },
+    { id: 2, title: 'Slide 3 · Oak Branch Harvest', image: SQUIRREL_POST_IMG, shortcode: 'HL_OakVault03' },
   ],
 };
 
@@ -339,12 +342,12 @@ const REEL_SLIDES_BY_LANG: Record<
   { id: number; title: string; image: string; shortcode: string }[]
 > = {
   id: [
-    { id: 0, title: '@nadia.arsitektur · Hujan Sore Kyoto', image: reelKyotoImg, shortcode: 'RL_KyotoDusk92' },
-    { id: 1, title: '@nadia.arsitektur · Tebing Nusa Penida', image: reelCoastalImg, shortcode: 'RL_NusaCliff41' },
+    { id: 0, title: '@rusty.acorns · Tupai di Daun Gugur', image: SQUIRREL_REEL_AUTUMN_IMG, shortcode: 'RL_AutumnOak92' },
+    { id: 1, title: '@rusty.acorns · Camilan Hazelnut Pagi', image: SQUIRREL_REEL_HAZELNUT_IMG, shortcode: 'RL_Hazelnut41' },
   ],
   en: [
-    { id: 0, title: '@nadia.arsitektur · Evening Rain in Kyoto', image: reelKyotoImg, shortcode: 'RL_KyotoDusk92' },
-    { id: 1, title: '@nadia.arsitektur · Nusa Penida Cliffs', image: reelCoastalImg, shortcode: 'RL_NusaCliff41' },
+    { id: 0, title: '@rusty.acorns · Squirrel in Autumn Leaves', image: SQUIRREL_REEL_AUTUMN_IMG, shortcode: 'RL_AutumnOak92' },
+    { id: 1, title: '@rusty.acorns · Morning Hazelnut Snack', image: SQUIRREL_REEL_HAZELNUT_IMG, shortcode: 'RL_Hazelnut41' },
   ],
 };
 
@@ -353,20 +356,20 @@ const SAVED_GRID_BY_LANG: Record<
   { id: string; image: string; label: string }[]
 > = {
   id: [
-    { id: 'sv-1', image: postArchImg, label: 'Vila Ubud' },
-    { id: 'sv-2', image: highlightCeramicsImg, label: 'Glasir Keramik' },
-    { id: 'sv-3', image: reelKyotoImg, label: 'Gang Gion' },
-    { id: 'sv-4', image: privateStudioImg, label: 'Maket Studio' },
-    { id: 'sv-5', image: storyCoffeeImg, label: 'Seduh V60' },
-    { id: 'sv-6', image: reelCoastalImg, label: 'Nusa Penida' },
+    { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Biji Ek Tuntorp' },
+    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Ek Keila' },
+    { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Daun Gugur' },
+    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Sarang Oak' },
+    { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Tupai Merah' },
+    { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
   ],
   en: [
-    { id: 'sv-1', image: postArchImg, label: 'Ubud Villa' },
-    { id: 'sv-2', image: highlightCeramicsImg, label: 'Ceramic Glaze' },
-    { id: 'sv-3', image: reelKyotoImg, label: 'Gion Alley' },
-    { id: 'sv-4', image: privateStudioImg, label: 'Studio Model' },
-    { id: 'sv-5', image: storyCoffeeImg, label: 'V60 Pour' },
-    { id: 'sv-6', image: reelCoastalImg, label: 'Nusa Penida' },
+    { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Tuntorp Acorns' },
+    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Keila Acorn' },
+    { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Autumn Leaves' },
+    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Oak Hollow' },
+    { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Red Squirrel' },
+    { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
   ],
 };
 
@@ -384,8 +387,8 @@ export function ExtensionGuideView({
   const [storyFeedback, setStoryFeedback] = useState<string>('');
   const [reelIdx, setReelIdx] = useState<number>(0);
   const [reelFeedback, setReelFeedback] = useState<string>('');
-  const [savedLimit, setSavedLimit] = useState<number>(4);
-  const [savedAutoUnsave, setSavedAutoUnsave] = useState<boolean>(true);
+  const [savedLimit, setSavedLimit] = useState<number>(DEFAULT_HOARD_LIMIT);
+  const [savedAutoUnsave, setSavedAutoUnsave] = useState<boolean>(DEFAULT_SAVED_AUTO_UNSAVE);
   const [unsavedIds, setUnsavedIds] = useState<string[]>([]);
   const [savedCompletedCount, setSavedCompletedCount] = useState<number>(0);
   const [savedStatus, setSavedStatus] = useState<string>('');
@@ -423,8 +426,8 @@ export function ExtensionGuideView({
       setPostBtnState('done');
       setLastReceipt(
         isEn
-          ? `Verified save: ${liveOutputPath} (marked ✓ Downloaded)`
-          : `Tersimpan terverifikasi: ${liveOutputPath} (ditandai ✓ Terunduh)`
+          ? `Rusty stashed 1 post -> ${liveOutputPath} (marked ✓ Stashed)`
+          : `Berhasil dipungut ke ${liveOutputPath} (ditandai ✓ Stashed)`
       );
     }, 320);
   };
@@ -432,15 +435,15 @@ export function ExtensionGuideView({
   const handleTriggerStoryDemo = (allSlides: boolean) => {
     const slide = storySlides[storySlideIdx] ?? storySlides[0];
     if (allSlides) {
-      setStoryFeedback(isEn ? 'Saved (3)' : 'Tersimpan (3)');
+      setStoryFeedback(isEn ? '✓ Hoarded (3)' : '✓ Terkumpul (3)');
       setLastReceipt(
         isEn
-          ? `Simulated 3 Highlight slides saved to Downloads/${settings.baseFolder || 'Rusty Squirrel'}/...`
-          : `Simulasi 3 slide Highlight tersimpan ke Downloads/${settings.baseFolder || 'Rusty Squirrel'}/...`
+          ? `Rusty hoarded 3 Highlight slides to Downloads/${settings.baseFolder || 'RustySquirrel'}/rusty.acorns/Highlights/Oak Harvest/...`
+          : `Rusty mengumpulkan 3 slide Highlight ke Downloads/${settings.baseFolder || 'RustySquirrel'}/rusty.acorns/Highlights/Oak Harvest/...`
       );
     } else {
       setStoryFeedback(
-        isEn ? `Slide ${storySlideIdx + 1} saved` : `Slide ${storySlideIdx + 1} tersimpan`
+        isEn ? '✓ Stashed' : '✓ Dipungut'
       );
       const path = `Downloads/${buildAutoSavePath(
         { ...SAMPLE_ITEMS.story, shortcode: slide.shortcode },
@@ -448,8 +451,8 @@ export function ExtensionGuideView({
       )}`;
       setLastReceipt(
         isEn
-          ? `Simulated active slide (${slide.shortcode}) saved: ${path}`
-          : `Simulasi slide aktif (${slide.shortcode}) tersimpan: ${path}`
+          ? `Rusty stashed active slide (${slide.shortcode}): ${path}`
+          : `Rusty memungut slide aktif (${slide.shortcode}): ${path}`
       );
     }
     setTimeout(() => setStoryFeedback(''), 2400);
@@ -457,15 +460,15 @@ export function ExtensionGuideView({
 
   const handleTriggerReelDemo = () => {
     const reel = reelSlides[reelIdx] ?? reelSlides[0];
-    setReelFeedback(isEn ? 'Saved (HD MP4)' : 'Tersimpan (MP4 HD)');
+    setReelFeedback('✓ Stashed');
     const path = `Downloads/${buildAutoSavePath(
       { ...SAMPLE_ITEMS.reels, shortcode: reel.shortcode },
       settings
     )}`;
     setLastReceipt(
       isEn
-        ? `Simulated HD MP4 video saved: ${path}`
-        : `Simulasi video MP4 HD tersimpan: ${path}`
+        ? `Rusty stashed original MP4 Reel: ${path}`
+        : `Rusty memungut video MP4 asli: ${path}`
     );
     setTimeout(() => setReelFeedback(''), 2400);
   };
@@ -498,22 +501,22 @@ export function ExtensionGuideView({
       setUnsavedIds(picked);
       setSavedStatus(
         isEn
-          ? `Done! ${filesCount} HD files downloaded & ${count}/${count} posts auto-unsaved.`
-          : `Selesai! ${filesCount} file HD diunduh & ${count}/${count} postingan di-unsave otomatis.`
+          ? `Done! Rusty hoarded ${filesCount} files & auto-unsaved ${count}/${count} posts.`
+          : `Selesai! Rusty mengumpulkan ${filesCount} file & meng-unsave ${count}/${count} postingan otomatis.`
       );
     } else {
       setUnsavedIds([]);
       setSavedStatus(
         isEn
-          ? `Done! ${filesCount} HD files downloaded (bookmarks preserved).`
-          : `Selesai! ${filesCount} file HD diunduh (bookmark tetap dipertahankan).`
+          ? `Done! Rusty hoarded ${filesCount} files (bookmarks preserved).`
+          : `Selesai! Rusty mengumpulkan ${filesCount} file (bookmark tetap dipertahankan).`
       );
     }
     const path = `Downloads/${buildAutoSavePath(SAMPLE_ITEMS.saved, settings)}`;
     setLastReceipt(
       isEn
-        ? `Simulated Saved batch (${count} posts, ${filesCount} files) -> ${path}`
-        : `Simulasi batch Tersimpan (${count} post, ${filesCount} file) -> ${path}`
+        ? `Rusty hoarded Saved batch (${count} posts, ${filesCount} files) -> ${path}`
+        : `Rusty mengumpulkan batch Saved (${count} post, ${filesCount} file) -> ${path}`
     );
   };
 
@@ -535,7 +538,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.6.8</span>
+              <span>v1.7.0</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -543,14 +546,14 @@ export function ExtensionGuideView({
 
           <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-950 dark:text-white leading-[1.12] max-w-2xl">
             {isEn
-              ? 'Download HD Instagram media right on the page you are viewing'
-              : 'Unduh media Instagram HD langsung di halaman yang sedang Anda buka'}
+              ? 'Stash & Hoard Instagram media right on the page you are viewing'
+              : 'Stash & Hoard media Instagram langsung di halaman yang Anda buka'}
           </h1>
 
           <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
             {isEn
-              ? 'Rusty Squirrel is not a paste-link website. Install it once in Chrome or Brave, and clean HD download buttons and floating docks appear natively across posts, profiles, Stories, Highlights, fullscreen Reels, and Saved Posts—using your own session with zero external servers.'
-              : 'Rusty Squirrel bukan situs tempel tautan. Pasang sekali di Chrome atau Brave, lalu tombol unduh HD dan dock mengambang muncul rapi di postingan, halaman profil, Story, Highlight, Reels layar penuh, hingga Postingan Tersimpan—memakai sesi login Anda sendiri tanpa server luar.'}
+              ? 'Rusty Squirrel is not a paste-link website. Install it once in Chrome or Brave to Stash single posts or Hoard entire profiles, Stories, Highlights, Reels, and Saved collections in original quality—using your own session with zero external servers.'
+              : 'Rusty Squirrel bukan situs tempel tautan. Pasang sekali di Chrome atau Brave untuk Stash (memungut satuan) atau Hoard (mengumpulkan massal) dari postingan, profil, Story, Highlight, Reels, hingga Saved dalam kualitas asli tertinggi—memakai sesi Anda sendiri tanpa server luar.'}
           </p>
 
           <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -579,7 +582,7 @@ export function ExtensionGuideView({
             <span>
               {isEn ? 'Auto-saves to ' : 'Simpan otomatis ke '}
               <code className="font-mono text-slate-700 dark:text-slate-300">
-                Downloads/{settings.baseFolder || 'Rusty Squirrel'}/
+                Downloads/{settings.baseFolder || 'RustySquirrel'}/
               </code>
             </span>
           </div>
@@ -589,7 +592,7 @@ export function ExtensionGuideView({
         <div className="lg:col-span-5 liquid-glass rounded-3xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-black/[0.06] dark:border-white/[0.08]">
             <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-              {isEn ? 'Where does the extension appear?' : 'Di mana ekstensi ini bekerja?'}
+              {isEn ? 'Where does Rusty appear?' : 'Di mana si Rusty bekerja?'}
             </h2>
             <span className="text-xs font-mono text-slate-500 dark:text-slate-400">instagram.com</span>
           </div>
@@ -618,6 +621,88 @@ export function ExtensionGuideView({
               </li>
             ))}
           </ul>
+        </div>
+      </section>
+
+      {/* Section 1.5: Kamus si Rusty — Stash vs Hoard */}
+      <section
+        id="kamus-rusty"
+        data-testid="kamus-rusty-section"
+        className="liquid-glass rounded-3xl p-6 sm:p-7 space-y-5"
+      >
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
+          <div className="space-y-1">
+            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
+              {isEn ? "Rusty's Glossary: Stash vs Hoard" : 'Kamus si Rusty: Stash vs Hoard'}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {isEn
+                ? 'Two clear buttons across Instagram—no redundant "HD" suffixes because Rusty always downloads the highest native resolution automatically.'
+                : 'Dua istilah ringkas di seluruh tombol Instagram—tanpa embel-embel "HD" karena Rusty otomatis selalu mengambil kualitas asli tertinggi.'}
+            </p>
+          </div>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            {isEn ? 'Stash · Hoard · Clean Folders' : 'Memungut · Mengumpulkan · Folder Rapi'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                Stash
+              </h3>
+              <span className="text-xs font-medium text-[#E1306C]">
+                {isEn ? 'Single Save · 1 item' : 'Memungut · Satuan'}
+              </span>
+            </div>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {isEn
+                ? 'Use Stash to quickly pick up 1 post, 1 fullscreen Reel, or 1 active Story/Highlight slide. Click Stash across several posts in a row to queue them sequentially, and watch each button turn permanently into ✓ Stashed.'
+                : 'Dipakai untuk memungut cepat 1 postingan, 1 video Reels layar penuh, atau 1 slide Story/Highlight aktif. Klik Stash di beberapa postingan berurutan untuk masuk antrean otomatis, lalu tombol berubah permanen menjadi ✓ Stashed.'}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                Hoard
+              </h3>
+              <span className="text-xs font-medium text-[#E1306C]">
+                {isEn ? 'Bulk Archive · Default 30' : 'Mengumpulkan · Massal (Default 30)'}
+              </span>
+            </div>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {isEn
+                ? 'Use Hoard to collect many posts at once from a Profile, Saved Posts, or all slides of a Story/Highlight. Bulk Hoard defaults to 30 posts (set 0 for all), and Auto-unsave is ready by default exclusively on Saved pages.'
+                : 'Dipakai untuk mengumpulkan / mengoleksi banyak konten sekaligus dari halaman Profil, Saved, atau seluruh slide Story/Highlight. Batas default Hoard siap di 30 post (0 = semua), dan Auto-unsave aktif bawaan khusus di halaman Saved.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+          <span>
+            {isEn ? (
+              <>
+                <strong>Folder structure stays predictable:</strong>{' '}
+                <code className="font-mono text-slate-800 dark:text-slate-200">
+                  Downloads/{settings.baseFolder || 'RustySquirrel'}/&lt;username&gt;/Posts · Reels · Stories · Highlights
+                </code>
+              </>
+            ) : (
+              <>
+                <strong>Folder tetap rapi & mudah dicari:</strong>{' '}
+                <code className="font-mono text-slate-800 dark:text-slate-200">
+                  Downloads/{settings.baseFolder || 'RustySquirrel'}/&lt;username&gt;/Posts · Reels · Stories · Highlights
+                </code>
+              </>
+            )}
+          </span>
+          <span className="text-slate-500 dark:text-slate-400 shrink-0">
+            {isEn
+              ? 'Saved items auto-sort into Posts or Reels'
+              : 'Konten Saved otomatis masuk ke Posts atau Reels'}
+          </span>
         </div>
       </section>
 
@@ -719,14 +804,13 @@ export function ExtensionGuideView({
                     <div className="flex items-center gap-2.5">
                       <span className="w-7 h-7 rounded-full ig-story-ring p-[1.5px]">
                         <img
-                          src={postArchImg}
-                          alt="@nadia.arsitektur avatar"
-                          referrerPolicy="no-referrer"
+                          src={SQUIRREL_STORY_IMG}
+                          alt="@rusty.acorns avatar"
                           className="w-full h-full rounded-full object-cover"
                         />
                       </span>
                       <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                        nadia.arsitektur
+                        rusty.acorns
                       </span>
                     </div>
                     <span className="text-xs text-slate-400">•••</span>
@@ -734,13 +818,12 @@ export function ExtensionGuideView({
 
                   <div className="relative aspect-[4/3] bg-slate-900">
                     <img
-                      src={postArchImg}
+                      src={SQUIRREL_POST_IMG}
                       alt={
                         isEn
-                          ? 'Sample Instagram architecture post'
-                          : 'Contoh postingan arsitektur di Instagram'
+                          ? 'Real photograph of oak acorns on a branch'
+                          : 'Foto asli biji ek di ranting pohon oak'
                       }
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                     <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/65 text-white text-[11px] font-mono tabular-nums">
@@ -748,7 +831,7 @@ export function ExtensionGuideView({
                     </span>
                   </div>
 
-                  {/* Authentic Instagram Action Bar with Rusty Squirrel HD Button beside Bookmark */}
+                  {/* Authentic Instagram Action Bar with Rusty Squirrel Stash Button beside Bookmark */}
                   <div className="px-3.5 py-3 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-3.5 text-slate-800 dark:text-slate-200">
                       <Heart className="w-5 h-5" aria-hidden="true" />
@@ -763,11 +846,11 @@ export function ExtensionGuideView({
                         title={
                           postBtnState === 'done'
                             ? isEn
-                              ? 'Already downloaded · Click to re-download'
-                              : 'Sudah terunduh · Klik untuk unduh ulang'
+                              ? 'Already stashed · Click to stash again'
+                              : 'Sudah dipungut · Klik untuk pungut ulang'
                             : isEn
-                            ? 'Download HD with Rusty Squirrel'
-                            : 'Unduh HD dengan Rusty Squirrel'
+                            ? 'Stash original quality with Rusty Squirrel'
+                            : 'Memungut kualitas asli dengan Rusty Squirrel'
                         }
                         className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           postBtnState === 'done'
@@ -783,13 +866,11 @@ export function ExtensionGuideView({
                         <span>
                           {postBtnState === 'loading'
                             ? isEn
-                              ? 'Downloading...'
-                              : 'Mengunduh...'
+                              ? 'Stashing...'
+                              : 'Memungut...'
                             : postBtnState === 'done'
-                            ? isEn
-                              ? 'Downloaded'
-                              : 'Terunduh'
-                            : 'HD'}
+                            ? 'Stashed'
+                            : 'Stash'}
                         </span>
                       </button>
                       <Bookmark className="w-5 h-5 text-slate-800 dark:text-slate-200" aria-hidden="true" />
@@ -797,10 +878,10 @@ export function ExtensionGuideView({
                   </div>
 
                   <div className="px-3.5 pb-3.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    <strong className="text-slate-900 dark:text-white mr-1">nadia.arsitektur</strong>
+                    <strong className="text-slate-900 dark:text-white mr-1">rusty.acorns</strong>
                     {isEn
-                      ? 'Ubud courtyard villa — exposed concrete meets warm afternoon teak.'
-                      : 'Vila halaman dalam Ubud — beton ekspos berpadu kayu jati sore hari.'}
+                      ? 'Autumn oak acorns ready for the winter stash in Tuntorp.'
+                      : 'Panen biji ek musim gugur di Tuntorp, siap dipungut untuk cadangan musim dingin.'}
                   </div>
                 </div>
               )}
@@ -811,7 +892,6 @@ export function ExtensionGuideView({
                   <img
                     src={storySlides[storySlideIdx].image}
                     alt={storySlides[storySlideIdx].title}
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/80" />
@@ -836,9 +916,7 @@ export function ExtensionGuideView({
                       ))}
                     </div>
                     <div className="flex items-center justify-between text-white text-xs">
-                      <span className="font-semibold">
-                        {isEn ? 'Materials & Ceramics' : 'Material & Keramik'}
-                      </span>
+                      <span className="font-semibold">Oak Harvest</span>
                       <span className="font-mono text-[11px] text-white/80">
                         Slide {storySlideIdx + 1}/3
                       </span>
@@ -846,7 +924,7 @@ export function ExtensionGuideView({
                   </div>
 
                   {/* Slide Switcher Helper */}
-                  <div className="absolute inset-x-3 bottom-16 flex items-center justify-between text-[11px] text-white/90">
+                  <div className="absolute inset-x-3 bottom-24 flex items-center justify-between text-[11px] text-white/90">
                     <span>{storySlides[storySlideIdx].title}</span>
                     <button
                       type="button"
@@ -857,25 +935,42 @@ export function ExtensionGuideView({
                     </button>
                   </div>
 
-                  {/* Authentic Bottom-Right Liquid Glass Story/Highlight Dock */}
-                  <div className="absolute right-3 bottom-3 left-3 flex items-center justify-end gap-1.5 p-1.5 rounded-2xl bg-[#0F1118]/85 backdrop-blur-xl border border-white/15 shadow-xl">
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerStoryDemo(false)}
-                      className="ig-primary-btn h-8 px-3 rounded-full text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>
-                        {storyFeedback || (isEn ? 'This Slide' : 'Unduh Slide Ini')}
+                  {/* Unified Liquid Glass Story/Highlight Dock */}
+                  <div className="absolute right-3 bottom-3 left-3 p-2 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90">
+                        <img
+                          src={iconPreviewUrl}
+                          alt=""
+                          width={16}
+                          height={16}
+                          className="w-4 h-4 rounded-[4px]"
+                        />
+                        <span>Rusty · Story</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {storySlides[storySlideIdx].shortcode}
                       </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerStoryDemo(true)}
-                      className="h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                    >
-                      <span>{isEn ? 'All Slides' : 'Semua Slide'}</span>
-                    </button>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerStoryDemo(false)}
+                        title={isEn ? 'Stash current slide' : 'Memungut slide aktif'}
+                        className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{storyFeedback || 'Stash'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerStoryDemo(true)}
+                        title={isEn ? 'Hoard all slides' : 'Mengumpulkan semua slide'}
+                        className="h-8 px-3.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <span>Hoard</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -886,7 +981,6 @@ export function ExtensionGuideView({
                   <img
                     src={reelSlides[reelIdx].image}
                     alt={reelSlides[reelIdx].title}
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/85" />
@@ -910,7 +1004,7 @@ export function ExtensionGuideView({
                     </span>
                   </div>
 
-                  <div className="absolute left-3 right-3 bottom-16 text-white space-y-1">
+                  <div className="absolute left-3 right-3 bottom-24 text-white space-y-1">
                     <div className="text-xs font-semibold">{reelSlides[reelIdx].title}</div>
                     <div className="text-[11px] font-mono text-white/75">
                       {isEn ? 'Active reel: ' : 'Deteksi aktif: '}
@@ -918,15 +1012,26 @@ export function ExtensionGuideView({
                     </div>
                   </div>
 
-                  {/* Authentic Bottom-Right Reels Dock */}
-                  <div className="absolute right-3 bottom-3 p-1.5 rounded-2xl bg-[#0F1118]/85 backdrop-blur-xl border border-white/15 shadow-xl">
+                  {/* Unified Liquid Glass Reels Dock */}
+                  <div className="absolute right-3 bottom-3 p-2 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 shadow-xl space-y-1.5 min-w-[168px]">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90">
+                      <img
+                        src={iconPreviewUrl}
+                        alt=""
+                        width={16}
+                        height={16}
+                        className="w-4 h-4 rounded-[4px]"
+                      />
+                      <span>Rusty · Reels</span>
+                    </div>
                     <button
                       type="button"
                       onClick={handleTriggerReelDemo}
-                      className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      title={isEn ? 'Stash active Reel (MP4 + audio)' : 'Memungut Reel aktif (MP4 + audio)'}
+                      className="ig-primary-btn w-full h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{reelFeedback || (isEn ? 'Download HD Reel' : 'Unduh Reel HD')}</span>
+                      <span>{reelFeedback || 'Stash'}</span>
                     </button>
                   </div>
                 </div>
@@ -935,32 +1040,48 @@ export function ExtensionGuideView({
               {/* 4. SAVED POSTS VIEW */}
               {activeSurface === 'saved' && (
                 <div className="relative w-full h-full flex flex-col justify-start gap-4">
-                  {/* Authentic Top-Right Draggable Saved Posts Dock (clear of IG bottom-right Messages widget) */}
+                  {/* Unified Top-Right Draggable Rusty · Saved Dock */}
                   <div className="self-end w-full sm:w-auto max-w-full p-2.5 rounded-2xl bg-[#0F1118]/90 backdrop-blur-xl border border-white/15 text-slate-100 shadow-2xl space-y-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        className="inline-flex items-center justify-center text-white/45 select-none"
-                        title={isEn ? 'Draggable dock handle' : 'Pegangan geser dock'}
-                        aria-hidden="true"
-                      >
-                        <svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor">
-                          <circle cx="3.5" cy="2.5" r="1.2" />
-                          <circle cx="8.5" cy="2.5" r="1.2" />
-                          <circle cx="3.5" cy="7" r="1.2" />
-                          <circle cx="8.5" cy="7" r="1.2" />
-                          <circle cx="3.5" cy="11.5" r="1.2" />
-                          <circle cx="8.5" cy="11.5" r="1.2" />
-                        </svg>
+                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="inline-flex items-center justify-center text-white/45 select-none"
+                          title={isEn ? 'Draggable dock handle' : 'Pegangan geser dock'}
+                          aria-hidden="true"
+                        >
+                          <svg width="10" height="14" viewBox="0 0 12 14" fill="currentColor">
+                            <circle cx="3.5" cy="2.5" r="1.2" />
+                            <circle cx="8.5" cy="2.5" r="1.2" />
+                            <circle cx="3.5" cy="7" r="1.2" />
+                            <circle cx="8.5" cy="7" r="1.2" />
+                            <circle cx="3.5" cy="11.5" r="1.2" />
+                            <circle cx="8.5" cy="11.5" r="1.2" />
+                          </svg>
+                        </span>
+                        <img
+                          src={iconPreviewUrl}
+                          alt=""
+                          width={16}
+                          height={16}
+                          className="w-4 h-4 rounded-[4px]"
+                        />
+                        <span className="text-[11px] font-semibold text-white">Rusty · Saved</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {isEn ? 'Auto -> Posts / Reels' : 'Otomatis -> Posts / Reels'}
                       </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
-                        <span>{isEn ? 'Limit' : 'Jumlah'}</span>
+                        <span>{isEn ? 'Limit' : 'Batas'}</span>
                         <input
                           type="number"
                           min={0}
                           max={500}
                           value={savedLimit}
                           onChange={(e) => setSavedLimit(Math.max(0, Number(e.target.value) || 0))}
-                          aria-label={isEn ? 'Saved post count limit' : 'Jumlah postingan tersimpan'}
+                          aria-label={isEn ? 'Saved Hoard post limit' : 'Batas Hoard tersimpan'}
                           className="w-14 h-7 px-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold text-center"
                         />
                       </label>
@@ -978,10 +1099,11 @@ export function ExtensionGuideView({
                       <button
                         type="button"
                         onClick={handleTriggerSavedDemo}
-                        className="ig-primary-btn h-8 px-3.5 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        title={isEn ? 'Hoard Saved posts' : 'Mengumpulkan postingan tersimpan'}
+                        className="ig-primary-btn h-8 px-4 rounded-full text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Download Saved' : 'Unduh Tersimpan'}</span>
+                        <span>Hoard</span>
                       </button>
                       <button
                         type="button"
@@ -1013,8 +1135,8 @@ export function ExtensionGuideView({
 
                     {showSavedLogDemo && (
                       <pre className="text-[10px] font-mono text-slate-300 bg-black/55 border border-white/10 rounded-xl p-2 overflow-x-auto leading-relaxed">
-{`[SCAN] Queued ${savedTargetPosts} posts (${savedTargetFiles} HD files)
-[DL] Post 1/${savedTargetPosts} verified complete -> Downloads/${settings.baseFolder || 'Rusty Squirrel'}/
+{`[SCAN] Queued ${savedTargetPosts} posts (${savedTargetFiles} files)
+[DL] Post 1/${savedTargetPosts} verified complete -> Downloads/${settings.baseFolder || 'RustySquirrel'}/oakhollow.vault/Posts/
 [UNSAVE:DOM] Action bar matched Bookmark ribbon -> unsaved (removed=true)`}
                       </pre>
                     )}
@@ -1051,7 +1173,6 @@ export function ExtensionGuideView({
                             <img
                               src={item.image}
                               alt={item.label}
-                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
                             <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/80 to-transparent text-[10px] text-white font-medium truncate">
@@ -1093,6 +1214,11 @@ export function ExtensionGuideView({
                       </span>
                     </div>
                   </div>
+                  <div className="px-3.5 py-1.5 border-b border-white/10 bg-black/40 text-[10px] text-slate-400">
+                    {isEn
+                      ? 'Stash = single save · Hoard = bulk archive'
+                      : 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal)'}
+                  </div>
 
                   <div className="p-3.5 space-y-2.5">
                     <div className="flex items-center gap-2">
@@ -1101,8 +1227,8 @@ export function ExtensionGuideView({
                         onClick={() =>
                           setLastReceipt(
                             isEn
-                              ? `Popup scanned active tab -> ready to save to ${liveOutputPath}`
-                              : `Popup memindai tab aktif -> siap unduh ke ${liveOutputPath}`
+                              ? `Rusty scanned active tab -> ready to hoard to ${liveOutputPath}`
+                              : `Rusty memindai tab aktif -> siap dikumpulkan ke ${liveOutputPath}`
                           )
                         }
                         className="ig-primary-btn flex-1 h-8 rounded-full text-white text-xs font-semibold cursor-pointer"
@@ -1114,8 +1240,8 @@ export function ExtensionGuideView({
                         onClick={() =>
                           setLastReceipt(
                             isEn
-                              ? 'Popup running Profile Auto-Scroll with safe 350–800ms pacing.'
-                              : 'Popup menjalankan Auto-Scroll profil dengan jeda aman 350–800ms.'
+                              ? 'Rusty running Profile Auto-Scroll with safe 350–800ms pacing.'
+                              : 'Rusty menjalankan Auto-Scroll profil dengan jeda aman 350–800ms.'
                           )
                         }
                         className="h-8 px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
@@ -1126,37 +1252,35 @@ export function ExtensionGuideView({
 
                     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-[11px]">
                       <span>
-                        {isEn ? 'Post limit: ' : 'Batas post: '}
-                        <strong className="font-mono text-white">20</strong>
+                        {isEn ? 'Hoard limit: ' : 'Batas Hoard: '}
+                        <strong className="font-mono text-white">30</strong>
                       </span>
                       <span className="text-slate-300">
-                        {isEn ? 'Auto-unsave after download' : 'Unsave setelah diunduh'}
+                        {isEn ? 'Auto-unsave on Saved' : 'Unsave otomatis di Saved'}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div className="p-1.5 rounded-xl bg-white/[0.04] border border-white/10">
                         <img
-                          src={postArchImg}
-                          alt={isEn ? 'Popup preview item 1' : 'Pratinjau item popup 1'}
-                          referrerPolicy="no-referrer"
+                          src={SQUIRREL_POST_IMG}
+                          alt={isEn ? 'Popup preview acorns' : 'Pratinjau popup biji ek'}
                           className="w-full h-24 object-cover rounded-lg mb-1"
                         />
                         <div className="flex justify-between text-[10px] text-slate-400 font-mono">
                           <span>2048×1536</span>
-                          <span>JPG HD</span>
+                          <span>JPG</span>
                         </div>
                       </div>
                       <div className="p-1.5 rounded-xl bg-white/[0.04] border border-white/10">
                         <img
-                          src={reelKyotoImg}
-                          alt={isEn ? 'Popup preview item 2' : 'Pratinjau item popup 2'}
-                          referrerPolicy="no-referrer"
+                          src={SQUIRREL_REEL_AUTUMN_IMG}
+                          alt={isEn ? 'Popup preview red squirrel' : 'Pratinjau popup tupai merah'}
                           className="w-full h-24 object-cover rounded-lg mb-1"
                         />
                         <div className="flex justify-between text-[10px] text-slate-400 font-mono">
                           <span>1080×1920</span>
-                          <span>MP4 HD</span>
+                          <span>MP4</span>
                         </div>
                       </div>
                     </div>
@@ -1298,11 +1422,11 @@ export function ExtensionGuideView({
               <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {isEn ? (
                   <>
-                    Files go straight into <code className="font-mono text-xs">Downloads/{settings.baseFolder || 'Rusty Squirrel'}/</code> grouped by username and category with rate-limit-safe delays.
+                    Files go straight into <code className="font-mono text-xs">Downloads/{settings.baseFolder || 'RustySquirrel'}/</code> grouped by username and official Instagram category (<code className="font-mono text-xs">Posts</code>, <code className="font-mono text-xs">Reels</code>, <code className="font-mono text-xs">Stories</code>, <code className="font-mono text-xs">Highlights</code>).
                   </>
                 ) : (
                   <>
-                    Berkas langsung diarahkan ke <code className="font-mono text-xs">Downloads/{settings.baseFolder || 'Rusty Squirrel'}/</code> berdasarkan username dan kategori, dengan jeda aman anti batas permintaan.
+                    Berkas langsung diarahkan ke <code className="font-mono text-xs">Downloads/{settings.baseFolder || 'RustySquirrel'}/</code> berdasarkan username dan kategori resmi Instagram (<code className="font-mono text-xs">Posts</code>, <code className="font-mono text-xs">Reels</code>, <code className="font-mono text-xs">Stories</code>, <code className="font-mono text-xs">Highlights</code>).
                   </>
                 )}
               </p>
@@ -1407,6 +1531,12 @@ export function ExtensionGuideView({
           </button>
         </div>
       </section>
+
+      <footer className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
+        {isEn
+          ? 'Sample simulator photography features real open-licensed red squirrel (Sciurus vulgaris) & oak acorn (Quercus robur) photos from Wikimedia Commons (CC BY / CC BY-SA).'
+          : 'Foto contoh pada simulator menggunakan fotografi nyata tupai merah (Sciurus vulgaris) & biji ek (Quercus robur) berlisensi terbuka dari Wikimedia Commons (CC BY / CC BY-SA).'}
+      </footer>
     </div>
   );
 }
