@@ -39,10 +39,10 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.2',
+      version: '1.6.3',
       description: isEn
-        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, and Saved Posts (/saved/all-posts/) with optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
-        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, dan Postingan Tersimpan (/saved/all-posts/) dengan opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
+        ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
+        : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -1069,6 +1069,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const userIdCache = new Map();
   let stopScrollRequested = false;
   let savedBatchRunning = false;
+  let profileBatchRunning = false;
   let sessionRestUnsaveDead = false;
   let activeConfig = ${defaultConfigJson};
   let activeLang = '${lang}';
@@ -1234,6 +1235,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       zipSavedAndUnsaved: 'Selesai! {count} file dikemas ke .zip & {unsaved}/{total} postingan berhasil di-unsave.',
       directSavedDone: 'Selesai! {count} file HD ditulis langsung ke folder "{folder}".',
       directSavedAndUnsaved: 'Selesai! {count} file ditulis ke folder "{folder}" & {unsaved}/{total} postingan berhasil di-unsave.',
+      downloadProfile: 'Unduh Profil',
+      profileLimitTitle: '0 = unduh semua postingan di profil ini',
+      scrollingProfile: 'Menggulir profil @{user}... ({links} tautan)',
+      resolvingProfile: 'Memuat URL HD ({processed}/{total}) — {media} file...',
+      noProfileFound: 'Tidak ada postingan yang ditemukan di profil ini.',
+      profileDone: 'Selesai! {count} file HD dari @{user} berhasil diunduh.',
+      profileDirectDone: 'Selesai! {count} file HD dari @{user} ditulis ke folder "{folder}".',
+      profileZipDone: 'Selesai! {count} file HD dari @{user} dikemas ke file .zip.',
+      profileStopped: 'Dihentikan: {count} file HD dari @{user} sudah diunduh.',
     },
     en: {
       postBtnTitle: 'Download HD with Rusty Squirrel',
@@ -1292,6 +1302,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       zipSavedAndUnsaved: 'Done! {count} files bundled into .zip & {unsaved}/{total} posts unsaved.',
       directSavedDone: 'Done! {count} HD files written directly to "{folder}".',
       directSavedAndUnsaved: 'Done! {count} files written to "{folder}" & {unsaved}/{total} posts unsaved.',
+      downloadProfile: 'Download Profile',
+      profileLimitTitle: '0 = download all posts on this profile',
+      scrollingProfile: 'Scrolling @{user}... ({links} links)',
+      resolvingProfile: 'Resolving HD URLs ({processed}/{total}) — {media} files...',
+      noProfileFound: 'No posts found on this profile.',
+      profileDone: 'Done! {count} HD files from @{user} downloaded.',
+      profileDirectDone: 'Done! {count} HD files from @{user} written to "{folder}".',
+      profileZipDone: 'Done! {count} HD files from @{user} bundled into .zip.',
+      profileStopped: 'Stopped: {count} HD files from @{user} downloaded.',
     },
   };
 
@@ -1314,7 +1333,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     const nextMode = activeConfig.downloadMode || 'browser';
     const existingDock = document.getElementById(DOCK_ID);
-    if ((activeLang !== prevLang || nextMode !== prevMode) && existingDock && !savedBatchRunning) {
+    if (
+      (activeLang !== prevLang || nextMode !== prevMode) &&
+      existingDock &&
+      !savedBatchRunning &&
+      !profileBatchRunning
+    ) {
       existingDock.remove();
       syncFloatingMediaDock();
     }
@@ -3060,7 +3084,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   // Kolektor Auto-Scroll terverifikasi untuk profil virtual-scroll & saved posts (publik & privat)
-  async function autoScrollCollectProfile(maxPosts = 0, forcedCategory = null) {
+  async function autoScrollCollectProfile(maxPosts = 0, forcedCategory = null, onProgress = null) {
     stopScrollRequested = false;
     const limit = Number(maxPosts) > 0 ? Number(maxPosts) : Infinity;
     const links = new Set();
@@ -3070,16 +3094,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
     };
 
+    const emitProgress = (payload) => {
+      if (typeof onProgress === 'function') {
+        try {
+          onProgress(payload);
+        } catch {
+          // Ignore callback error
+        }
+      }
+      try {
+        chrome.runtime.sendMessage({
+          type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+          ...payload,
+        });
+      } catch {
+        // Ignore when popup is closed
+      }
+    };
+
     let sameHeightCount = 0;
     let lastCount = 0;
 
     while (!stopScrollRequested && sameHeightCount < 5 && links.size < limit) {
       collect();
-      chrome.runtime.sendMessage({
-        type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
-        phase: 'scroll',
-        collectedLinks: links.size,
-      });
+      emitProgress({ phase: 'scroll', collectedLinks: links.size });
       if (links.size >= limit) break;
       window.scrollBy(0, window.innerHeight * 0.8);
       await sleep(1200);
@@ -3109,8 +3147,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       } catch {
         // Lewati item gagal agar batch tetap berjalan
       }
-      chrome.runtime.sendMessage({
-        type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+      emitProgress({
         phase: 'resolve',
         processed: i + 1,
         total: urls.length,
@@ -3366,15 +3403,53 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return handle;
   }
 
-  function shouldPreserveFloatingDock(existingMode, nextMode, isBatchRunning, hasDialog, pathname) {
-    if (existingMode !== 'saved') return false;
-    if (isBatchRunning) return true;
-    if (hasDialog && /^\\/(?:p|reel)\\//.test(pathname || '')) return true;
+  const RESERVED_IG_TOP_ROUTES = new Set([
+    '', 'p', 'reel', 'reels', 'stories', 'explore', 'direct', 'accounts', 'saved',
+    'tv', 'create', 'about', 'legal', 'developer', 'emails', 'nametag', 'session',
+    'challenge', 'your_activity', 'archive', 'notifications', 'api', 'graphql',
+    'static', 'web', 'lite', 'oauth', 'privacy', 'terms', 'directory', 'locations',
+    'tags', 'audio', 'popular', 'channels', 'broadcast', 'press', 'blog',
+  ]);
+
+  function parseProfilePageUrl(href) {
+    if (!href) return null;
+    let pathname = '';
+    try {
+      const parsed = new URL(href);
+      if (!/(^|\\.)instagram\\.com$/i.test(parsed.hostname)) return null;
+      pathname = parsed.pathname;
+    } catch {
+      return null;
+    }
+    const segments = pathname.split('/').filter(Boolean);
+    if (segments.length === 0 || segments.length > 2) return null;
+    const username = segments[0];
+    if (!/^[A-Za-z0-9._]{1,30}$/.test(username)) return null;
+    if (RESERVED_IG_TOP_ROUTES.has(username.toLowerCase())) return null;
+    if (segments.length === 1) return { username, tab: 'posts' };
+    const sub = segments[1].toLowerCase();
+    if (sub === 'reels') return { username, tab: 'reels' };
+    if (sub === 'tagged') return { username, tab: 'tagged' };
+    if (sub === 'channel') return { username, tab: 'posts' };
+    return null;
+  }
+
+  function shouldPreserveFloatingDock(existingMode, nextMode, isSavedRunning, isProfileRunning, hasDialog, pathname) {
+    if (existingMode === 'saved') {
+      if (isSavedRunning) return true;
+      if (hasDialog && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(pathname || '')) return true;
+      return false;
+    }
+    if (existingMode === 'profile') {
+      if (isProfileRunning) return true;
+      if (hasDialog && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(pathname || '')) return true;
+      return false;
+    }
     return false;
   }
 
-  // Dock Liquid Glass mengambang bebas tabrakan (kanan atas pada /saved/ & /reels/ agar tidak menimpa Messages,
-  // kanan bawah pada Story/Highlight, serta bisa digeser bebas dengan drag handle)
+  // Dock Liquid Glass mengambang bebas tabrakan (kanan atas pada /saved/, /reels/, & halaman profil
+  // agar tidak menimpa Messages, kanan bawah pada Story/Highlight, serta bisa digeser bebas dengan drag handle)
   function syncFloatingMediaDock() {
     const href = window.location.href;
     const path = window.location.pathname;
@@ -3385,17 +3460,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       path === '/reels' ||
       path.startsWith('/reels/') ||
       (path.startsWith('/reel/') && !hasInjectedArticleBtn);
+    const profileTarget =
+      !isSavedPage && !isStoryOrHighlight && !isFullscreenReel ? parseProfilePageUrl(href) : null;
     const existing = document.getElementById(DOCK_ID);
-    const nextMode = isSavedPage ? 'saved' : isStoryOrHighlight ? 'story' : isFullscreenReel ? 'reel' : null;
+    const nextMode = isSavedPage
+      ? 'saved'
+      : isStoryOrHighlight
+        ? 'story'
+        : isFullscreenReel
+          ? 'reel'
+          : profileTarget
+            ? 'profile'
+            : null;
+    const nextProfileUser = profileTarget?.username || '';
 
-    // Jangan pernah menghancurkan atau me-reset dock Saved saat modal postingan (/p/... atau /reel/...)
-    // terbuka sementara atau saat batch Saved sedang berjalan!
+    // Jangan pernah menghancurkan atau me-reset dock Saved/Profil saat modal postingan (/p/... atau /reel/...)
+    // terbuka sementara atau saat batch sedang berjalan!
     if (
       existing &&
       shouldPreserveFloatingDock(
         existing.dataset.mode || null,
         nextMode,
         savedBatchRunning,
+        profileBatchRunning,
         Boolean(findActivePostDialog()),
         path
       )
@@ -3414,7 +3501,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       existing &&
       existing.dataset.mode === mode &&
       existing.dataset.lang === activeLang &&
-      existing.dataset.dlMode === dlMode
+      existing.dataset.dlMode === dlMode &&
+      (mode !== 'profile' || existing.dataset.profileUser === nextProfileUser)
     ) {
       return;
     }
@@ -3425,6 +3513,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     dock.dataset.mode = mode;
     dock.dataset.lang = activeLang;
     dock.dataset.dlMode = dlMode;
+    if (mode === 'profile') dock.dataset.profileUser = nextProfileUser;
     dock.style.cssText =
       'position:fixed;z-index:2147483640;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px 8px 8px;border-radius:18px;background:rgba(15,17,24,0.88);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(580px,calc(100vw - 24px));';
 
@@ -3687,7 +3776,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.2 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.3 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -4006,6 +4095,260 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       dock.appendChild(summaryBar);
       dock.appendChild(statusRow);
       dock.appendChild(logBox);
+    } else if (mode === 'profile') {
+      const profileUser = nextProfileUser || detectActiveUsername();
+      const limitLabel = document.createElement('label');
+      limitLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
+      limitLabel.innerHTML =
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="20" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
+      const limitInput = limitLabel.querySelector('input');
+
+      chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
+        const cfg = stored?.rustySquirrelConfig;
+        if (cfg && typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
+          limitInput.value = String(cfg.defaultSavedLimit);
+        }
+      });
+
+      const startBtn = makeDockBtn(t('downloadProfile'), true);
+      startBtn.title = \`@\${profileUser}\`;
+      const stopBtn = makeDockBtn(t('stop'), false);
+      stopBtn.style.display = 'none';
+
+      const summaryBar = document.createElement('div');
+      summaryBar.style.cssText =
+        'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
+
+      const statusNote = document.createElement('div');
+      statusNote.style.cssText =
+        'width:100%;font-size:11px;color:#cbd5e1;line-height:1.4;display:none;padding-left:4px;';
+
+      const setProfileStatus = (msg) => {
+        const text = String(msg || '');
+        statusNote.textContent = text;
+        statusNote.style.display = text ? 'block' : 'none';
+      };
+
+      const setProfileSummary = (metrics) => {
+        if (!metrics) {
+          summaryBar.style.display = 'none';
+          summaryBar.textContent = '';
+          return;
+        }
+        summaryBar.textContent = t('summaryDownloadOnly', {
+          targetPosts: metrics.targetPosts,
+          targetFiles: metrics.targetFiles,
+          doneFiles: metrics.doneFiles,
+          donePosts: metrics.donePosts,
+        });
+        summaryBar.style.display = 'block';
+      };
+
+      let folderBtn = null;
+      if (dlMode === 'direct_folder') {
+        folderBtn = document.createElement('button');
+        folderBtn.type = 'button';
+        folderBtn.title = t('changeFolderTitle');
+        folderBtn.style.cssText =
+          'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;';
+        const renderFolderBtnLabel = (name) => {
+          folderBtn.textContent = name ? \`📁 \${name}\` : \`📁 \${t('pickFolder')}\`;
+        };
+        renderFolderBtnLabel(activeDirectFolderName);
+        loadSavedDirHandle().then((h) => {
+          if (h?.name) renderFolderBtnLabel(h.name);
+        });
+        folderBtn.addEventListener('click', async () => {
+          const picked = await ensureDirectFolderHandle(true);
+          if (picked.ok && picked.handle?.name) {
+            renderFolderBtnLabel(picked.handle.name);
+            setProfileStatus(t('folderSelected', { name: picked.handle.name }));
+          } else {
+            setProfileStatus(describeDirectFolderFailure(picked));
+          }
+        });
+      }
+
+      stopBtn.addEventListener('click', () => {
+        stopScrollRequested = true;
+        setProfileStatus(t('stopping'));
+      });
+
+      startBtn.addEventListener('click', async () => {
+        const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
+        const effectiveMode = activeConfig.downloadMode || 'browser';
+        const span = startBtn.querySelector('span');
+
+        // IMPORTANT: Acquire File System Access handle SYNCHRONOUSLY inside click gesture BEFORE network awaits!
+        let directHandle = null;
+        if (effectiveMode === 'direct_folder') {
+          const pick = await ensureDirectFolderHandle(false);
+          if (pick.ok && pick.handle) {
+            directHandle = pick.handle;
+            if (folderBtn) folderBtn.textContent = \`📁 \${directHandle.name}\`;
+          } else {
+            setProfileStatus(describeDirectFolderFailure(pick));
+            return;
+          }
+        }
+
+        profileBatchRunning = true;
+        stopScrollRequested = false;
+        setProfileSummary(null);
+        startBtn.disabled = true;
+        stopBtn.style.display = 'inline-flex';
+        if (span) span.textContent = t('scanning');
+        setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
+
+        try {
+          const scanResult = await autoScrollCollectProfile(maxPosts, null, (prog) => {
+            if (prog.phase === 'scroll') {
+              setProfileStatus(t('scrollingProfile', { user: profileUser, links: prog.collectedLinks || 0 }));
+            } else if (prog.phase === 'resolve') {
+              setProfileStatus(
+                t('resolvingProfile', {
+                  processed: prog.processed || 0,
+                  total: prog.total || 0,
+                  media: prog.mediaFound || 0,
+                })
+              );
+            }
+          });
+
+          const items = scanResult.items || [];
+          const resolvedUser = scanResult.username || profileUser;
+
+          if (items.length === 0) {
+            setProfileStatus(t('noProfileFound'));
+          } else {
+            const postGroups = groupItemsByParentPost(items);
+            const targetPosts = postGroups.length;
+            const targetFiles = items.length;
+            let totalFilesSaved = 0;
+            let totalPostsSaved = 0;
+
+            setProfileSummary({
+              targetPosts,
+              targetFiles,
+              doneFiles: 0,
+              donePosts: 0,
+            });
+            if (span) span.textContent = t('downloading');
+
+            if (effectiveMode === 'zip_bundle' && !directHandle) {
+              setProfileStatus(t('zipPacking', { files: targetFiles }));
+              const zipRes = await new Promise((resolve) => {
+                chrome.runtime.sendMessage(
+                  {
+                    type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                    items,
+                    options: {
+                      verifyCompletion: false,
+                      source: 'profile',
+                      downloadMode: 'zip_bundle',
+                      forceZip: true,
+                    },
+                  },
+                  (response) => {
+                    if (chrome.runtime.lastError) {
+                      resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    } else {
+                      resolve(response);
+                    }
+                  }
+                );
+              });
+              totalFilesSaved = zipRes?.ok ? zipRes.succeededCount || 0 : 0;
+              totalPostsSaved = zipRes?.ok ? targetPosts : 0;
+              setProfileSummary({
+                targetPosts,
+                targetFiles,
+                doneFiles: totalFilesSaved,
+                donePosts: totalPostsSaved,
+              });
+              if (zipRes?.ok) {
+                setProfileStatus(t('profileZipDone', { count: totalFilesSaved, user: resolvedUser }));
+              } else {
+                setProfileStatus(t('downloadFailed', { error: zipRes?.error || t('unknownError') }));
+              }
+            } else {
+              for (let idx = 0; idx < postGroups.length; idx++) {
+                if (stopScrollRequested) break;
+                const group = postGroups[idx];
+                setProfileStatus(t('processingDownloadOnly', { current: idx + 1, total: targetPosts }));
+
+                const dlRes = directHandle
+                  ? await writeItemsToDirectFolder(directHandle, group.items, 'profile')
+                  : await new Promise((resolve) => {
+                      chrome.runtime.sendMessage(
+                        {
+                          type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                          items: group.items,
+                          options: {
+                            verifyCompletion: false,
+                            source: 'profile',
+                            downloadMode: 'browser',
+                          },
+                        },
+                        (response) => {
+                          if (chrome.runtime.lastError) {
+                            resolve({ ok: false, error: chrome.runtime.lastError.message });
+                          } else {
+                            resolve(response);
+                          }
+                        }
+                      );
+                    });
+
+                const postFilesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
+                if (dlRes?.ok) {
+                  totalFilesSaved += postFilesOk;
+                  if (postFilesOk > 0) totalPostsSaved++;
+                  setProfileSummary({
+                    targetPosts,
+                    targetFiles,
+                    doneFiles: totalFilesSaved,
+                    donePosts: totalPostsSaved,
+                  });
+                }
+
+                if (idx < postGroups.length - 1 && !stopScrollRequested) {
+                  await sleep(350);
+                }
+              }
+
+              if (stopScrollRequested) {
+                setProfileStatus(t('profileStopped', { count: totalFilesSaved, user: resolvedUser }));
+              } else if (directHandle) {
+                setProfileStatus(
+                  t('profileDirectDone', {
+                    count: totalFilesSaved,
+                    user: resolvedUser,
+                    folder: directHandle.name,
+                  })
+                );
+              } else {
+                setProfileStatus(t('profileDone', { count: totalFilesSaved, user: resolvedUser }));
+              }
+            }
+          }
+        } catch (err) {
+          setProfileStatus(t('errorOccurred', { error: err?.message || t('failed') }));
+        } finally {
+          profileBatchRunning = false;
+          startBtn.disabled = false;
+          stopBtn.style.display = 'none';
+          if (span) span.textContent = t('downloadProfile');
+        }
+      });
+
+      dock.appendChild(limitLabel);
+      if (folderBtn) dock.appendChild(folderBtn);
+      dock.appendChild(startBtn);
+      dock.appendChild(stopBtn);
+      dock.appendChild(summaryBar);
+      dock.appendChild(statusNote);
     } else if (mode === 'story') {
       const singleBtn = makeDockBtn(t('downloadThisSlide'), true);
       const allBtn = makeDockBtn(t('allSlides'), false);
@@ -4211,7 +4554,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           <span id="limitLabelText">${isEn ? 'Post limit' : 'Batas post'}</span>
           <input id="limitInput" type="number" min="0" max="500" value="20" title="${isEn ? '0 = download all' : '0 = unduh semua'}" />
         </label>
-        <label class="opt-check">
+        <label id="unsaveWrap" class="opt-check hidden">
           <input id="unsaveToggle" type="checkbox" />
           <span id="unsaveLabelText">${isEn ? 'Auto-unsave after download' : 'Unsave setelah diunduh'}</span>
         </label>
@@ -4399,6 +4742,7 @@ const optionsLabel = document.getElementById('optionsLabel');
 const themeToggle = document.getElementById('themeToggle');
 const limitLabelText = document.getElementById('limitLabelText');
 const limitInput = document.getElementById('limitInput');
+const unsaveWrap = document.getElementById('unsaveWrap');
 const unsaveToggle = document.getElementById('unsaveToggle');
 const unsaveLabelText = document.getElementById('unsaveLabelText');
 const statusText = document.getElementById('statusText');
@@ -4486,6 +4830,28 @@ const POPUP_I18N = {
 let activeLang = '${lang}';
 let activeDownloadMode = '${settings.downloadMode || 'browser'}';
 let hasCustomStatus = false;
+let isOnSavedPage = false;
+let configuredDefaultAutoUnsave = false;
+
+function isSavedPageUrl(url) {
+  if (!url) return false;
+  return /instagram\\.com\\/[^/?#]+\\/saved(?:\\/|$)/i.test(String(url));
+}
+
+async function syncPopupPageContext() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    isOnSavedPage = Boolean(tab?.url && isSavedPageUrl(tab.url));
+  } catch {
+    isOnSavedPage = false;
+  }
+  if (unsaveWrap) {
+    unsaveWrap.classList.toggle('hidden', !isOnSavedPage);
+  }
+  if (unsaveToggle) {
+    unsaveToggle.checked = isOnSavedPage ? configuredDefaultAutoUnsave : false;
+  }
+}
 
 function t(key, vars = {}) {
   const dict = POPUP_I18N[activeLang] || POPUP_I18N.id;
@@ -4527,6 +4893,7 @@ async function hydratePopupDefaults() {
     const cfg = stored?.rustySquirrelConfig;
     if (!cfg) {
       applyPopupLanguage(activeLang);
+      await syncPopupPageContext();
       return;
     }
     if (typeof cfg.defaultDarkMode === 'boolean') {
@@ -4535,8 +4902,8 @@ async function hydratePopupDefaults() {
     if (limitInput && typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
       limitInput.value = String(cfg.defaultSavedLimit);
     }
-    if (unsaveToggle && typeof cfg.defaultAutoUnsave === 'boolean') {
-      unsaveToggle.checked = cfg.defaultAutoUnsave;
+    if (typeof cfg.defaultAutoUnsave === 'boolean') {
+      configuredDefaultAutoUnsave = cfg.defaultAutoUnsave;
     }
     if (cfg.downloadMode === 'direct_folder' || cfg.downloadMode === 'zip_bundle' || cfg.downloadMode === 'browser') {
       activeDownloadMode = cfg.downloadMode;
@@ -4545,6 +4912,7 @@ async function hydratePopupDefaults() {
   } catch {
     applyPopupLanguage(activeLang);
   }
+  await syncPopupPageContext();
 }
 
 hydratePopupDefaults();
@@ -4691,7 +5059,7 @@ selectAllBtn.addEventListener('click', () => {
 
 downloadBtn.addEventListener('click', async () => {
   const chosen = scannedItems.filter((item) => selectedIds.has(item.id));
-  const shouldUnsave = Boolean(unsaveToggle?.checked);
+  const shouldUnsave = isOnSavedPage && Boolean(unsaveToggle?.checked);
   downloadBtn.disabled = true;
 
   // Build rich parent-post metadata so Layer 3 native fallback also has shortcode & fullMediaId
@@ -6035,7 +6403,8 @@ init().then(() => loadLocalRecords());
   - **Single .zip Bundle**: Combines multi-slide or Saved Posts batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
 - **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates the Popup, Settings page, and all floating Instagram docks immediately.
 - **Extension Settings Page from Popup**: Click **Settings** in the top-right corner of the popup to customize download mode, base folder, subfolder grouping, filename template, conflict policy, dark/light theme, and Saved Posts defaults locally.
-- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), persistent logs & history, and **verified auto-unsave** after every slide completes downloading.
+- **Profile Floating Dock (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Bulk-download posts and reels directly from any public or private profile page with a post limit, live progress bar, Stop button, and full support for Standard, Direct Folder, and Single \`.zip\` modes.
+- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
 - **Original Rusty Squirrel PNG Icons (16/48/128px)**: Anti-aliased copper squirrel Manifest V3 icons ready for *Load unpacked* in Chrome & Brave.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
@@ -6068,7 +6437,8 @@ chmod +x build-wasm.sh
   - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Tersimpan ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.
 - **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa antarmuka kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, halaman Pengaturan, dan seluruh dock mengambang di Instagram.
 - **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah mode unduhan, folder utama, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
-- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), log & riwayat lokal persisten, serta **unsave otomatis** setelah file dipastikan selesai terunduh.
+- **Dock Mengambang di Halaman Profil (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Unduh massal postingan & reels langsung dari halaman profil publik/privat lengkap dengan batas jumlah post, progres langsung, tombol Hentikan, serta dukungan mode Standar, Tulis Langsung ke Folder, dan \`.zip\`.
+- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
 - **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.

@@ -159,6 +159,96 @@ export function extractSavedPageTargetFromUrl(url: string): SavedPageTarget | nu
   return null;
 }
 
+export interface ProfilePageTarget {
+  username: string;
+  tab: 'posts' | 'reels' | 'tagged';
+}
+
+const RESERVED_IG_TOP_ROUTES = new Set([
+  '',
+  'p',
+  'reel',
+  'reels',
+  'stories',
+  'explore',
+  'direct',
+  'accounts',
+  'saved',
+  'tv',
+  'create',
+  'about',
+  'legal',
+  'developer',
+  'emails',
+  'nametag',
+  'session',
+  'challenge',
+  'your_activity',
+  'archive',
+  'notifications',
+  'api',
+  'graphql',
+  'static',
+  'web',
+  'lite',
+  'oauth',
+  'privacy',
+  'terms',
+  'directory',
+  'locations',
+  'tags',
+  'audio',
+  'popular',
+  'channels',
+  'broadcast',
+  'press',
+  'blog',
+]);
+
+/**
+ * Mirrors content.js::parseProfilePageUrl.
+ * Matches Instagram profile pages (/<username>/, /<username>/reels/, /<username>/tagged/)
+ * while strictly excluding reserved routes (/explore/, /reels/, /stories/, /direct/),
+ * individual post/reel URLs (/p/..., /<user>/p/...), and Saved Posts pages (/<user>/saved/...).
+ */
+export function extractProfileTargetFromUrl(url: string): ProfilePageTarget | null {
+  if (!url) return null;
+  let pathname = '';
+  try {
+    const parsed = new URL(url);
+    if (!/(^|\.)instagram\.com$/i.test(parsed.hostname)) return null;
+    pathname = parsed.pathname;
+  } catch {
+    return null;
+  }
+
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.length > 2) return null;
+
+  const username = segments[0];
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(username)) return null;
+  if (RESERVED_IG_TOP_ROUTES.has(username.toLowerCase())) return null;
+
+  if (segments.length === 1) {
+    return { username, tab: 'posts' };
+  }
+
+  const sub = segments[1].toLowerCase();
+  if (sub === 'reels') return { username, tab: 'reels' };
+  if (sub === 'tagged') return { username, tab: 'tagged' };
+  if (sub === 'channel') return { username, tab: 'posts' };
+  return null;
+}
+
+/**
+ * Mirrors popup.js::isSavedPageUrl.
+ * Auto-unsave only makes sense on Instagram Saved Posts or Saved Collection pages.
+ * Hiding and disabling it on profile/post/reel/story pages prevents accidental confusion.
+ */
+export function shouldShowPopupAutoUnsave(url: string): boolean {
+  return extractSavedPageTargetFromUrl(url) !== null;
+}
+
 /**
  * Determines the active Story/Highlight slide index (0-based) from normalized
  * progress-bar fill ratios (each in [0, 1]), supporting translateX, scaleX,
@@ -514,7 +604,7 @@ export function isUnsaveApiResponseOk(
   }
 }
 
-export type FloatingDockMode = 'saved' | 'story' | 'reel';
+export type FloatingDockMode = 'saved' | 'story' | 'reel' | 'profile';
 
 export interface FloatingDockPlacement {
   anchor: 'top-right' | 'bottom-right' | 'bottom-bar';
@@ -526,7 +616,7 @@ export interface FloatingDockPlacement {
 
 /**
  * Mirrors content.js::computeFloatingDockPlacement.
- * Avoids Instagram's desktop bottom-right floating "Messages" widget on /saved/ and /reels/,
+ * Avoids Instagram's desktop bottom-right floating "Messages" widget on /saved/, /reels/, and profiles,
  * while staying clear of the top-right Close (X) button inside /stories/ and /stories/highlights/.
  */
 export function computeFloatingDockPlacement(
@@ -577,20 +667,30 @@ export interface DockPreservationParams {
   existingMode: FloatingDockMode | null;
   nextMode: FloatingDockMode | null;
   savedBatchRunning: boolean;
+  profileBatchRunning?: boolean;
   hasOpenPostDialog: boolean;
   pathname: string;
 }
 
 /**
  * Mirrors content.js::shouldPreserveFloatingDock.
- * Prevents Instagram's SPA router (/saved/all-posts/ -> /p/<sc>/ modal -> /saved/all-posts/)
- * from tearing down and resetting the Saved Posts dock while a batch is active or a post modal is open.
+ * Prevents Instagram's SPA router (/saved/... or /<user>/ -> /p/<sc>/ modal -> back)
+ * from tearing down and resetting the Saved or Profile dock while a batch is active or a post modal is open.
  */
 export function shouldPreserveFloatingDock(params: DockPreservationParams): boolean {
-  if (params.existingMode !== 'saved') return false;
-  if (params.savedBatchRunning) return true;
-  if (params.hasOpenPostDialog && /^\/(?:p|reel)\//.test(params.pathname || '')) {
-    return true;
+  if (params.existingMode === 'saved') {
+    if (params.savedBatchRunning) return true;
+    if (params.hasOpenPostDialog && /^\/(?:[^/]+\/)?(?:p|reel)\//.test(params.pathname || '')) {
+      return true;
+    }
+    return false;
+  }
+  if (params.existingMode === 'profile') {
+    if (params.profileBatchRunning) return true;
+    if (params.hasOpenPostDialog && /^\/(?:[^/]+\/)?(?:p|reel)\//.test(params.pathname || '')) {
+      return true;
+    }
+    return false;
   }
   return false;
 }

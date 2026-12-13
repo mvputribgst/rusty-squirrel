@@ -9,6 +9,7 @@ import {
   computeDownloadStats,
   computeFloatingDockPlacement,
   extractHighlightIdFromUrl,
+  extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
   extractShortcodeFromUrl,
   extractStoryMediaIdFromUrl,
@@ -27,6 +28,7 @@ import {
   selectHighestResolution,
   shortcodeToMediaId,
   shouldPreserveFloatingDock,
+  shouldShowPopupAutoUnsave,
   validateFolderSettings,
   type DownloadHistoryEntry,
   type InstagramMediaItem,
@@ -642,10 +644,100 @@ test('pickUnsaveConfirmButtonIndex picks full-unsave Remove/Hapus over Remove fr
   assert.equal(pickUnsaveConfirmButtonIndex(['Batal', 'Tutup']), -1);
 });
 
-test('extension generator v1.6.2 emits Collection confirm-modal unsave, gesture-safe Direct Folder, Brave notices, ZIP Bundle mode, and valid JS', () => {
+test('extractProfileTargetFromUrl matches profile tabs and excludes non-profile/saved/reserved Instagram routes', () => {
+  assert.deepEqual(extractProfileTargetFromUrl('https://www.instagram.com/nadia.arsitektur/'), {
+    username: 'nadia.arsitektur',
+    tab: 'posts',
+  });
+  assert.deepEqual(extractProfileTargetFromUrl('https://www.instagram.com/wtf.post.id/reels/'), {
+    username: 'wtf.post.id',
+    tab: 'reels',
+  });
+  assert.deepEqual(extractProfileTargetFromUrl('https://www.instagram.com/studio_kriya/tagged/'), {
+    username: 'studio_kriya',
+    tab: 'tagged',
+  });
+
+  // Must exclude home, explore, fullscreen reels, posts, stories, saved, direct, accounts
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/explore/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/reels/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/reels/DgPk1kVE6KP/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/p/DgPk1kVE6KP/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/nadia.arsitektur/p/DgPk1kVE6KP/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/nadia.arsitektur/reel/DgPk1kVE6KP/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/wtf.post.id/saved/all-posts/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/wtf.post.id/saved/be/17881028545071642/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/stories/nadia.arsitektur/12345/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/direct/inbox/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://www.instagram.com/accounts/edit/'), null);
+  assert.equal(extractProfileTargetFromUrl('https://example.com/nadia.arsitektur/'), null);
+});
+
+test('shouldShowPopupAutoUnsave is strictly true only on Saved Posts and Collection pages', () => {
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/wtf.post.id/saved/all-posts/'), true);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/wtf.post.id/saved/be/17881028545071642/'), true);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/wtf.post.id/saved/'), true);
+
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/wtf.post.id/'), false);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/wtf.post.id/reels/'), false);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/p/DgPk1kVE6KP/'), false);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/reels/DgPk1kVE6KP/'), false);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/stories/wtf.post.id/123/'), false);
+  assert.equal(shouldShowPopupAutoUnsave('https://www.instagram.com/'), false);
+});
+
+test('computeFloatingDockPlacement and shouldPreserveFloatingDock support profile mode cleanly', () => {
+  assert.deepEqual(computeFloatingDockPlacement('profile', 1440), {
+    anchor: 'top-right',
+    top: '16px',
+    right: '20px',
+  });
+  assert.deepEqual(computeFloatingDockPlacement('profile', 390), {
+    anchor: 'bottom-bar',
+    bottom: '68px',
+    left: '12px',
+    right: '12px',
+  });
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'profile',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: true,
+      hasOpenPostDialog: false,
+      pathname: '/nadia.arsitektur/',
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'profile',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: false,
+      hasOpenPostDialog: true,
+      pathname: '/nadia.arsitektur/p/DgPk1kVE6KP/',
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'profile',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: false,
+      hasOpenPostDialog: false,
+      pathname: '/explore/',
+    }),
+    false
+  );
+});
+
+test('extension generator v1.6.3 emits Profile Floating Dock, Saved-only popup auto-unsave, Collection confirm-modal unsave, Direct Folder, ZIP Bundle, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.2');
+  assert.equal(manifest.version, '1.6.3');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -682,11 +774,15 @@ test('extension generator v1.6.2 emits Collection confirm-modal unsave, gesture-
   const popupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
   assert.ok(popupHtml.includes('Scan This Page'));
   assert.ok(popupHtml.includes('Auto-Scroll Profile'));
+  assert.ok(popupHtml.includes('id="unsaveWrap"'));
 
   const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
   assert.ok(popupJs.includes('POPUP_I18N'));
   assert.ok(popupJs.includes("let activeLang = 'en'"));
   assert.ok(popupJs.includes("let activeDownloadMode = 'browser'"));
+  assert.ok(popupJs.includes('isSavedPageUrl'));
+  assert.ok(popupJs.includes('syncPopupPageContext'));
+  assert.ok(popupJs.includes('isOnSavedPage && Boolean(unsaveToggle?.checked)'));
   assert.ok(popupJs.includes('RUSTY_SQUIRREL_DIRECT_WRITE_IF_GRANTED'));
   assert.ok(popupJs.includes('RUSTY_SQUIRREL_UNSAVE_MEDIA'));
 
@@ -695,6 +791,9 @@ test('extension generator v1.6.2 emits Collection confirm-modal unsave, gesture-
   assert.ok(contentJs.includes('Download This Slide'));
   assert.ok(contentJs.includes('Download HD Reel'));
   assert.ok(contentJs.includes('Download Saved'));
+  assert.ok(contentJs.includes('Download Profile'));
+  assert.ok(contentJs.includes('parseProfilePageUrl'));
+  assert.ok(contentJs.includes('profileBatchRunning'));
   assert.ok(contentJs.includes('/api/v1/media/'));
   assert.ok(contentJs.includes('x-ig-www-claim'));
   assert.ok(contentJs.includes('resolveExactMediaPk'));

@@ -73,13 +73,13 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.6.2 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.6.2 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.6.3 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.6.3 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Complete Manifest V3 bundle with optional Direct Folder Write & Single .zip Bundle modes (to skip or minimize Save As dialogs), bilingual ID/EN UI, Popup & Options page, Saved Posts bulk download + auto-unsave, Story/Highlight, Fullscreen Reels, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan opsi mode Tulis Langsung ke Folder & Bundel 1 File .zip (untuk melewati/meminimalkan dialog Save As), dwibahasa ID/EN, popup & halaman opsi ekstensi, unduh massal Postingan Tersimpan + unsave otomatis, Story/Highlight, Reels layar penuh, serta crate Rust/WASM.'}
+                ? 'Complete Manifest V3 bundle with optional Direct Folder Write & Single .zip Bundle modes, floating docks for Profiles, Saved Posts (+ auto-unsave), Stories/Highlights & Fullscreen Reels, bilingual ID/EN UI, Popup & Options page, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan opsi mode Tulis Langsung ke Folder & Bundel 1 File .zip, dock mengambang untuk Profil, Postingan Tersimpan (+ unsave otomatis), Story/Highlight & Reels layar penuh, dwibahasa ID/EN, popup & halaman opsi ekstensi, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>

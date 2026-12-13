@@ -533,7 +533,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.6.2</span>
+              <span>v1.6.3</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -547,8 +547,8 @@ export function ExtensionGuideView({
 
           <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
             {isEn
-              ? 'Rusty Squirrel is not a paste-link website. Install it once in Chrome or Brave, and clean HD download buttons appear natively across posts, Stories, Highlights, fullscreen Reels, and Saved Posts—using your own session with zero external servers.'
-              : 'Rusty Squirrel bukan situs tempel tautan. Pasang sekali di Chrome atau Brave, lalu tombol unduh HD akan muncul rapi di postingan, Story, Highlight, Reels layar penuh, hingga Postingan Tersimpan—memakai sesi login Anda sendiri tanpa server luar.'}
+              ? 'Rusty Squirrel is not a paste-link website. Install it once in Chrome or Brave, and clean HD download buttons and floating docks appear natively across posts, profiles, Stories, Highlights, fullscreen Reels, and Saved Posts—using your own session with zero external servers.'
+              : 'Rusty Squirrel bukan situs tempel tautan. Pasang sekali di Chrome atau Brave, lalu tombol unduh HD dan dock mengambang muncul rapi di postingan, halaman profil, Story, Highlight, Reels layar penuh, hingga Postingan Tersimpan—memakai sesi login Anda sendiri tanpa server luar.'}
           </p>
 
           <div className="flex flex-wrap items-center gap-4 pt-1">
