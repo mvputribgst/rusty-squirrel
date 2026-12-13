@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DuplicateScannerView } from './components/DuplicateScannerView';
 import { ExtensionGuideView } from './components/ExtensionGuideView';
 import { ExtensionPackagerView } from './components/ExtensionPackagerView';
 import { FolderSettingsView } from './components/FolderSettingsView';
@@ -194,6 +195,13 @@ export default function App() {
               settings={effectiveSettings}
               language={language}
               onSaveSettings={handleSaveSettings}
+            />
+          )}
+
+          {activeTab === 'duplicates' && (
+            <DuplicateScannerView
+              language={language}
+              baseFolder={effectiveSettings.baseFolder}
             />
           )}
 

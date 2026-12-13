@@ -882,10 +882,10 @@ test('isVideoOnlyPostGroup & partitionVideoOnlyPostGroups skip pure-video posts 
   assert.ok(enabledRes.keptItems.some((it) => it.id === 'mx2' && it.format === 'video'));
 });
 
-test('extension generator v1.6.5 emits Skip Video-Only Posts filter, Saved grid auto-scroll unsave, stray overlay cleanup, Profile Floating Dock, Saved-only popup auto-unsave, and valid JS', () => {
+test('extension generator v1.6.6 emits embedded verified Duplicate Scanner, Skip Video-Only Posts filter, Saved grid auto-scroll unsave, Profile Floating Dock, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.5');
+  assert.equal(manifest.version, '1.6.6');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -896,6 +896,11 @@ test('extension generator v1.6.5 emits Skip Video-Only Posts filter, Saved grid 
   assert.ok(optionsHtml.includes('value="direct_folder"'));
   assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
+  assert.ok(optionsHtml.includes('id="dupScannerCard"'));
+  assert.ok(optionsHtml.includes('id="dupScanBtn"'));
+  assert.ok(optionsHtml.includes('id="dupTabExact"'));
+  assert.ok(optionsHtml.includes('id="dupTabRes"'));
+  assert.ok(optionsHtml.includes('id="dupConfirmBox"'));
   assert.ok(optionsHtml.includes('id="diagLogOutput"'));
   assert.ok(optionsHtml.includes('id="historyList"'));
   assert.ok(optionsHtml.includes('id="statTotalFiles"'));
@@ -909,6 +914,11 @@ test('extension generator v1.6.5 emits Skip Video-Only Posts filter, Saved grid 
   assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('directFolderNotice'));
   assert.ok(optionsJs.includes('directNoticeBraveOff'));
+  assert.ok(optionsJs.includes('areByteArraysIdentical'));
+  assert.ok(optionsJs.includes('verifyVisualDuplicatePair'));
+  assert.ok(optionsJs.includes('sanitizeDupSelection'));
+  assert.ok(optionsJs.includes('renderDupResults'));
+  assert.ok(optionsJs.includes('dupScanBtn'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
   assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
   assert.ok(optionsJs.includes('loadLocalRecords'));

@@ -40,7 +40,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.5',
+      version: '1.6.6',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -3976,7 +3976,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.5 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.6 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -5763,6 +5763,71 @@ themeToggle.addEventListener('click', async () => {
       </form>
 
       <div class="card-stack records-stack">
+        <section class="glass-card" id="dupScannerCard">
+          <div class="section-head">
+            <div>
+              <h2 data-i18n="dupSection">Deteksi & Hapus Duplikat Folder Utama</h2>
+              <p class="section-sub" data-i18n="dupSub">Verifikasi ketat 100% lokal: duplikat identik dicek SHA-256 + byte-per-byte, sedangkan duplikat beda resolusi diverifikasi visual (dHash + piksel RGB 32×32) dan didaftarkan terpisah.</p>
+            </div>
+            <div class="mini-actions">
+              <button id="dupScanBtn" type="button" class="btn-primary btn-sm" data-i18n="dupScanBtn">Pilih Folder & Pindai</button>
+            </div>
+          </div>
+
+          <div id="dupNotice" class="warn-box hidden"></div>
+          <div id="dupProgressWrap" class="dup-progress hidden">
+            <div class="dup-progress-head">
+              <span id="dupProgressText"></span>
+              <span id="dupProgressPct" class="mono-num">0%</span>
+            </div>
+            <div class="dup-progress-bar"><div id="dupProgressFill" class="dup-progress-fill"></div></div>
+          </div>
+
+          <div id="dupResultsArea" class="hidden">
+            <div class="stats-grid" style="margin-top: 12px;">
+              <div class="stat-tile">
+                <span class="stat-label" data-i18n="dupStatScanned">Media Dipindai</span>
+                <strong id="dupStatScanned" class="stat-value">0</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-label" data-i18n="dupStatExact">Duplikat Identik</span>
+                <strong id="dupStatExact" class="stat-value">0</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-label" data-i18n="dupStatRes">Beda Resolusi</span>
+                <strong id="dupStatRes" class="stat-value">0</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-label" data-i18n="dupStatSelected">Dipilih Hapus</span>
+                <strong id="dupStatSelected" class="stat-value">0</strong>
+              </div>
+            </div>
+
+            <div class="dup-toolbar">
+              <div class="dup-tabs" role="tablist">
+                <button id="dupTabExact" type="button" role="tab" aria-selected="true" class="dup-tab active"></button>
+                <button id="dupTabRes" type="button" role="tab" aria-selected="false" class="dup-tab"></button>
+              </div>
+              <div class="mini-actions">
+                <button id="dupSelectAutoBtn" type="button" class="btn-secondary btn-sm"></button>
+                <button id="dupClearSelBtn" type="button" class="btn-secondary btn-sm hidden" data-i18n="dupClearSel">Batal Pilih</button>
+                <button id="dupDeleteBtn" type="button" class="btn-danger btn-sm hidden"></button>
+              </div>
+            </div>
+
+            <div id="dupConfirmBox" class="warn-box dup-confirm hidden">
+              <span id="dupConfirmText"></span>
+              <div class="mini-actions">
+                <button id="dupConfirmCancelBtn" type="button" class="btn-secondary btn-sm" data-i18n="dupCancel">Batal</button>
+                <button id="dupConfirmOkBtn" type="button" class="btn-danger btn-sm" data-i18n="dupConfirmOk">Ya, Hapus Permanen</button>
+              </div>
+            </div>
+
+            <div id="dupStatusMsg" class="status-msg" role="status" aria-live="polite" style="margin-bottom: 8px;"></div>
+            <div id="dupList" class="dup-list"></div>
+          </div>
+        </section>
+
         <section class="glass-card">
           <div class="section-head">
             <div>
@@ -6173,6 +6238,137 @@ button {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  border-radius: 999px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-danger:hover { background: #b91c1c; }
+.dup-progress { margin-top: 12px; }
+.dup-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.mono-num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.dup-progress-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.dup-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(135deg, #e1306c, #c13584, #f56040);
+  transition: width 120ms ease;
+}
+.dup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 10px;
+}
+.dup-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+}
+.dup-tab {
+  border: none;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.dup-tab.active {
+  background: var(--text);
+  color: var(--bg);
+}
+.dup-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.dup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.dup-group {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+.dup-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+}
+.dup-group-head strong { color: var(--text); }
+.dup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.dup-row:last-child { border-bottom: none; }
+.dup-row.selected { background: rgba(225, 48, 108, 0.08); }
+.dup-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(148, 163, 184, 0.2);
+}
+.dup-row-main { min-width: 0; flex: 1; }
+.dup-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dup-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.dup-keep-txt { color: #10b981; font-weight: 600; }
+.dup-del-txt { color: #e1306c; font-weight: 600; }
+.dup-low-txt { color: #f59e0b; font-weight: 600; }
+.dup-keep-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.dup-keep-btn:hover { color: var(--text); }
 `;
 
   const optionsJs = `const DEFAULT_CONFIG = ${defaultConfigJson};
@@ -6247,6 +6443,16 @@ const OPTIONS_I18N = {
     clearLogs: 'Hapus Log',
     lastBatchLabel: 'Ringkasan batch tersimpan terakhir',
     diagEmpty: 'Belum ada log diagnostik tersimpan. Jalankan unduh Postingan Tersimpan untuk merekam log.',
+    dupSection: 'Deteksi & Hapus Duplikat Folder Utama',
+    dupSub: 'Verifikasi ketat 100% lokal: duplikat identik dicek SHA-256 + byte-per-byte, sedangkan duplikat beda resolusi diverifikasi visual (dHash + piksel RGB 32×32) dan didaftarkan terpisah.',
+    dupScanBtn: 'Pilih Folder & Pindai',
+    dupStatScanned: 'Media Dipindai',
+    dupStatExact: 'Duplikat Identik',
+    dupStatRes: 'Beda Resolusi',
+    dupStatSelected: 'Dipilih Hapus',
+    dupClearSel: 'Batal Pilih',
+    dupCancel: 'Batal',
+    dupConfirmOk: 'Ya, Hapus Permanen',
   },
   en: {
     pageTitle: 'Settings — Rusty Squirrel',
@@ -6317,6 +6523,16 @@ const OPTIONS_I18N = {
     clearLogs: 'Clear Log',
     lastBatchLabel: 'Latest Saved Posts batch summary',
     diagEmpty: 'No diagnostic logs recorded yet. Run a Saved Posts batch to capture logs.',
+    dupSection: 'Main Folder Verified Duplicate Scanner',
+    dupSub: '100% local multi-stage verification: exact duplicates are verified via SHA-256 + byte-for-byte comparison, while different-resolution duplicates are verified visually (dHash + 32×32 RGB pixels) and listed separately.',
+    dupScanBtn: 'Pick Folder & Scan',
+    dupStatScanned: 'Media Scanned',
+    dupStatExact: 'Exact Duplicates',
+    dupStatRes: 'Different Res',
+    dupStatSelected: 'Selected',
+    dupClearSel: 'Clear',
+    dupCancel: 'Cancel',
+    dupConfirmOk: 'Confirm Delete',
   },
 };
 
@@ -6715,6 +6931,767 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
 
 languageSelect?.addEventListener('change', () => {
   loadLocalRecords();
+  renderDupResults();
+});
+
+// ============================================================================
+// Verified Local Duplicate Scanner (SHA-256 + Byte-for-Byte & Visual dHash/RGB)
+// ============================================================================
+const dupScanBtn = document.getElementById('dupScanBtn');
+const dupNotice = document.getElementById('dupNotice');
+const dupProgressWrap = document.getElementById('dupProgressWrap');
+const dupProgressText = document.getElementById('dupProgressText');
+const dupProgressPct = document.getElementById('dupProgressPct');
+const dupProgressFill = document.getElementById('dupProgressFill');
+const dupResultsArea = document.getElementById('dupResultsArea');
+const dupStatScanned = document.getElementById('dupStatScanned');
+const dupStatExact = document.getElementById('dupStatExact');
+const dupStatRes = document.getElementById('dupStatRes');
+const dupStatSelected = document.getElementById('dupStatSelected');
+const dupTabExact = document.getElementById('dupTabExact');
+const dupTabRes = document.getElementById('dupTabRes');
+const dupSelectAutoBtn = document.getElementById('dupSelectAutoBtn');
+const dupClearSelBtn = document.getElementById('dupClearSelBtn');
+const dupDeleteBtn = document.getElementById('dupDeleteBtn');
+const dupConfirmBox = document.getElementById('dupConfirmBox');
+const dupConfirmText = document.getElementById('dupConfirmText');
+const dupConfirmCancelBtn = document.getElementById('dupConfirmCancelBtn');
+const dupConfirmOkBtn = document.getElementById('dupConfirmOkBtn');
+const dupStatusMsg = document.getElementById('dupStatusMsg');
+const dupList = document.getElementById('dupList');
+
+const DUP_PHOTO_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp']);
+const DUP_VIDEO_EXTS = new Set(['mp4', 'mov', 'm4v', 'webm', 'mkv']);
+
+let dupState = {
+  folderName: '',
+  totalFilesScanned: 0,
+  exactGroups: [],
+  resolutionGroups: [],
+  activeTab: 'exact',
+  selectedIds: new Set(),
+};
+
+function dupFmtBytes(bytes) {
+  if (bytes < 1024) return \`\${bytes} B\`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return \`\${kb.toFixed(1)} KB\`;
+  return \`\${(kb / 1024).toFixed(2)} MB\`;
+}
+
+function dupClassifyKind(filename, mimeType) {
+  const ext = String(filename || '').split('.').pop()?.toLowerCase();
+  if (ext && DUP_PHOTO_EXTS.has(ext)) return 'photo';
+  if (ext && DUP_VIDEO_EXTS.has(ext)) return 'video';
+  if (String(mimeType || '').startsWith('image/')) return 'photo';
+  if (String(mimeType || '').startsWith('video/')) return 'video';
+  return null;
+}
+
+function areByteArraysIdentical(a, b) {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+async function computeSha256Hex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const arr = new Uint8Array(digest);
+  let out = '';
+  for (let i = 0; i < arr.length; i++) out += arr[i].toString(16).padStart(2, '0');
+  return out;
+}
+
+function computeDHashHexFromGray9x8(gray9x8) {
+  let bits = 0n;
+  for (let y = 0; y < 8; y++) {
+    const row = y * 9;
+    for (let x = 0; x < 8; x++) {
+      bits <<= 1n;
+      if (gray9x8[row + x] > gray9x8[row + x + 1]) bits |= 1n;
+    }
+  }
+  return bits.toString(16).padStart(16, '0');
+}
+
+function computeAHashHexFromGray8x8(gray8x8) {
+  let sum = 0;
+  for (let i = 0; i < 64; i++) sum += gray8x8[i];
+  const avg = sum / 64;
+  let bits = 0n;
+  for (let i = 0; i < 64; i++) {
+    bits <<= 1n;
+    if (gray8x8[i] >= avg) bits |= 1n;
+  }
+  return bits.toString(16).padStart(16, '0');
+}
+
+function hammingDistanceHex64(a, b) {
+  if (!a || !b || a.length !== 16 || b.length !== 16) return 64;
+  let xor = BigInt('0x' + a) ^ BigInt('0x' + b);
+  let d = 0;
+  while (xor > 0n) {
+    xor &= xor - 1n;
+    d++;
+  }
+  return d;
+}
+
+function compareRgb32Buffers(a, b) {
+  if (!a || !b || a.length !== b.length || a.length === 0) return { similarity: 0, correlation: 0 };
+  const len = a.length;
+  let absDiff = 0;
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < len; i++) {
+    absDiff += Math.abs(a[i] - b[i]);
+    sumA += a[i];
+    sumB += b[i];
+  }
+  const meanA = sumA / len;
+  const meanB = sumB / len;
+  let num = 0;
+  let denA = 0;
+  let denB = 0;
+  for (let i = 0; i < len; i++) {
+    const da = a[i] - meanA;
+    const db = b[i] - meanB;
+    num += da * db;
+    denA += da * da;
+    denB += db * db;
+  }
+  const meanAbsDiff = absDiff / len;
+  const similarity = Math.max(0, 1 - meanAbsDiff / 255);
+  const correlation =
+    denA < 1e-6 && denB < 1e-6
+      ? meanAbsDiff <= 4 ? 1 : 0
+      : denA > 0 && denB > 0
+        ? num / Math.sqrt(denA * denB)
+        : 0;
+  return { similarity, correlation };
+}
+
+function drawVisualSignature(source, w, h) {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, w, h, 0, 0, 32, 32);
+  const rgba = ctx.getImageData(0, 0, 32, 32).data;
+  const rgb32 = new Uint8Array(32 * 32 * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    rgb32[j] = rgba[i];
+    rgb32[j + 1] = rgba[i + 1];
+    rgb32[j + 2] = rgba[i + 2];
+  }
+  const sampleGray = (tw, th) => {
+    const out = new Uint8Array(tw * th);
+    for (let ty = 0; ty < th; ty++) {
+      const y0 = Math.floor((ty * 32) / th);
+      const y1 = Math.max(y0 + 1, Math.floor(((ty + 1) * 32) / th));
+      for (let tx = 0; tx < tw; tx++) {
+        const x0 = Math.floor((tx * 32) / tw);
+        const x1 = Math.max(x0 + 1, Math.floor(((tx + 1) * 32) / tw));
+        let luma = 0;
+        let cnt = 0;
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const idx = (y * 32 + x) * 3;
+            luma += 0.299 * rgb32[idx] + 0.587 * rgb32[idx + 1] + 0.114 * rgb32[idx + 2];
+            cnt++;
+          }
+        }
+        out[ty * tw + tx] = Math.round(luma / cnt);
+      }
+    }
+    return out;
+  };
+  return {
+    dHashHex: computeDHashHexFromGray9x8(sampleGray(9, 8)),
+    aHashHex: computeAHashHexFromGray8x8(sampleGray(8, 8)),
+    rgb32,
+  };
+}
+
+async function extractMediaVisual(file) {
+  const blob = await file.fileHandle.getFile();
+  if (file.kind === 'photo') {
+    file.previewUrl = URL.createObjectURL(blob);
+    try {
+      const bmp = await createImageBitmap(blob);
+      try {
+        file.width = bmp.width;
+        file.height = bmp.height;
+        file.frames = [drawVisualSignature(bmp, bmp.width, bmp.height)];
+        return true;
+      } finally {
+        bmp.close();
+      }
+    } catch {
+      return false;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      URL.revokeObjectURL(url);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 7000);
+    const seekTo = (sec) =>
+      new Promise((res, rej) => {
+        v.addEventListener('seeked', () => res(), { once: true });
+        v.addEventListener('error', () => rej(new Error('seek')), { once: true });
+        v.currentTime = Math.max(0, sec);
+      });
+    v.addEventListener(
+      'loadeddata',
+      async () => {
+        try {
+          const w = v.videoWidth;
+          const h = v.videoHeight;
+          const dur = Number.isFinite(v.duration) ? v.duration : 0;
+          if (!w || !h || dur <= 0) {
+            clearTimeout(timer);
+            finish(false);
+            return;
+          }
+          file.width = w;
+          file.height = h;
+          file.durationSec = Number(dur.toFixed(2));
+          const times = [dur * 0.15, dur * 0.5, dur * 0.85].map((tm) =>
+            Math.min(Math.max(0.05, tm), Math.max(0.05, dur - 0.05))
+          );
+          const frames = [];
+          for (let i = 0; i < times.length; i++) {
+            await seekTo(times[i]);
+            frames.push(drawVisualSignature(v, w, h));
+            if (i === 1 && !file.previewUrl) {
+              const tc = document.createElement('canvas');
+              const sc = Math.min(1, 160 / Math.max(w, h));
+              tc.width = Math.max(1, Math.round(w * sc));
+              tc.height = Math.max(1, Math.round(h * sc));
+              tc.getContext('2d')?.drawImage(v, 0, 0, tc.width, tc.height);
+              file.previewUrl = tc.toDataURL('image/jpeg', 0.72);
+            }
+          }
+          file.frames = frames;
+          clearTimeout(timer);
+          finish(true);
+        } catch {
+          clearTimeout(timer);
+          finish(false);
+        }
+      },
+      { once: true }
+    );
+    v.addEventListener('error', () => { clearTimeout(timer); finish(false); }, { once: true });
+    v.src = url;
+  });
+}
+
+function verifyVisualDuplicatePair(a, b) {
+  if (a.kind !== b.kind || !a.width || !a.height || !b.width || !b.height) return null;
+  if (!a.frames?.length || !b.frames?.length || a.frames.length !== b.frames.length) return null;
+  const arA = a.width / a.height;
+  const arB = b.width / b.height;
+  if (Math.abs(arA - arB) / Math.max(arA, arB) > 0.04) return null;
+  if (a.kind === 'video' && Math.abs((a.durationSec || 0) - (b.durationSec || 0)) > 0.35) return null;
+  let simSum = 0;
+  let worstH = 0;
+  for (let i = 0; i < a.frames.length; i++) {
+    const dDist = hammingDistanceHex64(a.frames[i].dHashHex, b.frames[i].dHashHex);
+    const aDist = hammingDistanceHex64(a.frames[i].aHashHex, b.frames[i].aHashHex);
+    if (dDist > 6 || aDist > 8) return null;
+    const rgb = compareRgb32Buffers(a.frames[i].rgb32, b.frames[i].rgb32);
+    if (rgb.similarity < 0.94 || rgb.correlation < 0.96) return null;
+    simSum += rgb.similarity;
+    worstH = Math.max(worstH, dDist);
+  }
+  return { similarityPct: Number(((simSum / a.frames.length) * 100).toFixed(1)), maxHammingDist: worstH };
+}
+
+async function walkDirectoryForMedia(dirHandle, prefix, out, onFound) {
+  for await (const handle of dirHandle.values()) {
+    if (handle.kind === 'directory') {
+      if (handle.name.startsWith('.')) continue;
+      await walkDirectoryForMedia(handle, prefix ? \`\${prefix}/\${handle.name}\` : handle.name, out, onFound);
+    } else if (handle.kind === 'file') {
+      const f = await handle.getFile();
+      const kind = dupClassifyKind(f.name, f.type);
+      if (!kind) continue;
+      const rel = prefix ? \`\${prefix}/\${f.name}\` : f.name;
+      out.push({
+        id: \`opt:\${rel}:\${f.size}:\${f.lastModified}\`,
+        name: f.name,
+        relativePath: rel,
+        sizeBytes: f.size,
+        lastModified: f.lastModified,
+        kind,
+        parentDirHandle: dirHandle,
+        fileHandle: handle,
+      });
+      onFound(out.length, rel);
+    }
+  }
+}
+
+function setDupProgress(visible, text, pct) {
+  if (!dupProgressWrap) return;
+  dupProgressWrap.classList.toggle('hidden', !visible);
+  if (dupProgressText) dupProgressText.textContent = text || '';
+  const clamped = Math.min(100, Math.max(0, Math.round(pct || 0)));
+  if (dupProgressPct) dupProgressPct.textContent = \`\${clamped}%\`;
+  if (dupProgressFill) dupProgressFill.style.width = \`\${clamped}%\`;
+}
+
+function getAllDupGroups() {
+  return [...dupState.exactGroups, ...dupState.resolutionGroups];
+}
+
+function sanitizeDupSelection() {
+  for (const grp of getAllDupGroups()) {
+    if (grp.files.length > 0 && grp.files.every((f) => dupState.selectedIds.has(f.id))) {
+      dupState.selectedIds.delete(grp.keepFileId || grp.files[0].id);
+    }
+  }
+}
+
+function renderDupResults() {
+  if (!dupResultsArea || !dupList) return;
+  if (!dupState.folderName) return;
+  const isEn = getLang() === 'en';
+  dupResultsArea.classList.remove('hidden');
+
+  const exactDupCount = dupState.exactGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
+  const resDupCount = dupState.resolutionGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
+  let selBytes = 0;
+  const fileMap = new Map();
+  for (const g of getAllDupGroups()) for (const f of g.files) fileMap.set(f.id, f);
+  for (const id of dupState.selectedIds) selBytes += fileMap.get(id)?.sizeBytes || 0;
+
+  if (dupStatScanned) dupStatScanned.textContent = String(dupState.totalFilesScanned);
+  if (dupStatExact) dupStatExact.textContent = String(exactDupCount);
+  if (dupStatRes) dupStatRes.textContent = String(resDupCount);
+  if (dupStatSelected) dupStatSelected.textContent = String(dupState.selectedIds.size);
+
+  if (dupTabExact) {
+    dupTabExact.textContent = isEn
+      ? \`Exact Byte-for-Byte (\${dupState.exactGroups.length})\`
+      : \`Duplikat Identik (\${dupState.exactGroups.length})\`;
+    dupTabExact.classList.toggle('active', dupState.activeTab === 'exact');
+    dupTabExact.setAttribute('aria-selected', String(dupState.activeTab === 'exact'));
+  }
+  if (dupTabRes) {
+    dupTabRes.textContent = isEn
+      ? \`Different Resolution (\${dupState.resolutionGroups.length})\`
+      : \`Beda Resolusi (\${dupState.resolutionGroups.length})\`;
+    dupTabRes.classList.toggle('active', dupState.activeTab === 'resolution');
+    dupTabRes.setAttribute('aria-selected', String(dupState.activeTab === 'resolution'));
+  }
+
+  const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
+  if (dupSelectAutoBtn) {
+    dupSelectAutoBtn.classList.toggle('hidden', activeGroups.length === 0);
+    dupSelectAutoBtn.textContent =
+      dupState.activeTab === 'exact'
+        ? isEn ? 'Select Redundant Copies' : 'Pilih Salinan Duplikat'
+        : isEn ? 'Select Lower-Res Copies' : 'Pilih Resolusi Lebih Rendah';
+  }
+  if (dupClearSelBtn) dupClearSelBtn.classList.toggle('hidden', dupState.selectedIds.size === 0);
+  if (dupDeleteBtn) {
+    dupDeleteBtn.classList.toggle('hidden', dupState.selectedIds.size === 0);
+    dupDeleteBtn.textContent = isEn
+      ? \`Delete (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`
+      : \`Hapus (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`;
+  }
+
+  dupList.textContent = '';
+  if (activeGroups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'history-empty';
+    empty.textContent =
+      dupState.activeTab === 'exact'
+        ? isEn
+          ? 'No byte-for-byte identical duplicates found in this folder.'
+          : 'Tidak ada duplikat identik (byte-per-byte) di folder ini.'
+        : isEn
+          ? 'No different-resolution visual duplicates found in this folder.'
+          : 'Tidak ada duplikat beda resolusi di folder ini.';
+    dupList.appendChild(empty);
+    return;
+  }
+
+  activeGroups.forEach((grp, idx) => {
+    const card = document.createElement('div');
+    card.className = 'dup-group';
+
+    const head = document.createElement('div');
+    head.className = 'dup-group-head';
+    const left = document.createElement('strong');
+    left.textContent =
+      dupState.activeTab === 'exact'
+        ? isEn
+          ? \`Exact #\${idx + 1} · Verified SHA-256 + Byte-for-Byte\`
+          : \`Identik #\${idx + 1} · Terverifikasi SHA-256 + Byte-per-Byte\`
+        : isEn
+          ? \`Resolution #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Best \${grp.highestRes})\`
+          : \`Beda Resolusi #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`;
+    const right = document.createElement('span');
+    right.className = 'mono-num';
+    right.textContent =
+      dupState.activeTab === 'exact'
+        ? \`SHA-256 \${grp.sha256.slice(0, 12)}… · \${dupFmtBytes(grp.sizeBytes)} × \${grp.files.length}\`
+        : \`dHash \${grp.maxHammingDist}/64 · \${grp.files.length} files\`;
+    head.appendChild(left);
+    head.appendChild(right);
+    card.appendChild(head);
+
+    for (const file of grp.files) {
+      const isKeep = file.id === grp.keepFileId;
+      const isSel = dupState.selectedIds.has(file.id);
+      const row = document.createElement('div');
+      row.className = \`dup-row\${isSel ? ' selected' : ''}\`;
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = isSel;
+      cb.disabled = isKeep;
+      cb.style.accentColor = '#e1306c';
+      cb.addEventListener('change', () => {
+        dupConfirmBox?.classList.add('hidden');
+        if (cb.checked) dupState.selectedIds.add(file.id);
+        else dupState.selectedIds.delete(file.id);
+        sanitizeDupSelection();
+        renderDupResults();
+      });
+      row.appendChild(cb);
+
+      if (file.previewUrl) {
+        const img = document.createElement('img');
+        img.src = file.previewUrl;
+        img.alt = file.name;
+        img.className = 'dup-thumb';
+        row.appendChild(img);
+      }
+
+      const main = document.createElement('div');
+      main.className = 'dup-row-main';
+      const pathEl = document.createElement('div');
+      pathEl.className = 'dup-path';
+      pathEl.textContent = file.relativePath;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'dup-meta';
+      const resTxt = file.width && file.height ? \`\${file.width}×\${file.height} · \` : '';
+      const roleSpan = document.createElement('span');
+      roleSpan.className = isKeep ? 'dup-keep-txt' : isSel ? 'dup-del-txt' : 'dup-low-txt';
+      roleSpan.textContent = isKeep
+        ? isEn ? 'Kept' : 'Dipertahankan'
+        : isSel
+          ? isEn ? 'Selected to delete' : 'Akan dihapus'
+          : dupState.activeTab === 'resolution'
+            ? isEn ? 'Lower / variant copy' : 'Resolusi lebih rendah / varian'
+            : isEn ? 'Duplicate copy' : 'Salinan duplikat';
+      metaEl.appendChild(document.createTextNode(\`\${resTxt}\${dupFmtBytes(file.sizeBytes)} · \`));
+      metaEl.appendChild(roleSpan);
+      main.appendChild(pathEl);
+      main.appendChild(metaEl);
+      row.appendChild(main);
+
+      if (!isKeep) {
+        const keepBtn = document.createElement('button');
+        keepBtn.type = 'button';
+        keepBtn.className = 'dup-keep-btn';
+        keepBtn.textContent = isEn ? 'Keep instead' : 'Pertahankan ini';
+        keepBtn.addEventListener('click', () => {
+          grp.keepFileId = file.id;
+          dupState.selectedIds.delete(file.id);
+          dupConfirmBox?.classList.add('hidden');
+          renderDupResults();
+        });
+        row.appendChild(keepBtn);
+      }
+
+      card.appendChild(row);
+    }
+    dupList.appendChild(card);
+  });
+}
+
+dupTabExact?.addEventListener('click', () => {
+  dupState.activeTab = 'exact';
+  renderDupResults();
+});
+dupTabRes?.addEventListener('click', () => {
+  dupState.activeTab = 'resolution';
+  renderDupResults();
+});
+dupSelectAutoBtn?.addEventListener('click', () => {
+  const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
+  for (const grp of activeGroups) {
+    for (const f of grp.files) {
+      if (f.id === grp.keepFileId) dupState.selectedIds.delete(f.id);
+      else dupState.selectedIds.add(f.id);
+    }
+  }
+  sanitizeDupSelection();
+  dupConfirmBox?.classList.add('hidden');
+  renderDupResults();
+});
+dupClearSelBtn?.addEventListener('click', () => {
+  dupState.selectedIds.clear();
+  dupConfirmBox?.classList.add('hidden');
+  renderDupResults();
+});
+dupDeleteBtn?.addEventListener('click', () => {
+  if (dupState.selectedIds.size === 0 || !dupConfirmBox || !dupConfirmText) return;
+  const isEn = getLang() === 'en';
+  dupConfirmText.textContent = isEn
+    ? \`Permanently delete \${dupState.selectedIds.size} verified duplicate file(s) from "\${dupState.folderName}"?\`
+    : \`Hapus permanen \${dupState.selectedIds.size} file duplikat terverifikasi dari "\${dupState.folderName}"?\`;
+  dupConfirmBox.classList.remove('hidden');
+});
+dupConfirmCancelBtn?.addEventListener('click', () => {
+  dupConfirmBox?.classList.add('hidden');
+});
+dupConfirmOkBtn?.addEventListener('click', async () => {
+  const isEn = getLang() === 'en';
+  const fileMap = new Map();
+  for (const g of getAllDupGroups()) for (const f of g.files) fileMap.set(f.id, f);
+  const deleted = new Set();
+  let freed = 0;
+  for (const id of Array.from(dupState.selectedIds)) {
+    const f = fileMap.get(id);
+    if (!f?.parentDirHandle) continue;
+    try {
+      await f.parentDirHandle.removeEntry(f.name);
+      deleted.add(id);
+      freed += f.sizeBytes;
+    } catch {
+      // Continue deleting remaining selected files
+    }
+  }
+  for (const id of deleted) dupState.selectedIds.delete(id);
+  dupState.exactGroups = dupState.exactGroups
+    .map((g) => {
+      const rem = g.files.filter((f) => !deleted.has(f.id));
+      if (rem.length < 2) return null;
+      return { ...g, keepFileId: rem.some((f) => f.id === g.keepFileId) ? g.keepFileId : rem[0].id, files: rem };
+    })
+    .filter(Boolean);
+  dupState.resolutionGroups = dupState.resolutionGroups
+    .map((g) => {
+      const rem = g.files.filter((f) => !deleted.has(f.id));
+      if (rem.length < 2) return null;
+      return { ...g, keepFileId: rem.some((f) => f.id === g.keepFileId) ? g.keepFileId : rem[0].id, files: rem };
+    })
+    .filter(Boolean);
+  dupState.totalFilesScanned = Math.max(0, dupState.totalFilesScanned - deleted.size);
+  dupConfirmBox?.classList.add('hidden');
+  if (dupStatusMsg) {
+    dupStatusMsg.textContent = isEn
+      ? \`Deleted \${deleted.size} verified duplicate file(s) (\${dupFmtBytes(freed)} freed).\`
+      : \`Berhasil menghapus \${deleted.size} file duplikat terverifikasi (\${dupFmtBytes(freed)} dibebaskan).\`;
+  }
+  renderDupResults();
+});
+
+dupScanBtn?.addEventListener('click', async () => {
+  const isEn = getLang() === 'en';
+  dupNotice?.classList.add('hidden');
+  dupConfirmBox?.classList.add('hidden');
+  if (dupStatusMsg) dupStatusMsg.textContent = '';
+
+  if (typeof window.showDirectoryPicker !== 'function') {
+    if (dupNotice) {
+      dupNotice.textContent = Boolean(navigator.brave) ? t('directNoticeBraveOff') : t('directNoticeUnsupported');
+      dupNotice.classList.remove('hidden');
+    }
+    return;
+  }
+
+  let dirHandle;
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+  } catch (err) {
+    if (err?.name !== 'AbortError' && dupNotice) {
+      dupNotice.textContent = err?.message || String(err);
+      dupNotice.classList.remove('hidden');
+    }
+    return;
+  }
+
+  dupScanBtn.disabled = true;
+  setDupProgress(true, isEn ? 'Listing media files...' : 'Membaca file media...', 10);
+
+  try {
+    const files = [];
+    await walkDirectoryForMedia(dirHandle, '', files, (count) => {
+      setDupProgress(true, isEn ? \`Listing media files (\${count})...\` : \`Membaca file media (\${count})...\`, 18);
+    });
+
+    // Stage 1-3: Size pre-filter -> SHA-256 -> Direct byte-for-byte check
+    const bySize = new Map();
+    for (const f of files) {
+      if (f.sizeBytes <= 0) continue;
+      if (!bySize.has(f.sizeBytes)) bySize.set(f.sizeBytes, []);
+      bySize.get(f.sizeBytes).push(f);
+    }
+    const sizeCands = [];
+    for (const arr of bySize.values()) if (arr.length >= 2) sizeCands.push(...arr);
+
+    const byHash = new Map();
+    for (let i = 0; i < sizeCands.length; i++) {
+      const f = sizeCands[i];
+      setDupProgress(
+        true,
+        isEn ? \`Verifying SHA-256 (\${i + 1}/\${sizeCands.length})...\` : \`Memverifikasi SHA-256 (\${i + 1}/\${sizeCands.length})...\`,
+        20 + (i / Math.max(1, sizeCands.length)) * 30
+      );
+      const bytes = new Uint8Array(await (await f.fileHandle.getFile()).arrayBuffer());
+      f.sha256 = await computeSha256Hex(bytes);
+      const key = \`\${f.sizeBytes}:\${f.sha256}\`;
+      if (!byHash.has(key)) byHash.set(key, []);
+      byHash.get(key).push(f);
+    }
+
+    const dupNameRe = /\\s*\\(\\d+\\)(?=\\.[^.]+$)|_\\d+(?=\\.[^.]+$)/;
+    const exactGroups = [];
+    for (const group of byHash.values()) {
+      if (group.length < 2) continue;
+      const buckets = [];
+      for (const cand of group) {
+        const cb = new Uint8Array(await (await cand.fileHandle.getFile()).arrayBuffer());
+        let found = null;
+        for (const b of buckets) {
+          if (areByteArraysIdentical(b.anchorBytes, cb)) { found = b; break; }
+        }
+        if (found) found.files.push(cand);
+        else buckets.push({ anchorBytes: cb, files: [cand] });
+      }
+      for (const b of buckets) {
+        if (b.files.length < 2) continue;
+        const sorted = [...b.files].sort((a, z) => {
+          const da = dupNameRe.test(a.name) ? 1 : 0;
+          const dz = dupNameRe.test(z.name) ? 1 : 0;
+          if (da !== dz) return da - dz;
+          return a.relativePath.length - z.relativePath.length;
+        });
+        exactGroups.push({
+          sha256: sorted[0].sha256,
+          sizeBytes: sorted[0].sizeBytes,
+          keepFileId: sorted[0].id,
+          files: sorted,
+        });
+      }
+    }
+
+    const exactRedundant = new Set();
+    for (const g of exactGroups) for (const f of g.files) if (f.id !== g.keepFileId) exactRedundant.add(f.id);
+
+    const uniqueForVisual = files.filter((f) => !exactRedundant.has(f.id));
+    for (let i = 0; i < uniqueForVisual.length; i++) {
+      setDupProgress(
+        true,
+        isEn ? \`Visual check dHash + RGB (\${i + 1}/\${uniqueForVisual.length})...\` : \`Verifikasi visual dHash + RGB (\${i + 1}/\${uniqueForVisual.length})...\`,
+        52 + (i / Math.max(1, uniqueForVisual.length)) * 42
+      );
+      await extractMediaVisual(uniqueForVisual[i]);
+    }
+
+    for (const g of exactGroups) {
+      const keep = g.files.find((f) => f.id === g.keepFileId);
+      if (keep) for (const f of g.files) {
+        if (!f.previewUrl && keep.previewUrl) f.previewUrl = keep.previewUrl;
+        if (!f.width && keep.width) { f.width = keep.width; f.height = keep.height; }
+      }
+    }
+
+    // Disjoint-set clustering for different-resolution visual duplicates
+    const visualCands = uniqueForVisual.filter((f) => f.width && f.height && f.frames?.length);
+    const parent = new Map(visualCands.map((f) => [f.id, f.id]));
+    const findRoot = (id) => {
+      let c = id;
+      while (parent.get(c) !== c) c = parent.get(c);
+      return c;
+    };
+    const pairStats = new Map();
+    for (let i = 0; i < visualCands.length; i++) {
+      for (let j = i + 1; j < visualCands.length; j++) {
+        const a = visualCands[i];
+        const b = visualCands[j];
+        if (a.sha256 && b.sha256 && a.sha256 === b.sha256 && a.sizeBytes === b.sizeBytes) continue;
+        const m = verifyVisualDuplicatePair(a, b);
+        if (m) {
+          const ra = findRoot(a.id);
+          const rb = findRoot(b.id);
+          if (ra !== rb) parent.set(rb, ra);
+          pairStats.set(\`\${a.id}::\${b.id}\`, m);
+        }
+      }
+    }
+
+    const clusters = new Map();
+    for (const c of visualCands) {
+      const r = findRoot(c.id);
+      if (!clusters.has(r)) clusters.set(r, []);
+      clusters.get(r).push(c);
+    }
+    const resolutionGroups = [];
+    for (const list of clusters.values()) {
+      if (list.length < 2) continue;
+      const ordered = [...list].sort((a, b) => (b.width * b.height) - (a.width * a.height) || b.sizeBytes - a.sizeBytes);
+      let simSum = 0;
+      let cnt = 0;
+      let worstH = 0;
+      for (let i = 0; i < ordered.length; i++) {
+        for (let j = i + 1; j < ordered.length; j++) {
+          const st = pairStats.get(\`\${ordered[i].id}::\${ordered[j].id}\`) || pairStats.get(\`\${ordered[j].id}::\${ordered[i].id}\`);
+          if (st) { simSum += st.similarityPct; cnt++; worstH = Math.max(worstH, st.maxHammingDist); }
+        }
+      }
+      resolutionGroups.push({
+        keepFileId: ordered[0].id,
+        highestRes: \`\${ordered[0].width}×\${ordered[0].height}\`,
+        matchSimilarityPct: cnt > 0 ? Number((simSum / cnt).toFixed(1)) : 99.0,
+        maxHammingDist: worstH,
+        files: ordered,
+      });
+    }
+
+    dupState = {
+      folderName: dirHandle.name,
+      totalFilesScanned: files.length,
+      exactGroups,
+      resolutionGroups,
+      activeTab: exactGroups.length > 0 ? 'exact' : resolutionGroups.length > 0 ? 'resolution' : 'exact',
+      selectedIds: new Set(),
+    };
+    setDupProgress(false, '', 100);
+    renderDupResults();
+  } catch (err) {
+    setDupProgress(false, '', 0);
+    if (dupNotice) {
+      dupNotice.textContent = err?.message || String(err);
+      dupNotice.classList.remove('hidden');
+    }
+  } finally {
+    dupScanBtn.disabled = false;
+  }
 });
 
 init().then(() => loadLocalRecords());
@@ -6735,6 +7712,7 @@ init().then(() => loadLocalRecords());
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
 - **Stories & Highlights with Active-Slide Detection**: Resolves all slides via \`web_profile_info\` + \`/api/v1/feed/reels_media/\` with progress-bar & CDN filename matching for *Download This Slide* and *All Slides*.
+- **Verified Local Duplicate Scanner (Settings Page)**: Scans your main downloaded folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates listed separately, with selective safe deletion.
 - **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only \`host_permissions\`.
 
 ## How to Install in Google Chrome / Brave
@@ -6769,6 +7747,7 @@ chmod +x build-wasm.sh
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.
 - **Story & Highlight dengan Deteksi Slide Aktif**: Memindai seluruh slide lewat \`web_profile_info\` + \`/api/v1/feed/reels_media/\` lengkap dengan dock *Unduh Slide Ini* & *Semua Slide*.
+- **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Pengaturan)**: Memindai folder unduhan utama secara 100% lokal dengan verifikasi SHA-256 + byte-per-byte untuk duplikat identik, serta dHash/aHash + korelasi warna piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi yang didaftarkan terpisah, lengkap dengan pilihan hapus yang aman.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
 
 ## Cara Memasang di Google Chrome / Brave
