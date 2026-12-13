@@ -1,0 +1,250 @@
+[22:33:46.625] [UNSAVE:API] POST /web/save/4042923581046139377/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[22:33:46.834] [UNSAVE:API] POST /api/v1/media/4042923581046139377_57410167784/unsave/ -> HTTP 404 ok=false ct="text/html" body="<!DOCTYPE html> <html lang="None" class="no-js not-logged-in "> <head> <meta charset="utf-8"> <meta http-equiv="X-UA-Com"
+[22:33:46.835] [UNSAVE:API] Legacy REST unsave endpoints returned HTTP 404 HTML — fast-pathing remaining posts via native modal
+[22:33:46.837] [UNSAVE:DOM] Opening native modal for sc=DgbWZOeTinx
+[22:33:47.365] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:33:47.380] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:33:47.382] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:33:47.553] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 168ms)
+[22:33:47.683] [UNSAVE] Post 1/35 SUCCESS via dom
+[22:34:27.216] [DIRECT] Post 2/35 pk=4043943724845227533 sc=Dge-WRbEd4N slides=9 -> ok=true filesOk=9 completedParent=true
+[22:34:27.219] [UNSAVE:DOM] Opening native modal for sc=Dge-WRbEd4N
+[22:34:27.709] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=645] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=693] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=741] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=789] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179]
+[22:34:27.816] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179] savedBefore=true
+[22:34:27.818] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:34:27.974] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1179] (UNSAVED verified in 154ms)
+[22:34:28.243] [UNSAVE] Post 2/35 SUCCESS via dom
+[22:34:29.885] [DIRECT] Post 3/35 pk=4046685476055773596 sc=DgotwAOCXGc slides=1 -> ok=true filesOk=1 completedParent=true
+[22:34:29.890] [UNSAVE:DOM] Opening native modal for sc=DgotwAOCXGc
+[22:34:30.393] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=651] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=691] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=731] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=771] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096]
+[22:34:30.396] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096] savedBefore=true
+[22:34:30.397] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:34:30.549] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1096] (UNSAVED verified in 150ms)
+[22:34:30.681] [UNSAVE] Post 3/35 SUCCESS via dom
+[22:35:39.404] [DIRECT] Post 4/35 pk=4045832997576082833 sc=Dglr6zxE4WR slides=2 -> ok=true filesOk=2 completedParent=true
+[22:35:39.407] [UNSAVE:DOM] Opening native modal for sc=Dglr6zxE4WR
+[22:35:39.896] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=645] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=693] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=741] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=789] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179]
+[22:35:39.973] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1179] savedBefore=true
+[22:35:39.975] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:40.124] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 148ms)
+[22:35:40.257] [UNSAVE] Post 4/35 SUCCESS via dom
+[22:35:42.354] [DIRECT] Post 5/35 pk=4045583937807989838 sc=DgkzSgyEjxO slides=4 -> ok=true filesOk=4 completedParent=true
+[22:35:42.358] [UNSAVE:DOM] Opening native modal for sc=DgkzSgyEjxO
+[22:35:42.983] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:35:42.985] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:35:42.986] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:43.144] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 156ms)
+[22:35:43.280] [UNSAVE] Post 5/35 SUCCESS via dom
+[22:35:45.374] [DIRECT] Post 6/35 pk=4051079631913119060 sc=Dg4U3YxAG1U slides=4 -> ok=true filesOk=4 completedParent=true
+[22:35:45.378] [UNSAVE:DOM] Opening native modal for sc=Dg4U3YxAG1U
+[22:35:45.872] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:35:45.874] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:35:45.875] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:46.035] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 158ms)
+[22:35:46.162] [UNSAVE] Post 6/35 SUCCESS via dom
+[22:35:49.604] [DIRECT] Post 7/35 pk=3732921174432348100 sc=DPOAAfAkvfE slides=1 -> ok=true filesOk=1 completedParent=true
+[22:35:49.607] [UNSAVE:DOM] Opening native modal for sc=DPOAAfAkvfE
+[22:35:50.095] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:35:50.098] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:35:50.100] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:50.248] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 146ms)
+[22:35:50.381] [UNSAVE] Post 7/35 SUCCESS via dom
+[22:35:52.191] [DIRECT] Post 8/35 pk=3735109345798087473 sc=DPVxikZiWMx slides=1 -> ok=true filesOk=1 completedParent=true
+[22:35:52.196] [UNSAVE:DOM] Opening native modal for sc=DPVxikZiWMx
+[22:35:52.679] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:35:52.681] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:35:52.683] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:52.829] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 144ms)
+[22:35:52.959] [UNSAVE] Post 8/35 SUCCESS via dom
+[22:35:55.137] [DIRECT] Post 9/35 pk=3737985519964506991 sc=DPf_gaVCctv slides=1 -> ok=true filesOk=1 completedParent=true
+[22:35:55.141] [UNSAVE:DOM] Opening native modal for sc=DPf_gaVCctv
+[22:35:55.612] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:35:55.614] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:35:55.616] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:56.062] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 443ms)
+[22:35:56.193] [UNSAVE] Post 9/35 SUCCESS via dom
+[22:35:57.112] [DIRECT] Post 10/35 pk=4041772946498148723 sc=DgXQxSizllz slides=1 -> ok=true filesOk=1 completedParent=true
+[22:35:57.118] [UNSAVE:DOM] Opening native modal for sc=DgXQxSizllz
+[22:35:57.618] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:35:57.621] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:35:57.623] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:35:57.777] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 152ms)
+[22:35:57.912] [UNSAVE] Post 10/35 SUCCESS via dom
+[22:36:53.127] [DIRECT] Post 11/35 pk=4047980655161866000 sc=DgtUPVwk3cQ slides=15 -> ok=true filesOk=15 completedParent=true
+[22:36:53.132] [UNSAVE:DOM] Opening native modal for sc=DgtUPVwk3cQ
+[22:36:54.462] [UNSAVE:DOM] ActionSection found (candidates=1, controls=4): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:36:54.466] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:36:54.469] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:36:54.624] [UNSAVE:DOM] Confirm dialog detected (buttons=[Remove | Cancel]) -> clicking "Remove"
+[22:36:54.787] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 316ms, after confirm "Remove")
+[22:36:54.925] [UNSAVE] Post 11/35 SUCCESS via dom
+[22:37:17.534] [DIRECT] Post 12/35 pk=4045522534699055776 sc=DgklU-rkzqg slides=4 -> ok=true filesOk=4 completedParent=true
+[22:37:17.538] [UNSAVE:DOM] Opening native modal for sc=DgklU-rkzqg
+[22:37:18.042] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:37:18.045] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:37:18.048] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:37:18.204] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 153ms)
+[22:37:18.340] [UNSAVE] Post 12/35 SUCCESS via dom
+[22:38:01.578] [DIRECT] Post 13/35 pk=4034558022286214662 sc=Df9oSUwEoYG slides=6 -> ok=true filesOk=6 completedParent=true
+[22:38:01.584] [UNSAVE:DOM] Opening native modal for sc=Df9oSUwEoYG
+[22:38:03.270] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:38:03.273] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:38:03.275] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:38:04.265] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 987ms)
+[22:38:05.262] [UNSAVE] Post 13/35 SUCCESS via dom
+[22:38:42.815] [DIRECT] Post 14/35 pk=4041768843123125973 sc=DgXP1k-mG7V slides=17 -> ok=true filesOk=17 completedParent=true
+[22:38:42.820] [UNSAVE:DOM] Opening native modal for sc=DgXP1k-mG7V
+[22:38:44.252] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=770] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:38:44.258] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:38:44.260] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:38:45.266] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 1002ms)
+[22:38:46.254] [UNSAVE] Post 14/35 SUCCESS via dom
+[22:38:48.518] [DIRECT] Post 15/35 pk=3230231971192328144 sc=CzUFt0BB0_Q slides=2 -> ok=true filesOk=2 completedParent=true
+[22:38:48.526] [UNSAVE:DOM] Opening native modal for sc=CzUFt0BB0_Q
+[22:38:50.258] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=802] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=842] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:38:50.263] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:38:50.266] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:38:51.263] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 994ms)
+[22:38:52.253] [UNSAVE] Post 15/35 SUCCESS via dom
+[22:38:55.453] [DIRECT] Post 16/35 pk=3209547422246755621 sc=CyKmmAoyd0l slides=3 -> ok=true filesOk=3 completedParent=true
+[22:38:55.460] [UNSAVE:DOM] Opening native modal for sc=CyKmmAoyd0l
+[22:38:56.603] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=802] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=842] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:38:56.819] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:38:56.825] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:38:56.980] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 149ms)
+[22:38:57.120] [UNSAVE] Post 16/35 SUCCESS via dom
+[22:38:59.113] [DIRECT] Post 17/35 pk=3358025402508282425 sc=C6aGk_fPoo5 slides=1 -> ok=true filesOk=1 completedParent=true
+[22:38:59.119] [UNSAVE:DOM] Opening native modal for sc=C6aGk_fPoo5
+[22:38:59.618] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:38:59.622] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:38:59.625] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:38:59.777] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 148ms)
+[22:38:59.905] [UNSAVE] Post 17/35 SUCCESS via dom
+[22:39:02.844] [DIRECT] Post 18/35 pk=3734957352266021393 sc=DPVO-xZDLoR slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:02.850] [UNSAVE:DOM] Opening native modal for sc=DPVO-xZDLoR
+[22:39:03.329] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:39:03.336] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:39:03.340] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:03.488] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 144ms)
+[22:39:03.620] [UNSAVE] Post 18/35 SUCCESS via dom
+[22:39:07.926] [DIRECT] Post 19/35 pk=3759555449965426446 sc=DQsn8NEkrcO slides=6 -> ok=true filesOk=6 completedParent=true
+[22:39:07.933] [UNSAVE:DOM] Opening native modal for sc=DQsn8NEkrcO
+[22:39:09.255] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=802] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=842] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:39:09.260] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:39:09.265] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:10.253] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 983ms)
+[22:39:11.254] [UNSAVE] Post 19/35 SUCCESS via dom
+[22:39:19.498] [DIRECT] Post 20/35 pk=3764756514885314375 sc=DQ_GhqPk6dH slides=8 -> ok=true filesOk=8 completedParent=true
+[22:39:19.506] [UNSAVE:DOM] Opening native modal for sc=DQ_GhqPk6dH
+[22:39:21.255] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=651] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=691] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=731] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=771] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096]
+[22:39:21.262] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1096] savedBefore=true
+[22:39:21.266] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:22.257] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1096] (UNSAVED verified in 987ms)
+[22:39:23.264] [UNSAVE] Post 20/35 SUCCESS via dom
+[22:39:25.014] [DIRECT] Post 21/35 pk=3729575923676306847 sc=DPCHYrdk12f slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:25.022] [UNSAVE:DOM] Opening native modal for sc=DPCHYrdk12f
+[22:39:26.251] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:39:26.256] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:39:26.261] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:27.256] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 989ms)
+[22:39:28.253] [UNSAVE] Post 21/35 SUCCESS via dom
+[22:39:34.550] [DIRECT] Post 22/35 pk=3720679831660312993 sc=DOigpgJErmh slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:34.561] [UNSAVE:DOM] Opening native modal for sc=DOigpgJErmh
+[22:39:36.252] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:39:36.257] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:39:36.261] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:37.254] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 987ms)
+[22:39:38.252] [UNSAVE] Post 22/35 SUCCESS via dom
+[22:39:42.257] [DIRECT] Post 23/35 pk=3725751042354377644 sc=DO0htVJEvOs slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:42.264] [UNSAVE:DOM] Opening native modal for sc=DO0htVJEvOs
+[22:39:44.433] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:39:44.445] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:39:44.457] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:45.270] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 806ms)
+[22:39:46.254] [UNSAVE] Post 23/35 SUCCESS via dom
+[22:39:48.453] [DIRECT] Post 24/35 pk=3717677939371380026 sc=DOX2GOFiY06 slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:48.464] [UNSAVE:DOM] Opening native modal for sc=DOX2GOFiY06
+[22:39:51.263] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:39:51.270] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:39:51.275] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:52.260] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 981ms)
+[22:39:53.253] [UNSAVE] Post 24/35 SUCCESS via dom
+[22:39:54.437] [DIRECT] Post 25/35 pk=3652033946738339048 sc=DKuoYZ3Aazo slides=1 -> ok=true filesOk=1 completedParent=true
+[22:39:54.446] [UNSAVE:DOM] Opening native modal for sc=DKuoYZ3Aazo
+[22:39:56.257] [UNSAVE:DOM] ActionSection found (candidates=1, controls=5): DIV:"Unlike"[path(fill=def,d=M34.6 3.1c-4.5)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=802] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:39:56.262] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:39:56.267] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:39:57.264] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 992ms)
+[22:39:58.357] [UNSAVE] Post 25/35 SUCCESS via dom
+[22:40:00.866] [DIRECT] Post 26/35 pk=3696896587084400093 sc=DNOA9vkhQXd slides=2 -> ok=true filesOk=2 completedParent=true
+[22:40:00.877] [UNSAVE:DOM] Opening native modal for sc=DNOA9vkhQXd
+[22:40:03.258] [UNSAVE:DOM] ActionSection found (candidates=1, controls=5): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=650] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=690] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=730] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095]
+[22:40:03.264] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1095] savedBefore=true
+[22:40:03.268] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:04.258] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1095] (UNSAVED verified in 985ms)
+[22:40:05.253] [UNSAVE] Post 26/35 SUCCESS via dom
+[22:40:06.574] [DIRECT] Post 27/35 pk=3685287850573931882 sc=DMkxcZMhaVq slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:06.583] [UNSAVE:DOM] Opening native modal for sc=DMkxcZMhaVq
+[22:40:08.251] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=722] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=762] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=802] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=842] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167]
+[22:40:08.257] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1167] savedBefore=true
+[22:40:08.263] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:09.258] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1167] (UNSAVED verified in 989ms)
+[22:40:09.613] [UNSAVE] Post 27/35 SUCCESS via dom
+[22:40:12.146] [DIRECT] Post 28/35 pk=3687852916699895807 sc=DMt4rBLyRf_ slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:12.156] [UNSAVE:DOM] Opening native modal for sc=DMt4rBLyRf_
+[22:40:12.669] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:40:12.676] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:40:12.681] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:12.836] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 150ms)
+[22:40:12.964] [UNSAVE] Post 28/35 SUCCESS via dom
+[22:40:15.323] [DIRECT] Post 29/35 pk=3629950469290160754 sc=DJgLLgyTXJy slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:15.334] [UNSAVE:DOM] Opening native modal for sc=DJgLLgyTXJy
+[22:40:15.837] [UNSAVE:DOM] ActionSection found (candidates=1, controls=5): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:40:15.843] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:40:15.848] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:16.004] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 150ms)
+[22:40:16.155] [UNSAVE] Post 29/35 SUCCESS via dom
+[22:40:20.330] [DIRECT] Post 30/35 pk=3665736723381947885 sc=DLfUCDFSQ3t slides=4 -> ok=true filesOk=4 completedParent=true
+[22:40:20.338] [UNSAVE:DOM] Opening native modal for sc=DLfUCDFSQ3t
+[22:40:20.817] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=664] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=704] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=744] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=784] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1109] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1109]
+[22:40:20.828] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1109] savedBefore=true
+[22:40:20.834] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:20.985] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1109] (UNSAVED verified in 145ms)
+[22:40:21.118] [UNSAVE] Post 30/35 SUCCESS via dom
+[22:40:22.289] [DIRECT] Post 31/35 pk=3677750332391844224 sc=DMJ_nEWymmA slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:22.298] [UNSAVE:DOM] Tile sc=DMJ_nEWymmA not yet in DOM — auto-scrolling Saved grid...
+[22:40:23.068] [UNSAVE:DOM] Found tile sc=DMJ_nEWymmA after 1 scroll step(s)
+[22:40:23.079] [UNSAVE:DOM] Opening native modal for sc=DMJ_nEWymmA
+[22:40:23.546] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=666] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=706] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=746] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=786] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1111] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1111]
+[22:40:23.555] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1111] savedBefore=true
+[22:40:23.561] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:23.716] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1111] (UNSAVED verified in 150ms)
+[22:40:23.855] [UNSAVE] Post 31/35 SUCCESS via dom
+[22:40:26.499] [DIRECT] Post 32/35 pk=3629029678927225560 sc=DJc50P7zqLY slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:26.509] [UNSAVE:DOM] Opening native modal for sc=DJc50P7zqLY
+[22:40:27.022] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:40:27.029] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:40:27.036] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:27.628] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 586ms)
+[22:40:27.789] [UNSAVE] Post 32/35 SUCCESS via dom
+[22:40:32.122] [DIRECT] Post 33/35 pk=3616800138708415361 sc=DIxdJBDTHOB slides=5 -> ok=true filesOk=5 completedParent=true
+[22:40:32.131] [UNSAVE:DOM] Opening native modal for sc=DIxdJBDTHOB
+[22:40:32.636] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=665] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=705] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=745] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=785] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1110] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1110]
+[22:40:32.644] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1110] savedBefore=true
+[22:40:32.651] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:32.812] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1110] (UNSAVED verified in 155ms)
+[22:40:32.951] [UNSAVE] Post 33/35 SUCCESS via dom
+[22:40:35.160] [DIRECT] Post 34/35 pk=3678312029272066704 sc=DML_U1VzsqQ slides=1 -> ok=true filesOk=1 completedParent=true
+[22:40:35.169] [UNSAVE:DOM] Opening native modal for sc=DML_U1VzsqQ
+[22:40:35.671] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=596] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=636] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=676] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=716] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041]
+[22:40:35.680] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1041] savedBefore=true
+[22:40:35.690] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:35.853] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1041] (UNSAVED verified in 154ms)
+[22:40:35.985] [UNSAVE] Post 34/35 SUCCESS via dom
+[22:40:40.010] [DIRECT] Post 35/35 pk=3673615804731661581 sc=DL7ThxaSp0N slides=5 -> ok=true filesOk=5 completedParent=true
+[22:40:40.020] [UNSAVE:DOM] Opening native modal for sc=DL7ThxaSp0N
+[22:40:40.507] [UNSAVE:DOM] ActionSection found (candidates=1, controls=6): DIV:"Like"[path(fill=def,d=M16.792 3.904A)@x=679] | DIV:"Comment"[path(fill=none,d=M20.656 17.008)@x=719] | DIV:"Repost"[path(fill=def,d=M19.998 9.497a)@x=759] | BUTTON:"Share Post"[path(fill=none,d=M13.973 20.046)@x=799] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1124] | DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1124]
+[22:40:40.516] [UNSAVE:DOM] Picked Bookmark (candidates=2) DIV:"Remove"[path(fill=def,d=M20 22a.999.99)@x=1124] savedBefore=true
+[22:40:40.524] [UNSAVE:DOM] Clicking candidate #1/2 (DIV, descendants=4)
+[22:40:40.680] [UNSAVE:DOM] Bookmark flipped -> "Save"[polygon(fill=none)@x=1124] (UNSAVED verified in 150ms)
+[22:40:40.811] [UNSAVE] Post 35/35 SUCCESS via dom

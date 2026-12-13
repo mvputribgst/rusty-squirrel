@@ -365,6 +365,29 @@ export function FolderSettingsView({
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                checked={Boolean(draft.skipVideoOnlyPosts)}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, skipVideoOnlyPosts: e.target.checked }))
+                }
+                className="mt-1 w-4 h-4 rounded accent-[#E1306C]"
+              />
+              <span>
+                <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
+                  {isEn
+                    ? 'Skip video-only posts by default (Reels & pure-video posts)'
+                    : 'Lewati postingan video murni secara default (Reels & video saja)'}
+                </span>
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Mixed photo + video carousels are still downloaded in full. Skipped posts are never auto-unsaved.'
+                    : 'Carousel campuran foto + video tetap diunduh lengkap. Postingan yang dilewati tidak akan di-unsave.'}
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
                 checked={draft.defaultDarkMode}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, defaultDarkMode: e.target.checked }))

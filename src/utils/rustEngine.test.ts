@@ -19,8 +19,10 @@ import {
   formatSavedBatchSummary,
   groupMediaItemsByParentPost,
   isUnsaveApiResponseOk,
+  isVideoOnlyPostGroup,
   mergeDownloadHistory,
   normalizeRelativeFolderParts,
+  partitionVideoOnlyPostGroups,
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
@@ -829,16 +831,68 @@ test('decideSavedTileScrollAction scrolls for tiles 31..100+ and aborts cleanly 
   );
 });
 
-test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray overlay cleanup, Profile Floating Dock, Saved-only popup auto-unsave, and valid JS', () => {
+test('isVideoOnlyPostGroup & partitionVideoOnlyPostGroups skip pure-video posts while keeping mixed photo+video carousels', () => {
+  assert.equal(isVideoOnlyPostGroup([]), false);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'video' }]), true);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'video' }, { format: 'video' }]), true);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'photo' }]), false);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'photo' }, { format: 'photo' }]), false);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'photo' }, { format: 'video' }]), false);
+  assert.equal(isVideoOnlyPostGroup([{ format: 'video' }, { format: 'photo' }]), false);
+
+  const rawItems = [
+    // Single video / Reel -> SKIP when enabled
+    { id: 'v1', parentMediaId: 'post_reel', shortcode: 'REEL1', format: 'video' },
+    // Video-only carousel (2 videos) -> SKIP when enabled
+    { id: 'vc1', parentMediaId: 'post_vcar', shortcode: 'VCAR1', format: 'video' },
+    { id: 'vc2', parentMediaId: 'post_vcar', shortcode: 'VCAR1', format: 'video' },
+    // Single photo -> KEEP
+    { id: 'p1', parentMediaId: 'post_photo', shortcode: 'PHOT1', format: 'photo' },
+    // Photo carousel -> KEEP
+    { id: 'pc1', parentMediaId: 'post_pcar', shortcode: 'PCAR1', format: 'photo' },
+    { id: 'pc2', parentMediaId: 'post_pcar', shortcode: 'PCAR1', format: 'photo' },
+    // Mixed photo + video carousel -> KEEP ALL slides!
+    { id: 'mx1', parentMediaId: 'post_mixed', shortcode: 'MIXD1', format: 'photo' },
+    { id: 'mx2', parentMediaId: 'post_mixed', shortcode: 'MIXD1', format: 'video' },
+  ];
+
+  const grouped = groupMediaItemsByParentPost(rawItems);
+  assert.equal(grouped.length, 5);
+
+  // Disabled (default): keep all 5 posts (8 files)
+  const disabledRes = partitionVideoOnlyPostGroups(grouped, false);
+  assert.equal(disabledRes.keptGroups.length, 5);
+  assert.equal(disabledRes.keptItems.length, 8);
+  assert.equal(disabledRes.skippedPostsCount, 0);
+  assert.equal(disabledRes.skippedFilesCount, 0);
+
+  // Enabled: skip only post_reel (1 file) and post_vcar (2 files); keep photo, photo carousel, and mixed carousel!
+  const enabledRes = partitionVideoOnlyPostGroups(grouped, true);
+  assert.deepEqual(
+    enabledRes.keptGroups.map((g) => g.parentMediaId),
+    ['post_photo', 'post_pcar', 'post_mixed']
+  );
+  assert.deepEqual(
+    enabledRes.skippedGroups.map((g) => g.parentMediaId),
+    ['post_reel', 'post_vcar']
+  );
+  assert.equal(enabledRes.keptItems.length, 5);
+  assert.equal(enabledRes.skippedPostsCount, 2);
+  assert.equal(enabledRes.skippedFilesCount, 3);
+  assert.ok(enabledRes.keptItems.some((it) => it.id === 'mx2' && it.format === 'video'));
+});
+
+test('extension generator v1.6.5 emits Skip Video-Only Posts filter, Saved grid auto-scroll unsave, stray overlay cleanup, Profile Floating Dock, Saved-only popup auto-unsave, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.4');
+  assert.equal(manifest.version, '1.6.5');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
   assert.ok(optionsHtml.includes('id="language"'));
   assert.ok(optionsHtml.includes('id="downloadMode"'));
   assert.ok(optionsHtml.includes('id="directFolderNotice"'));
+  assert.ok(optionsHtml.includes('id="skipVideoOnlyPosts"'));
   assert.ok(optionsHtml.includes('value="direct_folder"'));
   assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
@@ -850,6 +904,8 @@ test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray over
   assert.ok(optionsJs.includes('OPTIONS_I18N'));
   assert.ok(optionsJs.includes('"language": "en"'));
   assert.ok(optionsJs.includes('"downloadMode": "browser"'));
+  assert.ok(optionsJs.includes('"skipVideoOnlyPosts": false'));
+  assert.ok(optionsJs.includes('skipVideoOnlyPostsInput'));
   assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('directFolderNotice'));
   assert.ok(optionsJs.includes('directNoticeBraveOff'));
@@ -870,6 +926,7 @@ test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray over
   assert.ok(popupHtml.includes('Scan This Page'));
   assert.ok(popupHtml.includes('Auto-Scroll Profile'));
   assert.ok(popupHtml.includes('id="unsaveWrap"'));
+  assert.ok(popupHtml.includes('id="skipVideoToggle"'));
 
   const popupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
   assert.ok(popupJs.includes('POPUP_I18N'));
@@ -878,6 +935,8 @@ test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray over
   assert.ok(popupJs.includes('isSavedPageUrl'));
   assert.ok(popupJs.includes('syncPopupPageContext'));
   assert.ok(popupJs.includes('isOnSavedPage && Boolean(unsaveToggle?.checked)'));
+  assert.ok(popupJs.includes('isVideoOnlyPostGroup'));
+  assert.ok(popupJs.includes('skipVideoToggle'));
   assert.ok(popupJs.includes('RUSTY_SQUIRREL_DIRECT_WRITE_IF_GRANTED'));
   assert.ok(popupJs.includes('RUSTY_SQUIRREL_UNSAVE_MEDIA'));
 
@@ -887,6 +946,10 @@ test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray over
   assert.ok(contentJs.includes('Download HD Reel'));
   assert.ok(contentJs.includes('Download Saved'));
   assert.ok(contentJs.includes('Download Profile'));
+  assert.ok(contentJs.includes('isVideoOnlyPostGroup'));
+  assert.ok(contentJs.includes('partitionVideoOnlyGroups'));
+  assert.ok(contentJs.includes('skipVideoOnlyPosts'));
+  assert.ok(contentJs.includes('allSkippedVideoOnly'));
   assert.ok(contentJs.includes('parseProfilePageUrl'));
   assert.ok(contentJs.includes('profileBatchRunning'));
   assert.ok(contentJs.includes('findOrScrollToSavedTile'));
@@ -930,15 +993,16 @@ test('extension generator v1.6.4 emits Saved grid auto-scroll unsave, stray over
     );
   }
 
-  // Also validate generated JS when initialized with direct_folder & zip_bundle defaults
+  // Also validate generated JS when initialized with direct_folder & skipVideoOnlyPosts defaults
   const directIdFiles = generateExtensionFiles({
     ...DEFAULT_FOLDER_SETTINGS,
     language: 'id',
     downloadMode: 'direct_folder',
+    skipVideoOnlyPosts: true,
   });
-  assert.ok(
-    directIdFiles.find((f) => f.path === 'options.js')!.content.includes('"downloadMode": "direct_folder"')
-  );
+  const directOptionsJs = directIdFiles.find((f) => f.path === 'options.js')!.content;
+  assert.ok(directOptionsJs.includes('"downloadMode": "direct_folder"'));
+  assert.ok(directOptionsJs.includes('"skipVideoOnlyPosts": true'));
   for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
       () => new vm.Script(jsFile.content, { filename: `direct/${jsFile.path}` }),

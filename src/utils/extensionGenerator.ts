@@ -24,6 +24,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       conflictAction: settings.conflictAction,
       downloadMode: settings.downloadMode || 'browser',
       alwaysSelectHighestHd: settings.alwaysSelectHighestHd,
+      skipVideoOnlyPosts: Boolean(settings.skipVideoOnlyPosts),
       defaultDarkMode: settings.defaultDarkMode,
       defaultSavedLimit: 20,
       defaultAutoUnsave: false,
@@ -39,7 +40,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.4',
+      version: '1.6.5',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -1244,6 +1245,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       profileDirectDone: 'Selesai! {count} file HD dari @{user} ditulis ke folder "{folder}".',
       profileZipDone: 'Selesai! {count} file HD dari @{user} dikemas ke file .zip.',
       profileStopped: 'Dihentikan: {count} file HD dari @{user} sudah diunduh.',
+      skipVideoOnly: 'Lewati video',
+      skipVideoOnlyTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh',
+      allSkippedVideoOnly: 'Semua {skipped} post adalah video murni — dilewati.',
+      skippedVideoSuffix: ' (dilewati {skipped} video murni)',
     },
     en: {
       postBtnTitle: 'Download HD with Rusty Squirrel',
@@ -1311,6 +1316,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       profileDirectDone: 'Done! {count} HD files from @{user} written to "{folder}".',
       profileZipDone: 'Done! {count} HD files from @{user} bundled into .zip.',
       profileStopped: 'Stopped: {count} HD files from @{user} downloaded.',
+      skipVideoOnly: 'Skip videos',
+      skipVideoOnlyTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded',
+      allSkippedVideoOnly: 'All {skipped} posts are video-only — skipped.',
+      skippedVideoSuffix: ' ({skipped} video-only skipped)',
     },
   };
 
@@ -2272,6 +2281,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
     }
     return Array.from(map.values());
+  }
+
+  function isVideoOnlyPostGroup(items) {
+    if (!Array.isArray(items) || items.length === 0) return false;
+    return items.every((item) => String(item?.format || '').toLowerCase() === 'video');
+  }
+
+  function partitionVideoOnlyGroups(groups, skipVideoOnly) {
+    const safeGroups = Array.isArray(groups) ? groups : [];
+    if (!skipVideoOnly) {
+      return {
+        keptGroups: [...safeGroups],
+        skippedGroups: [],
+        keptItems: safeGroups.flatMap((g) => g.items),
+        skippedPostsCount: 0,
+        skippedFilesCount: 0,
+      };
+    }
+    const keptGroups = [];
+    const skippedGroups = [];
+    const keptItems = [];
+    let skippedFilesCount = 0;
+    for (const group of safeGroups) {
+      if (isVideoOnlyPostGroup(group.items)) {
+        skippedGroups.push(group);
+        skippedFilesCount += group.items.length;
+      } else {
+        keptGroups.push(group);
+        keptItems.push(...group.items);
+      }
+    }
+    return {
+      keptGroups,
+      skippedGroups,
+      keptItems,
+      skippedPostsCount: skippedGroups.length,
+      skippedFilesCount,
+    };
   }
 
   function isUnsaveApiResponseOk(status, contentType, bodyText) {
@@ -3685,6 +3732,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
       const unsaveCheck = unsaveLabel.querySelector('input');
 
+      const skipVideoLabel = document.createElement('label');
+      skipVideoLabel.title = t('skipVideoOnlyTitle');
+      skipVideoLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+      skipVideoLabel.innerHTML =
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
+      const skipVideoCheck = skipVideoLabel.querySelector('input');
+      skipVideoCheck.checked = Boolean(activeConfig.skipVideoOnlyPosts);
+
       chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
         const cfg = stored?.rustySquirrelConfig;
         if (!cfg) return;
@@ -3693,6 +3749,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         if (typeof cfg.defaultAutoUnsave === 'boolean') {
           unsaveCheck.checked = cfg.defaultAutoUnsave;
+        }
+        if (typeof cfg.skipVideoOnlyPosts === 'boolean') {
+          skipVideoCheck.checked = cfg.skipVideoOnlyPosts;
         }
       });
 
@@ -3887,6 +3946,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       startBtn.addEventListener('click', async () => {
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
         const shouldUnsave = Boolean(unsaveCheck.checked);
+        const skipVideoOnly = Boolean(skipVideoCheck.checked);
         const effectiveMode = activeConfig.downloadMode || 'browser';
         const span = startBtn.querySelector('span');
 
@@ -3916,7 +3976,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.4 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.5 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -3933,20 +3993,37 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             addDiagLog('SCAN', '0 saved posts found');
             setStatus(t('noSavedFound'));
           } else {
-            const postGroups = groupItemsByParentPost(items);
+            const allPostGroups = groupItemsByParentPost(items);
+            const filtered = partitionVideoOnlyGroups(allPostGroups, skipVideoOnly);
+            const postGroups = filtered.keptGroups;
+            const keptItems = filtered.keptItems;
+            const skippedVideoPosts = filtered.skippedPostsCount;
+            const skippedVideoFiles = filtered.skippedFilesCount;
+            const skippedSuffix =
+              skippedVideoPosts > 0 ? t('skippedVideoSuffix', { skipped: skippedVideoPosts }) : '';
+
+            addDiagLog(
+              'SCAN',
+              \`Found \${allPostGroups.length} posts (\${items.length} HD files), collectionId=\${savedTarget?.collectionId || 'all-posts'}\`
+            );
+            if (skippedVideoPosts > 0) {
+              addDiagLog(
+                'FILTER',
+                \`Skipped \${skippedVideoPosts} video-only post(s) (\${skippedVideoFiles} files); keeping \${postGroups.length} post(s) (\${keptItems.length} files)\`
+              );
+            }
+
+            if (postGroups.length === 0) {
+              setStatus(t('allSkippedVideoOnly', { skipped: skippedVideoPosts }));
+            } else {
             const targetPosts = postGroups.length;
-            const targetFiles = items.length;
+            const targetFiles = keptItems.length;
             let totalFilesSaved = 0;
             let totalPostsSaved = 0;
             let totalUnsaved = 0;
             let totalEligibleUnsave = 0;
             let lastErrorStatus = 0;
             let hitRateLimit = false;
-
-            addDiagLog(
-              'SCAN',
-              \`Found \${targetPosts} posts (\${targetFiles} HD files), collectionId=\${savedTarget?.collectionId || 'all-posts'}\`
-            );
 
             setSummary({
               targetPosts,
@@ -3966,7 +4043,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 chrome.runtime.sendMessage(
                   {
                     type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                    items,
+                    items: keptItems,
                     options: {
                       verifyCompletion: shouldUnsave,
                       source: 'saved',
@@ -4170,7 +4247,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave || targetPosts,
-                  })
+                  }) + skippedSuffix
                 );
               } else if (totalUnsaved < totalEligibleUnsave) {
                 setStatus(
@@ -4179,7 +4256,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave,
                     status: lastErrorStatus || 'DOM',
-                  })
+                  }) + skippedSuffix
                 );
               } else if (directHandle) {
                 setStatus(
@@ -4188,7 +4265,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     folder: directHandle.name,
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave || targetPosts,
-                  })
+                  }) + skippedSuffix
                 );
               } else if (effectiveMode === 'zip_bundle') {
                 setStatus(
@@ -4196,7 +4273,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave || targetPosts,
-                  })
+                  }) + skippedSuffix
                 );
               } else {
                 setStatus(
@@ -4204,15 +4281,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave || targetPosts,
-                  })
+                  }) + skippedSuffix
                 );
               }
             } else if (directHandle) {
-              setStatus(t('directSavedDone', { count: totalFilesSaved, folder: directHandle.name }));
+              setStatus(t('directSavedDone', { count: totalFilesSaved, folder: directHandle.name }) + skippedSuffix);
             } else if (effectiveMode === 'zip_bundle') {
-              setStatus(t('zipDone', { files: totalFilesSaved }));
+              setStatus(t('zipDone', { files: totalFilesSaved }) + skippedSuffix);
             } else {
-              setStatus(t('savedDone', { count: totalFilesSaved }));
+              setStatus(t('savedDone', { count: totalFilesSaved }) + skippedSuffix);
+            }
             }
           }
         } catch (err) {
@@ -4229,6 +4307,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       dock.appendChild(limitLabel);
       dock.appendChild(unsaveLabel);
+      dock.appendChild(skipVideoLabel);
       if (folderBtn) dock.appendChild(folderBtn);
       dock.appendChild(startBtn);
       dock.appendChild(stopBtn);
@@ -4244,10 +4323,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="20" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
+      const skipVideoLabel = document.createElement('label');
+      skipVideoLabel.title = t('skipVideoOnlyTitle');
+      skipVideoLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+      skipVideoLabel.innerHTML =
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
+      const skipVideoCheck = skipVideoLabel.querySelector('input');
+      skipVideoCheck.checked = Boolean(activeConfig.skipVideoOnlyPosts);
+
       chrome.storage?.local?.get('rustySquirrelConfig', (stored) => {
         const cfg = stored?.rustySquirrelConfig;
-        if (cfg && typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
+        if (!cfg) return;
+        if (typeof cfg.defaultSavedLimit === 'number' && cfg.defaultSavedLimit >= 0) {
           limitInput.value = String(cfg.defaultSavedLimit);
+        }
+        if (typeof cfg.skipVideoOnlyPosts === 'boolean') {
+          skipVideoCheck.checked = cfg.skipVideoOnlyPosts;
         }
       });
 
@@ -4317,6 +4409,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       startBtn.addEventListener('click', async () => {
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
+        const skipVideoOnly = Boolean(skipVideoCheck.checked);
         const effectiveMode = activeConfig.downloadMode || 'browser';
         const span = startBtn.querySelector('span');
 
@@ -4362,9 +4455,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           if (items.length === 0) {
             setProfileStatus(t('noProfileFound'));
           } else {
-            const postGroups = groupItemsByParentPost(items);
+            const allPostGroups = groupItemsByParentPost(items);
+            const filtered = partitionVideoOnlyGroups(allPostGroups, skipVideoOnly);
+            const postGroups = filtered.keptGroups;
+            const keptItems = filtered.keptItems;
+            const skippedVideoPosts = filtered.skippedPostsCount;
+            const skippedSuffix =
+              skippedVideoPosts > 0 ? t('skippedVideoSuffix', { skipped: skippedVideoPosts }) : '';
+
+            if (postGroups.length === 0) {
+              setProfileStatus(t('allSkippedVideoOnly', { skipped: skippedVideoPosts }));
+            } else {
             const targetPosts = postGroups.length;
-            const targetFiles = items.length;
+            const targetFiles = keptItems.length;
             let totalFilesSaved = 0;
             let totalPostsSaved = 0;
 
@@ -4382,7 +4485,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 chrome.runtime.sendMessage(
                   {
                     type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                    items,
+                    items: keptItems,
                     options: {
                       verifyCompletion: false,
                       source: 'profile',
@@ -4408,7 +4511,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
                 donePosts: totalPostsSaved,
               });
               if (zipRes?.ok) {
-                setProfileStatus(t('profileZipDone', { count: totalFilesSaved, user: resolvedUser }));
+                setProfileStatus(t('profileZipDone', { count: totalFilesSaved, user: resolvedUser }) + skippedSuffix);
               } else {
                 setProfileStatus(t('downloadFailed', { error: zipRes?.error || t('unknownError') }));
               }
@@ -4459,18 +4562,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               }
 
               if (stopScrollRequested) {
-                setProfileStatus(t('profileStopped', { count: totalFilesSaved, user: resolvedUser }));
+                setProfileStatus(t('profileStopped', { count: totalFilesSaved, user: resolvedUser }) + skippedSuffix);
               } else if (directHandle) {
                 setProfileStatus(
                   t('profileDirectDone', {
                     count: totalFilesSaved,
                     user: resolvedUser,
                     folder: directHandle.name,
-                  })
+                  }) + skippedSuffix
                 );
               } else {
-                setProfileStatus(t('profileDone', { count: totalFilesSaved, user: resolvedUser }));
+                setProfileStatus(t('profileDone', { count: totalFilesSaved, user: resolvedUser }) + skippedSuffix);
               }
+            }
             }
           }
         } catch (err) {
@@ -4484,6 +4588,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
 
       dock.appendChild(limitLabel);
+      dock.appendChild(skipVideoLabel);
       if (folderBtn) dock.appendChild(folderBtn);
       dock.appendChild(startBtn);
       dock.appendChild(stopBtn);
@@ -4694,6 +4799,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           <span id="limitLabelText">${isEn ? 'Post limit' : 'Batas post'}</span>
           <input id="limitInput" type="number" min="0" max="500" value="20" title="${isEn ? '0 = download all' : '0 = unduh semua'}" />
         </label>
+        <label id="skipVideoWrap" class="opt-check" title="${isEn ? 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded' : 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh'}">
+          <input id="skipVideoToggle" type="checkbox" />
+          <span id="skipVideoLabelText">${isEn ? 'Skip video-only' : 'Lewati video murni'}</span>
+        </label>
         <label id="unsaveWrap" class="opt-check hidden">
           <input id="unsaveToggle" type="checkbox" />
           <span id="unsaveLabelText">${isEn ? 'Auto-unsave after download' : 'Unsave setelah diunduh'}</span>
@@ -4773,6 +4882,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
   margin-bottom: 10px;
@@ -4885,6 +4995,9 @@ const limitInput = document.getElementById('limitInput');
 const unsaveWrap = document.getElementById('unsaveWrap');
 const unsaveToggle = document.getElementById('unsaveToggle');
 const unsaveLabelText = document.getElementById('unsaveLabelText');
+const skipVideoWrap = document.getElementById('skipVideoWrap');
+const skipVideoToggle = document.getElementById('skipVideoToggle');
+const skipVideoLabelText = document.getElementById('skipVideoLabelText');
 const statusText = document.getElementById('statusText');
 const mediaGrid = document.getElementById('mediaGrid');
 
@@ -4899,6 +5012,10 @@ const POPUP_I18N = {
     limitLabel: 'Batas post',
     limitTitle: '0 = unduh semua',
     unsaveLabel: 'Unsave setelah diunduh',
+    skipVideoLabel: 'Lewati video murni',
+    skipVideoTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh',
+    allSkippedVideoOnly: 'Semua {skipped} post terpilih adalah video murni — dilewati.',
+    skippedVideoSuffix: ' (dilewati {skipped} video murni)',
     selectAll: 'Pilih Semua',
     stop: 'Hentikan',
     downloadCount: 'Unduh ({count})',
@@ -4937,6 +5054,10 @@ const POPUP_I18N = {
     limitLabel: 'Post limit',
     limitTitle: '0 = download all',
     unsaveLabel: 'Auto-unsave after download',
+    skipVideoLabel: 'Skip video-only',
+    skipVideoTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded',
+    allSkippedVideoOnly: 'All {skipped} selected posts are video-only — skipped.',
+    skippedVideoSuffix: ' ({skipped} video-only skipped)',
     selectAll: 'Select All',
     stop: 'Stop',
     downloadCount: 'Download ({count})',
@@ -4972,6 +5093,11 @@ let activeDownloadMode = '${settings.downloadMode || 'browser'}';
 let hasCustomStatus = false;
 let isOnSavedPage = false;
 let configuredDefaultAutoUnsave = false;
+
+function isVideoOnlyPostGroup(items) {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  return items.every((item) => String(item?.format || '').toLowerCase() === 'video');
+}
 
 function isSavedPageUrl(url) {
   if (!url) return false;
@@ -5019,6 +5145,8 @@ function applyPopupLanguage(lang) {
   if (limitLabelText) limitLabelText.textContent = t('limitLabel');
   if (limitInput) limitInput.title = t('limitTitle');
   if (unsaveLabelText) unsaveLabelText.textContent = t('unsaveLabel');
+  if (skipVideoLabelText) skipVideoLabelText.textContent = t('skipVideoLabel');
+  if (skipVideoWrap) skipVideoWrap.title = t('skipVideoTitle');
   if (selectAllBtn) selectAllBtn.textContent = t('selectAll');
   if (stopScrollBtn) stopScrollBtn.textContent = t('stop');
   if (!hasCustomStatus && statusText) {
@@ -5045,6 +5173,9 @@ async function hydratePopupDefaults() {
     if (typeof cfg.defaultAutoUnsave === 'boolean') {
       configuredDefaultAutoUnsave = cfg.defaultAutoUnsave;
     }
+    if (skipVideoToggle && typeof cfg.skipVideoOnlyPosts === 'boolean') {
+      skipVideoToggle.checked = cfg.skipVideoOnlyPosts;
+    }
     if (cfg.downloadMode === 'direct_folder' || cfg.downloadMode === 'zip_bundle' || cfg.downloadMode === 'browser') {
       activeDownloadMode = cfg.downloadMode;
     }
@@ -5062,6 +5193,9 @@ chrome.storage?.onChanged?.addListener((changes, areaName) => {
   const cfg = changes.rustySquirrelConfig.newValue;
   if (cfg.downloadMode === 'direct_folder' || cfg.downloadMode === 'zip_bundle' || cfg.downloadMode === 'browser') {
     activeDownloadMode = cfg.downloadMode;
+  }
+  if (skipVideoToggle && typeof cfg.skipVideoOnlyPosts === 'boolean') {
+    skipVideoToggle.checked = cfg.skipVideoOnlyPosts;
   }
   if (cfg.language) applyPopupLanguage(cfg.language);
 });
@@ -5198,24 +5332,60 @@ selectAllBtn.addEventListener('click', () => {
 });
 
 downloadBtn.addEventListener('click', async () => {
-  const chosen = scannedItems.filter((item) => selectedIds.has(item.id));
+  const rawChosen = scannedItems.filter((item) => selectedIds.has(item.id));
   const shouldUnsave = isOnSavedPage && Boolean(unsaveToggle?.checked);
+  const skipVideoOnly = Boolean(skipVideoToggle?.checked);
   downloadBtn.disabled = true;
 
-  // Build rich parent-post metadata so Layer 3 native fallback also has shortcode & fullMediaId
-  const parentMetaMap = new Map();
-  for (const item of chosen) {
-    const pid = String(item.parentMediaId || item.pk || '').trim();
+  // Map every scanned parent post's full slide list so mixed photo+video carousels
+  // are accurately preserved even if individual slides were toggled in the grid.
+  const fullSlidesByParent = new Map();
+  for (const item of scannedItems) {
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     if (!pid) continue;
-    if (!parentMetaMap.has(pid)) {
-      parentMetaMap.set(pid, {
+    if (!fullSlidesByParent.has(pid)) fullSlidesByParent.set(pid, []);
+    fullSlidesByParent.get(pid).push(item);
+  }
+
+  // Build rich parent-post metadata so Layer 3 native fallback also has shortcode & fullMediaId
+  const allParentMetaMap = new Map();
+  for (const item of rawChosen) {
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
+    if (!pid) continue;
+    if (!allParentMetaMap.has(pid)) {
+      allParentMetaMap.set(pid, {
         parentMediaId: pid,
         fullMediaId: String(item.fullMediaId || pid),
         shortcode: String(item.shortcode || ''),
         items: [],
       });
     }
-    parentMetaMap.get(pid).items.push(item);
+    allParentMetaMap.get(pid).items.push(item);
+  }
+
+  const parentMetaMap = new Map();
+  const chosen = [];
+  let skippedVideoPosts = 0;
+
+  for (const [pid, grp] of allParentMetaMap.entries()) {
+    const postSlides = fullSlidesByParent.get(pid) || grp.items;
+    if (skipVideoOnly && isVideoOnlyPostGroup(postSlides)) {
+      skippedVideoPosts++;
+      continue;
+    }
+    parentMetaMap.set(pid, grp);
+    chosen.push(...grp.items);
+  }
+
+  const skippedSuffix =
+    skippedVideoPosts > 0 ? t('skippedVideoSuffix', { skipped: skippedVideoPosts }) : '';
+
+  if (chosen.length === 0) {
+    if (skippedVideoPosts > 0) {
+      setStatus(t('allSkippedVideoOnly', { skipped: skippedVideoPosts }));
+    }
+    updateDownloadButton();
+    return;
   }
 
   async function runUnsaveForParents(tab, parentIds) {
@@ -5288,14 +5458,14 @@ downloadBtn.addEventListener('click', async () => {
               count: downloadedCount,
               unsaved: unsavedCount,
               total: directRes.completedParentIds.length,
-            })
+            }) + skippedSuffix
           );
         } else {
           setStatus(
             t('doneDirect', {
               count: downloadedCount,
               folder: directRes.folderName || 'Rusty Squirrel',
-            })
+            }) + skippedSuffix
           );
         }
         updateDownloadButton();
@@ -5340,10 +5510,10 @@ downloadBtn.addEventListener('click', async () => {
           count: downloadedCount,
           unsaved: unsavedCount,
           total: zipRes.completedParentIds.length,
-        })
+        }) + skippedSuffix
       );
     } else {
-      setStatus(t('doneZip', { count: downloadedCount, zips: zipRes.zipCount || 1 }));
+      setStatus(t('doneZip', { count: downloadedCount, zips: zipRes.zipCount || 1 }) + skippedSuffix);
     }
     updateDownloadButton();
     return;
@@ -5394,7 +5564,7 @@ downloadBtn.addEventListener('click', async () => {
         count: downloadedCount,
         unsaved: unsavedCount,
         total: eligibleCount || groups.length,
-      })
+      }) + skippedSuffix
     );
     updateDownloadButton();
     return;
@@ -5414,7 +5584,7 @@ downloadBtn.addEventListener('click', async () => {
       }
 
       const downloadedCount = res.succeededCount ?? (res.results || []).length;
-      setStatus(t('doneSimple', { count: downloadedCount }));
+      setStatus(t('doneSimple', { count: downloadedCount }) + skippedSuffix);
       updateDownloadButton();
     }
   );
@@ -5570,6 +5740,15 @@ themeToggle.addEventListener('click', async () => {
                 <small data-i18n="autoUnsaveDesc">Hanya meng-unsave setelah semua slide selesai diunduh</small>
               </span>
               <input id="defaultAutoUnsave" type="checkbox" />
+            </label>
+          </div>
+          <div class="toggle-list" style="margin-top: 12px;">
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="skipVideoTitle">Lewati postingan video murni secara default</strong>
+                <small data-i18n="skipVideoDesc">Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave</small>
+              </span>
+              <input id="skipVideoOnlyPosts" type="checkbox" />
             </label>
           </div>
         </section>
@@ -6042,6 +6221,8 @@ const OPTIONS_I18N = {
     savedLimitLabel: 'Batas jumlah postingan default (0 = semua)',
     autoUnsaveTitle: 'Aktifkan unsave otomatis secara default',
     autoUnsaveDesc: 'Hanya meng-unsave setelah semua slide selesai diunduh',
+    skipVideoTitle: 'Lewati postingan video murni secara default',
+    skipVideoDesc: 'Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave',
     resetBtn: 'Reset Default',
     saveBtn: 'Simpan Pengaturan',
     errEmpty: 'Nama folder utama tidak boleh kosong.',
@@ -6110,6 +6291,8 @@ const OPTIONS_I18N = {
     savedLimitLabel: 'Default post limit (0 = all)',
     autoUnsaveTitle: 'Enable auto-unsave by default',
     autoUnsaveDesc: 'Only unsaves a post after every slide finishes downloading',
+    skipVideoTitle: 'Skip video-only posts by default',
+    skipVideoDesc: 'Skips Reels & pure-video posts — mixed photo + video carousels are still downloaded in full and skipped posts are never auto-unsaved',
     resetBtn: 'Reset Defaults',
     saveBtn: 'Save Settings',
     errEmpty: 'Base folder name cannot be empty.',
@@ -6153,6 +6336,7 @@ const alwaysSelectHighestHdInput = document.getElementById('alwaysSelectHighestH
 const defaultDarkModeInput = document.getElementById('defaultDarkMode');
 const defaultSavedLimitInput = document.getElementById('defaultSavedLimit');
 const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
+const skipVideoOnlyPostsInput = document.getElementById('skipVideoOnlyPosts');
 const pathPreview = document.getElementById('pathPreview');
 const saveStatus = document.getElementById('saveStatus');
 const resetBtn = document.getElementById('resetBtn');
@@ -6213,6 +6397,7 @@ function readFormConfig() {
     filenameTemplate: filenameTemplateSelect.value || 'username_date_shortcode',
     conflictAction: conflictActionSelect.value || 'uniquify',
     alwaysSelectHighestHd: Boolean(alwaysSelectHighestHdInput.checked),
+    skipVideoOnlyPosts: Boolean(skipVideoOnlyPostsInput?.checked),
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
     defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 20,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
@@ -6235,6 +6420,7 @@ function applyConfigToForm(cfg) {
   filenameTemplateSelect.value = cfg.filenameTemplate || 'username_date_shortcode';
   conflictActionSelect.value = cfg.conflictAction || 'uniquify';
   alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
+  if (skipVideoOnlyPostsInput) skipVideoOnlyPostsInput.checked = Boolean(cfg.skipVideoOnlyPosts);
   defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
   defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 20);
   defaultAutoUnsaveInput.checked = Boolean(cfg.defaultAutoUnsave);
@@ -6544,7 +6730,7 @@ init().then(() => loadLocalRecords());
 - **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates the Popup, Settings page, and all floating Instagram docks immediately.
 - **Extension Settings Page from Popup**: Click **Settings** in the top-right corner of the popup to customize download mode, base folder, subfolder grouping, filename template, conflict policy, dark/light theme, and Saved Posts defaults locally.
 - **Profile Floating Dock (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Bulk-download posts and reels directly from any public or private profile page with a post limit, live progress bar, Stop button, and full support for Standard, Direct Folder, and Single \`.zip\` modes.
-- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
+- **Saved Posts Bulk Download (\`/saved/all-posts/\` & Collections)**: Supports \`https://www.instagram.com/<username>/saved/all-posts/\` and saved collections with a **post limit** (\`0\` = all), optional **Skip video-only posts** filter (skips Reels & pure-video posts while keeping mixed photo+video carousels and never auto-unsaving skipped posts), persistent logs & history, and **verified auto-unsave** (only shown on Saved/Collection pages) after every slide completes downloading.
 - **Original Rusty Squirrel PNG Icons (16/48/128px)**: Anti-aliased copper squirrel Manifest V3 icons ready for *Load unpacked* in Chrome & Brave.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
@@ -6578,7 +6764,7 @@ chmod +x build-wasm.sh
 - **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa antarmuka kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, halaman Pengaturan, dan seluruh dock mengambang di Instagram.
 - **Halaman Pengaturan Ekstensi dari Popup**: Klik tombol **Pengaturan** di kanan atas popup untuk mengubah mode unduhan, folder utama, struktur subfolder, format nama file, penanganan duplikat, tema gelap/terang, serta default Postingan Tersimpan kapan saja secara lokal.
 - **Dock Mengambang di Halaman Profil (\`/<username>/\`, \`/reels/\`, \`/tagged/\`)**: Unduh massal postingan & reels langsung dari halaman profil publik/privat lengkap dengan batas jumlah post, progres langsung, tombol Hentikan, serta dukungan mode Standar, Tulis Langsung ke Folder, dan \`.zip\`.
-- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
+- **Unduh Massal Postingan Tersimpan (\`/saved/all-posts/\` & Koleksi)**: Mendukung halaman \`https://www.instagram.com/<username>/saved/all-posts/\` maupun koleksi tersimpan, lengkap dengan **jumlah postingan** (\`0\` = semua), opsi **Lewati video murni** (melewati Reels & video murni tanpa memengaruhi carousel campuran foto+video dan tanpa meng-unsave postingan yang dilewati), log & riwayat lokal persisten, serta **unsave otomatis** (hanya tampil di halaman Tersimpan/Koleksi) setelah file dipastikan selesai terunduh.
 - **Logo Tupai Rusty Squirrel Asli (PNG 16/48/128px)**: Ikon Manifest V3 anti-aliased bergambar tupai tembaga memegang biji ek siap *Load unpacked* di Chrome & Brave.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Video Reels Layar Penuh & Carousel HD Asli (Non-Blob)**: Mendeteksi video aktif di feed \`/reels/\` dan mengambil URL \`video_versions\` (.mp4) serta \`image_versions2.candidates\` (.jpg) beresolusi tertinggi.

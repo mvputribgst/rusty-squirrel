@@ -45,6 +45,7 @@ export interface FolderSettings {
   conflictAction: ConflictAction;
   downloadMode: DownloadMode;
   alwaysSelectHighestHd: boolean;
+  skipVideoOnlyPosts: boolean;
   defaultDarkMode: boolean;
   language: AppLanguage;
 }
@@ -58,6 +59,7 @@ export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
   conflictAction: 'uniquify',
   downloadMode: 'browser',
   alwaysSelectHighestHd: true,
+  skipVideoOnlyPosts: false,
   defaultDarkMode: true,
   language: 'id',
 };
@@ -929,6 +931,71 @@ export function decideSavedTileScrollAction(
   if (state.step >= state.maxSteps) return 'abort';
   if (state.stagnantSteps >= state.maxStagnantSteps) return 'abort';
   return 'scroll';
+}
+
+/**
+ * Mirrors content.js::isVideoOnlyPostGroup and popup.js::isVideoOnlyPostGroup.
+ * Returns true ONLY when every slide in the parent post is a video (e.g., single
+ * video post, Reel, or video-only carousel). Mixed photo + video carousels return
+ * false so all slides of mixed posts are preserved.
+ */
+export function isVideoOnlyPostGroup<T extends { format?: string }>(items: T[]): boolean {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  return items.every((item) => String(item?.format || '').toLowerCase() === 'video');
+}
+
+export interface VideoOnlyPartitionResult<T extends ParentPostBatchItem & { format?: string }> {
+  keptGroups: ParentPostBatchGroup<T>[];
+  skippedGroups: ParentPostBatchGroup<T>[];
+  keptItems: T[];
+  skippedPostsCount: number;
+  skippedFilesCount: number;
+}
+
+/**
+ * Mirrors content.js::partitionVideoOnlyGroups.
+ * Filters out pure-video parent posts when skipVideoOnly is enabled while keeping
+ * single photos, photo carousels, and mixed photo+video carousels intact.
+ */
+export function partitionVideoOnlyPostGroups<
+  T extends ParentPostBatchItem & { format?: string }
+>(
+  groups: ParentPostBatchGroup<T>[],
+  skipVideoOnly: boolean
+): VideoOnlyPartitionResult<T> {
+  const safeGroups = Array.isArray(groups) ? groups : [];
+  if (!skipVideoOnly) {
+    return {
+      keptGroups: [...safeGroups],
+      skippedGroups: [],
+      keptItems: safeGroups.flatMap((g) => g.items),
+      skippedPostsCount: 0,
+      skippedFilesCount: 0,
+    };
+  }
+
+  const keptGroups: ParentPostBatchGroup<T>[] = [];
+  const skippedGroups: ParentPostBatchGroup<T>[] = [];
+  const keptItems: T[] = [];
+  let skippedFilesCount = 0;
+
+  for (const group of safeGroups) {
+    if (isVideoOnlyPostGroup(group.items)) {
+      skippedGroups.push(group);
+      skippedFilesCount += group.items.length;
+    } else {
+      keptGroups.push(group);
+      keptItems.push(...group.items);
+    }
+  }
+
+  return {
+    keptGroups,
+    skippedGroups,
+    keptItems,
+    skippedPostsCount: skippedGroups.length,
+    skippedFilesCount,
+  };
 }
 
 
