@@ -4,11 +4,14 @@ import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
   buildAutoSavePath,
+  buildDownloadedShortcodeSet,
   buildZipBundleFilename,
   calculateSelectionStats,
   computeDownloadStats,
   computeFloatingDockPlacement,
+  computePostButtonVisualState,
   decideSavedTileScrollAction,
+  enqueuePostDownloadJob,
   extractHighlightIdFromUrl,
   extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
@@ -22,6 +25,7 @@ import {
   isVideoOnlyPostGroup,
   mergeDownloadHistory,
   normalizeRelativeFolderParts,
+  normalizeShortcodeKey,
   partitionVideoOnlyPostGroups,
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
@@ -882,10 +886,78 @@ test('isVideoOnlyPostGroup & partitionVideoOnlyPostGroups skip pure-video posts 
   assert.ok(enabledRes.keptItems.some((it) => it.id === 'mx2' && it.format === 'video'));
 });
 
-test('extension generator v1.6.6 emits embedded verified Duplicate Scanner, Skip Video-Only Posts filter, Saved grid auto-scroll unsave, Profile Floating Dock, and valid JS', () => {
+test('enqueuePostDownloadJob, computePostButtonVisualState & buildDownloadedShortcodeSet enforce FIFO order, deduplication, private shortcode normalization, and persistent downloaded state', () => {
+  const private39 = 'DD9xK2pL8mQ1234567890abcdefghijklmnopqr';
+  assert.equal(normalizeShortcodeKey(private39), 'DD9xK2pL8mQ');
+  assert.equal(normalizeShortcodeKey('B9J9JZ-hpw8'), 'B9J9JZ-hpw8');
+
+  // Build persistent downloaded set from history (including 11-char API code)
+  const downloaded = buildDownloadedShortcodeSet([
+    { shortcode: 'DD9xK2pL8mQ' },
+    { shortcode: '' },
+    { shortcode: null },
+  ]);
+  const failed = new Set<string>(['FAIL_POST01']);
+
+  // Private 39-char URL matches 11-char history entry immediately -> 'downloaded'
+  assert.deepEqual(
+    computePostButtonVisualState(private39, null, [], downloaded, failed),
+    { state: 'downloaded', queuePosition: 0 }
+  );
+  assert.deepEqual(
+    computePostButtonVisualState('FAIL_POST01', null, [], downloaded, failed),
+    { state: 'failed', queuePosition: 0 }
+  );
+  assert.deepEqual(
+    computePostButtonVisualState('NEW_POST_01', null, [], downloaded, failed),
+    { state: 'idle', queuePosition: 0 }
+  );
+
+  // Enqueue multiple posts in FIFO order while ACTIVE_001 is downloading
+  let queue: { shortcode: string; category: 'post' | 'reel' }[] = [];
+  const active = 'ACTIVE_0001';
+
+  // Duplicate click on currently active post is ignored
+  const dupActive = enqueuePostDownloadJob(queue, active, { shortcode: active, category: 'post' });
+  assert.equal(dupActive.added, false);
+  assert.equal(dupActive.queue.length, 0);
+
+  // Add Post A, then Post B (private 39-char), then try duplicate of Post B via 11-char
+  const r1 = enqueuePostDownloadJob(queue, active, { shortcode: 'POST_AAAAA1', category: 'post' });
+  assert.equal(r1.added, true);
+  assert.equal(r1.position, 1);
+  queue = r1.queue;
+
+  const r2 = enqueuePostDownloadJob(queue, active, { shortcode: private39, category: 'reel' });
+  assert.equal(r2.added, true);
+  assert.equal(r2.position, 2);
+  queue = r2.queue;
+
+  const r2Dup = enqueuePostDownloadJob(queue, active, { shortcode: 'DD9xK2pL8mQ', category: 'reel' });
+  assert.equal(r2Dup.added, false);
+  assert.equal(r2Dup.position, 2);
+  assert.equal(r2Dup.queue.length, 2);
+
+  // State precedence: downloading > queued > downloaded > failed > idle
+  assert.deepEqual(
+    computePostButtonVisualState(active, active, queue, downloaded, failed),
+    { state: 'downloading', queuePosition: 0 }
+  );
+  assert.deepEqual(
+    computePostButtonVisualState('POST_AAAAA1', active, queue, downloaded, failed),
+    { state: 'queued', queuePosition: 1 }
+  );
+  // Even though DD9xK2pL8mQ is already in `downloaded`, re-enqueueing shows `queued #2`
+  assert.deepEqual(
+    computePostButtonVisualState('DD9xK2pL8mQ', active, queue, downloaded, failed),
+    { state: 'queued', queuePosition: 2 }
+  );
+});
+
+test('extension generator v1.6.7 emits FIFO individual post queue, persistent Downloaded badges, embedded verified Duplicate Scanner, Skip Video-Only Posts filter, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.6.6');
+  assert.equal(manifest.version, '1.6.7');
   assert.ok(String(manifest.name).includes('Local Instagram HD Media Downloader'));
 
   const optionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
@@ -917,6 +989,7 @@ test('extension generator v1.6.6 emits embedded verified Duplicate Scanner, Skip
   assert.ok(optionsJs.includes('areByteArraysIdentical'));
   assert.ok(optionsJs.includes('verifyVisualDuplicatePair'));
   assert.ok(optionsJs.includes('sanitizeDupSelection'));
+  assert.ok(optionsJs.includes('hasDifferentResolutions'));
   assert.ok(optionsJs.includes('renderDupResults'));
   assert.ok(optionsJs.includes('dupScanBtn'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
@@ -956,6 +1029,14 @@ test('extension generator v1.6.6 emits embedded verified Duplicate Scanner, Skip
   assert.ok(contentJs.includes('Download HD Reel'));
   assert.ok(contentJs.includes('Download Saved'));
   assert.ok(contentJs.includes('Download Profile'));
+  assert.ok(contentJs.includes('downloadedShortcodes'));
+  assert.ok(contentJs.includes('normalizeShortcodeKey'));
+  assert.ok(contentJs.includes('computePostButtonVisualState'));
+  assert.ok(contentJs.includes('applyPostButtonVisualState'));
+  assert.ok(contentJs.includes('enqueuePostDownloadJob'));
+  assert.ok(contentJs.includes('processPostDownloadQueue'));
+  assert.ok(contentJs.includes('syncPostQueueBar'));
+  assert.ok(contentJs.includes('QUEUE_BAR_ID'));
   assert.ok(contentJs.includes('isVideoOnlyPostGroup'));
   assert.ok(contentJs.includes('partitionVideoOnlyGroups'));
   assert.ok(contentJs.includes('skipVideoOnlyPosts'));

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
+  Check,
   ChevronRight,
   Download,
   FolderCog,
@@ -143,8 +144,8 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       whereItAppears: 'Beranda, halaman profil, postingan publik & akun privat yang Anda ikuti.',
       howToUse: [
         'Buka beranda atau postingan Instagram seperti biasa.',
-        'Klik tombol HD di sebelah kiri ikon Bookmark.',
-        'Semua slide carousel beresolusi asli otomatis tersimpan ke folder lokal Anda.',
+        'Klik tombol HD di sebelah kiri ikon Bookmark — Anda bisa langsung klik beberapa postingan berurutan untuk masuk antrean unduh otomatis.',
+        'Setelah selesai terverifikasi, tombol berubah permanen menjadi hijau ✓ Terunduh (dan tetap diingat saat halaman dibuka lagi).',
       ],
       localNote:
         'Shortcode publik (11 karakter) dan privat (38–39 karakter) didekode lokal di browser lalu diunduh memakai sesi login Anda sendiri.',
@@ -235,8 +236,8 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
       whereItAppears: 'Home feed, profile pages, public posts & private accounts you follow.',
       howToUse: [
         'Browse your Instagram feed or open any post as usual.',
-        'Click the HD button just to the left of the Bookmark icon.',
-        'Every original-resolution carousel slide downloads automatically to your local folder.',
+        'Click the HD button beside Bookmark — click multiple posts in a row to line them up in the sequential download queue.',
+        'Once verified complete, the button stays permanently green as ✓ Downloaded (remembered across scrolling and reloads).',
       ],
       localNote:
         'Both public (11-char) and private (38–39-char) shortcodes are decoded locally inside your browser using your own logged-in session.',
@@ -421,9 +422,10 @@ export function ExtensionGuideView({
     setTimeout(() => {
       setPostBtnState('done');
       setLastReceipt(
-        isEn ? `Simulated save: ${liveOutputPath}` : `Simulasi tersimpan: ${liveOutputPath}`
+        isEn
+          ? `Verified save: ${liveOutputPath} (marked ✓ Downloaded)`
+          : `Tersimpan terverifikasi: ${liveOutputPath} (ditandai ✓ Terunduh)`
       );
-      setTimeout(() => setPostBtnState('idle'), 2000);
     }, 320);
   };
 
@@ -533,7 +535,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.6.6</span>
+              <span>v1.6.7</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -758,22 +760,35 @@ export function ExtensionGuideView({
                       <button
                         type="button"
                         onClick={handleTriggerPostDemo}
+                        title={
+                          postBtnState === 'done'
+                            ? isEn
+                              ? 'Already downloaded · Click to re-download'
+                              : 'Sudah terunduh · Klik untuk unduh ulang'
+                            : isEn
+                            ? 'Download HD with Rusty Squirrel'
+                            : 'Unduh HD dengan Rusty Squirrel'
+                        }
                         className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           postBtnState === 'done'
-                            ? 'bg-emerald-600 text-white border border-emerald-500'
+                            ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/55 hover:bg-emerald-600 hover:text-white'
                             : 'ig-primary-btn text-white'
                         }`}
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        {postBtnState === 'done' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
                         <span>
                           {postBtnState === 'loading'
                             ? isEn
-                              ? 'Loading...'
-                              : 'Memuat...'
+                              ? 'Downloading...'
+                              : 'Mengunduh...'
                             : postBtnState === 'done'
                             ? isEn
-                              ? 'Saved (3)'
-                              : 'Tersimpan (3)'
+                              ? 'Downloaded'
+                              : 'Terunduh'
                             : 'HD'}
                         </span>
                       </button>

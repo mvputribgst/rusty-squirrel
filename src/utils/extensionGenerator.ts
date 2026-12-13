@@ -40,7 +40,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram HD Media Downloader'
         : 'Rusty Squirrel — Pengunduh Media Instagram Lokal',
-      version: '1.6.6',
+      version: '1.6.7',
       description: isEn
         ? 'Download HD photos, carousels, non-blob Reels MP4, Stories, Highlights, Profiles, and Saved Posts (/saved/all-posts/) with floating docks, optional Direct Folder write & single-.zip batch mode, bilingual EN/ID UI, local history/stats & verified auto-unsave.'
         : 'Unduh foto, carousel, video Reels HD (non-blob), Story, Highlight, Profil, dan Postingan Tersimpan (/saved/all-posts/) dengan dock mengambang, opsi Tulis Langsung ke Folder & Bundel 1 File .zip, dwibahasa ID/EN, riwayat & statistik lokal, serta unsave otomatis.',
@@ -1063,6 +1063,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v2_';
   const DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
   const LAST_BATCH_KEY = 'rustySquirrelLastSavedBatch';
+  const HISTORY_STORAGE_KEY = 'rustySquirrelDownloadHistory';
+  const QUEUE_BAR_ID = 'rusty-squirrel-queue-bar';
   const FS_DB_NAME = 'rusty_squirrel_fs_v1';
   const FS_STORE_NAME = 'handles';
   const FS_HANDLE_KEY = 'targetDir';
@@ -1081,6 +1083,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   let onDiagLogUpdate = null;
   let onSavedBatchHydrate = null;
   let diagPersistTimer = null;
+
+  // Persistent downloaded state + FIFO queue for individual post downloads
+  const downloadedShortcodes = new Set();
+  const failedPostShortcodes = new Set();
+  const postDownloadQueue = [];
+  let activePostQueueJob = null;
+  let activePostSlideProgress = null;
+  let postQueueRunning = false;
+  let postQueueCompletedCount = 0;
+  let postQueueCancelled = false;
+  let postQueueHideTimer = null;
 
   function persistDiagLogs(immediate = false) {
     const flush = () => {
@@ -1113,10 +1126,39 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
   }
 
+  function normalizeShortcodeKey(sc) {
+    const clean = String(sc || '').trim();
+    if (!clean) return '';
+    return clean.length > 11 ? clean.slice(0, 11) : clean;
+  }
+
+  function syncDownloadedShortcodesFromHistory(historyEntries) {
+    if (!Array.isArray(historyEntries)) return;
+    let changed = false;
+    for (const entry of historyEntries) {
+      const key = normalizeShortcodeKey(entry?.shortcode);
+      if (key && !downloadedShortcodes.has(key)) {
+        downloadedShortcodes.add(key);
+        failedPostShortcodes.delete(key);
+        changed = true;
+      }
+    }
+    if (changed && typeof refreshAllPostButtons === 'function') {
+      try {
+        refreshAllPostButtons();
+      } catch {
+        // Ignore DOM errors before init
+      }
+    }
+  }
+
   function hydratePersistedSavedState() {
     try {
-      chrome.storage?.local?.get([DIAG_LOG_KEY, LAST_BATCH_KEY], (stored) => {
+      chrome.storage?.local?.get([DIAG_LOG_KEY, LAST_BATCH_KEY, HISTORY_STORAGE_KEY], (stored) => {
         if (!stored) return;
+        if (Array.isArray(stored[HISTORY_STORAGE_KEY])) {
+          syncDownloadedShortcodesFromHistory(stored[HISTORY_STORAGE_KEY]);
+        }
         if (Array.isArray(stored[DIAG_LOG_KEY]) && diagLogs.length === 0 && stored[DIAG_LOG_KEY].length > 0) {
           diagLogs.push(...stored[DIAG_LOG_KEY].slice(-MAX_DIAG_LOGS));
           if (typeof onDiagLogUpdate === 'function') {
@@ -1249,6 +1291,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       skipVideoOnlyTitle: 'Lewati postingan video murni/Reels — carousel campuran foto & video tetap diunduh',
       allSkippedVideoOnly: 'Semua {skipped} post adalah video murni — dilewati.',
       skippedVideoSuffix: ' (dilewati {skipped} video murni)',
+      postQueued: 'Antre #{pos}',
+      postQueuedTitle: 'Dalam antrean unduh (posisi #{pos})',
+      postDownloading: 'Mengunduh...',
+      postDownloadingSlides: 'Unduh {done}/{total}',
+      postDownloaded: 'Terunduh',
+      postDownloadedTitle: 'Sudah terunduh · Klik untuk unduh ulang',
+      postFailedTitle: 'Unduhan gagal · Klik untuk coba lagi',
+      queueActiveOnly: 'Antrean Unduh: memproses 1 postingan...',
+      queueActiveWithWaiting: 'Antrean Unduh: 1 diproses · {waiting} menunggu',
+      queueDoneSummary: 'Selesai mengunduh {count} postingan dari antrean.',
+      queueCancelledSummary: 'Antrean dibatalkan ({count} selesai).',
+      queueCancelBtn: 'Batal Antrean',
     },
     en: {
       postBtnTitle: 'Download HD with Rusty Squirrel',
@@ -1320,6 +1374,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       skipVideoOnlyTitle: 'Skip video-only posts/Reels — mixed photo + video carousels are still downloaded',
       allSkippedVideoOnly: 'All {skipped} posts are video-only — skipped.',
       skippedVideoSuffix: ' ({skipped} video-only skipped)',
+      postQueued: 'Queue #{pos}',
+      postQueuedTitle: 'Queued for download (position #{pos})',
+      postDownloading: 'Downloading...',
+      postDownloadingSlides: 'Saving {done}/{total}',
+      postDownloaded: 'Downloaded',
+      postDownloadedTitle: 'Already downloaded · Click to re-download',
+      postFailedTitle: 'Download failed · Click to retry',
+      queueActiveOnly: 'Download Queue: saving 1 post...',
+      queueActiveWithWaiting: 'Download Queue: 1 active · {waiting} waiting',
+      queueDoneSummary: 'Finished downloading {count} queued post(s).',
+      queueCancelledSummary: 'Queue cancelled ({count} finished).',
+      queueCancelBtn: 'Cancel Queue',
     },
   };
 
@@ -1342,6 +1408,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     const nextMode = activeConfig.downloadMode || 'browser';
     const existingDock = document.getElementById(DOCK_ID);
+    if (activeLang !== prevLang) {
+      if (typeof refreshAllPostButtons === 'function') refreshAllPostButtons();
+      if (typeof syncPostQueueBar === 'function') syncPostQueueBar();
+    }
     if (
       (activeLang !== prevLang || nextMode !== prevMode) &&
       existingDock &&
@@ -1360,8 +1430,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   });
 
   chrome.storage?.onChanged?.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes.rustySquirrelConfig?.newValue) return;
-    applyConfigSnapshot(changes.rustySquirrelConfig.newValue);
+    if (areaName !== 'local') return;
+    if (changes.rustySquirrelConfig?.newValue) {
+      applyConfigSnapshot(changes.rustySquirrelConfig.newValue);
+    }
+    if (changes[HISTORY_STORAGE_KEY]?.newValue) {
+      syncDownloadedShortcodesFromHistory(changes[HISTORY_STORAGE_KEY].newValue);
+    }
   });
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1622,7 +1697,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     };
   }
 
-  async function writeItemsToDirectFolder(dirHandle, items, source = 'direct') {
+  async function writeItemsToDirectFolder(dirHandle, items, source = 'direct', onSlideProgress = null) {
     const validItems = (items || []).filter((it) => it?.url && !it.url.startsWith('blob:'));
     const parentTotals = new Map();
     const parentSuccess = new Map();
@@ -1677,6 +1752,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           completed: false,
           error: err?.message || 'write error',
         });
+      }
+      if (typeof onSlideProgress === 'function') {
+        try {
+          onSlideProgress(i + 1, validItems.length);
+        } catch {
+          // Ignore callback error
+        }
       }
       if (i < validItems.length - 1) await sleep(160);
     }
@@ -3350,29 +3432,365 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>';
   }
 
-  function createCompactPostButton() {
+  function createCheckSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><path d="M20 6 9 17l-5-5"/></svg>';
+  }
+
+  function createClockSvg() {
+    return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  }
+
+  function createAlertSvg() {
+    return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5h.01"/></svg>';
+  }
+
+  function extractPostInfoFromArticle(article) {
+    const links = article
+      ? Array.from(article.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"]'))
+      : [];
+    for (const a of links) {
+      const href = String(a?.href || '');
+      const m = href.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/);
+      if (m?.[1]) {
+        return { shortcode: m[1], category: href.includes('/reel') ? 'reel' : 'post' };
+      }
+    }
+    const loc = String(window.location.href || '');
+    const lm = loc.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/);
+    if (lm?.[1]) {
+      return { shortcode: lm[1], category: loc.includes('/reel') ? 'reel' : 'post' };
+    }
+    return { shortcode: '', category: 'post' };
+  }
+
+  function computePostButtonVisualState(shortcode) {
+    const key = normalizeShortcodeKey(shortcode);
+    if (!key) return { state: 'idle', queuePosition: 0 };
+    if (activePostQueueJob && normalizeShortcodeKey(activePostQueueJob.shortcode) === key) {
+      return { state: 'downloading', queuePosition: 0 };
+    }
+    const qIdx = postDownloadQueue.findIndex((item) => normalizeShortcodeKey(item.shortcode) === key);
+    if (qIdx !== -1) {
+      return { state: 'queued', queuePosition: qIdx + 1 };
+    }
+    if (downloadedShortcodes.has(key)) {
+      return { state: 'downloaded', queuePosition: 0 };
+    }
+    if (failedPostShortcodes.has(key)) {
+      return { state: 'failed', queuePosition: 0 };
+    }
+    return { state: 'idle', queuePosition: 0 };
+  }
+
+  function applyPostButtonVisualState(btn, hovered = false) {
+    if (!btn) return;
     const isDark =
       document.documentElement.classList.contains('_aa4d') ||
       window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.rustySquirrelBtn = '1';
-    btn.title = t('postBtnTitle');
-    btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
-    btn.style.cssText = isDark
-      ? 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);backdrop-filter:blur(10px);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s,transform .15s;'
-      : 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(15,23,42,0.12);background:rgba(15,23,42,0.06);backdrop-filter:blur(10px);color:#0f172a;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s,transform .15s;';
+    const sc = String(btn.dataset.shortcode || '').trim();
+    const { state, queuePosition } = computePostButtonVisualState(sc);
+    btn.dataset.rsState = state;
 
-    btn.addEventListener('mouseenter', () => {
+    if (state === 'downloaded') {
+      btn.innerHTML = \`\${createCheckSvg()}<span>\${t('postDownloaded')}</span>\`;
+      btn.title = t('postDownloadedTitle');
+      btn.style.background = hovered ? '#059669' : 'rgba(16,185,129,0.20)';
+      btn.style.borderColor = hovered ? '#10b981' : 'rgba(16,185,129,0.55)';
+      btn.style.color = hovered ? '#ffffff' : isDark ? '#6ee7b7' : '#047857';
+      btn.style.cursor = 'pointer';
+      return;
+    }
+
+    if (state === 'downloading') {
+      const labelText =
+        activePostSlideProgress && activePostSlideProgress.total > 1
+          ? t('postDownloadingSlides', activePostSlideProgress)
+          : t('postDownloading');
+      btn.innerHTML = \`\${createDownloadSvg()}<span>\${labelText}</span>\`;
+      btn.title = labelText;
       btn.style.background = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
       btn.style.borderColor = 'transparent';
       btn.style.color = '#ffffff';
-    });
-    btn.addEventListener('mouseleave', () => {
+      btn.style.cursor = 'progress';
+      return;
+    }
+
+    if (state === 'queued') {
+      const labelText = t('postQueued', { pos: queuePosition });
+      btn.innerHTML = \`\${createClockSvg()}<span>\${labelText}</span>\`;
+      btn.title = t('postQueuedTitle', { pos: queuePosition });
+      btn.style.background = isDark ? 'rgba(245,158,11,0.20)' : 'rgba(245,158,11,0.16)';
+      btn.style.borderColor = 'rgba(245,158,11,0.55)';
+      btn.style.color = isDark ? '#fcd34d' : '#b45309';
+      btn.style.cursor = 'default';
+      return;
+    }
+
+    if (state === 'failed') {
+      btn.innerHTML = \`\${createAlertSvg()}<span>\${t('failed')}</span>\`;
+      btn.title = t('postFailedTitle');
+      btn.style.background = hovered ? '#dc2626' : 'rgba(239,68,68,0.18)';
+      btn.style.borderColor = 'rgba(239,68,68,0.55)';
+      btn.style.color = hovered ? '#ffffff' : isDark ? '#fca5a5' : '#b91c1c';
+      btn.style.cursor = 'pointer';
+      return;
+    }
+
+    // Idle state
+    btn.innerHTML = \`\${createDownloadSvg()}<span>HD</span>\`;
+    btn.title = t('postBtnTitle');
+    btn.style.cursor = 'pointer';
+    if (hovered) {
+      btn.style.background = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
+      btn.style.borderColor = 'transparent';
+      btn.style.color = '#ffffff';
+    } else {
       btn.style.background = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
       btn.style.borderColor = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)';
       btn.style.color = isDark ? '#f8fafc' : '#0f172a';
+    }
+  }
+
+  function refreshAllPostButtons() {
+    document.querySelectorAll('button[data-rusty-squirrel-btn="1"]').forEach((btn) => {
+      if (!btn.dataset.shortcode) {
+        const art = btn.closest('article');
+        const info = extractPostInfoFromArticle(art);
+        if (info.shortcode) {
+          btn.dataset.shortcode = info.shortcode;
+          btn.dataset.category = info.category;
+        }
+      }
+      applyPostButtonVisualState(btn, false);
     });
+  }
+
+  function syncPostQueueBar(summaryMessage = '') {
+    let bar = document.getElementById(QUEUE_BAR_ID);
+    const hasWork = Boolean(activePostQueueJob) || postDownloadQueue.length > 0;
+
+    if (!hasWork && !summaryMessage) {
+      if (bar) bar.remove();
+      return;
+    }
+
+    if (postQueueHideTimer) {
+      clearTimeout(postQueueHideTimer);
+      postQueueHideTimer = null;
+    }
+
+    const isDark =
+      document.documentElement.classList.contains('_aa4d') ||
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = QUEUE_BAR_ID;
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      bar.style.cssText = isDark
+        ? 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:16px;background:rgba(15,17,24,0.90);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,0.45);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);'
+        : 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:16px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);backdrop-filter:blur(18px);box-shadow:0 12px 30px rgba(15,23,42,0.16);color:#0f172a;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);';
+      document.body.appendChild(bar);
+    }
+
+    bar.textContent = '';
+
+    const dot = document.createElement('span');
+    dot.style.cssText = hasWork
+      ? 'width:8px;height:8px;border-radius:999px;background:#e1306c;flex-shrink:0;box-shadow:0 0 0 3px rgba(225,48,108,0.22);'
+      : 'width:8px;height:8px;border-radius:999px;background:#10b981;flex-shrink:0;box-shadow:0 0 0 3px rgba(16,185,129,0.22);';
+    bar.appendChild(dot);
+
+    const textEl = document.createElement('span');
+    if (hasWork) {
+      const waiting = postDownloadQueue.length;
+      const base =
+        waiting > 0
+          ? t('queueActiveWithWaiting', { waiting })
+          : t('queueActiveOnly');
+      const slideNote =
+        activePostSlideProgress && activePostSlideProgress.total > 1
+          ? \` (\${activePostSlideProgress.done}/\${activePostSlideProgress.total})\`
+          : '';
+      textEl.textContent = base + slideNote;
+    } else {
+      textEl.textContent = summaryMessage;
+    }
+    bar.appendChild(textEl);
+
+    if (hasWork) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = t('queueCancelBtn');
+      cancelBtn.style.cssText = isDark
+        ? 'margin-left:4px;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fda4af;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;'
+        : 'margin-left:4px;padding:4px 9px;border-radius:999px;border:1px solid rgba(225,29,72,0.25);background:rgba(225,29,72,0.08);color:#be123c;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;';
+      cancelBtn.addEventListener('click', () => {
+        postQueueCancelled = true;
+        postDownloadQueue.length = 0;
+        refreshAllPostButtons();
+        syncPostQueueBar(t('queueCancelledSummary', { count: postQueueCompletedCount }));
+      });
+      bar.appendChild(cancelBtn);
+    } else if (summaryMessage) {
+      postQueueHideTimer = setTimeout(() => {
+        const el = document.getElementById(QUEUE_BAR_ID);
+        if (el && !activePostQueueJob && postDownloadQueue.length === 0) {
+          el.remove();
+        }
+      }, 2600);
+    }
+  }
+
+  function sendBatchDownloadAndVerify(items, options = {}) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        {
+          type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+          items,
+          options: { verifyCompletion: true, ...options },
+        },
+        (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(response || { ok: false, error: 'Empty response' });
+          }
+        }
+      );
+    });
+  }
+
+  async function processPostDownloadQueue() {
+    if (postQueueRunning) return;
+    postQueueRunning = true;
+    postQueueCompletedCount = 0;
+    postQueueCancelled = false;
+
+    try {
+      while (postDownloadQueue.length > 0 && !postQueueCancelled) {
+        const job = postDownloadQueue.shift();
+        const jobKey = normalizeShortcodeKey(job.shortcode);
+        activePostQueueJob = job;
+        activePostSlideProgress = null;
+        failedPostShortcodes.delete(jobKey);
+        refreshAllPostButtons();
+        syncPostQueueBar();
+
+        let jobSucceeded = false;
+        try {
+          const items = await fetchMediaInfoById(
+            shortcodeToMediaId(job.shortcode),
+            job.category || 'post'
+          );
+
+          if (items.length > 0) {
+            const effectiveMode = activeConfig.downloadMode || 'browser';
+            let directHandle = job.directHandle || null;
+            if (!directHandle && effectiveMode === 'direct_folder' && cachedDirHandle) {
+              const perm = await cachedDirHandle.queryPermission?.({ mode: 'readwrite' });
+              if (perm === 'granted') directHandle = cachedDirHandle;
+            }
+
+            if (directHandle) {
+              activePostSlideProgress = { done: 0, total: items.length };
+              refreshAllPostButtons();
+              syncPostQueueBar();
+              const wr = await writeItemsToDirectFolder(directHandle, items, 'post', (done, total) => {
+                activePostSlideProgress = { done, total };
+                refreshAllPostButtons();
+                syncPostQueueBar();
+              });
+              jobSucceeded = (wr?.succeededCount || 0) > 0;
+            } else if (effectiveMode === 'zip_bundle') {
+              const zr = await sendBatchDownloadAndVerify(items, {
+                source: 'post',
+                downloadMode: 'zip_bundle',
+                forceZip: items.length > 1,
+              });
+              jobSucceeded = Boolean(zr?.ok) && (zr?.succeededCount || 0) > 0;
+            } else {
+              const br = await sendBatchDownloadAndVerify(items, {
+                source: 'post',
+                downloadMode: 'browser',
+              });
+              jobSucceeded = Boolean(br?.ok) && (br?.succeededCount || 0) > 0;
+            }
+          }
+        } catch {
+          jobSucceeded = false;
+        }
+
+        if (jobSucceeded) {
+          downloadedShortcodes.add(jobKey);
+          failedPostShortcodes.delete(jobKey);
+          postQueueCompletedCount++;
+        } else {
+          failedPostShortcodes.add(jobKey);
+        }
+
+        activePostQueueJob = null;
+        activePostSlideProgress = null;
+        refreshAllPostButtons();
+        syncPostQueueBar();
+
+        // Rate-limit-safe pause before starting next queued post
+        if (postDownloadQueue.length > 0 && !postQueueCancelled) {
+          await sleep(750);
+        }
+      }
+    } finally {
+      activePostQueueJob = null;
+      activePostSlideProgress = null;
+      postQueueRunning = false;
+      refreshAllPostButtons();
+      if (postQueueCancelled) {
+        syncPostQueueBar(t('queueCancelledSummary', { count: postQueueCompletedCount }));
+      } else if (postQueueCompletedCount > 0) {
+        syncPostQueueBar(t('queueDoneSummary', { count: postQueueCompletedCount }));
+      } else {
+        syncPostQueueBar('');
+      }
+    }
+  }
+
+  function enqueuePostDownloadJob(job) {
+    const sc = String(job?.shortcode || '').trim();
+    const key = normalizeShortcodeKey(sc);
+    if (!key) return { added: false, position: 0 };
+    if (activePostQueueJob && normalizeShortcodeKey(activePostQueueJob.shortcode) === key) {
+      return { added: false, position: 0 };
+    }
+    const existingIdx = postDownloadQueue.findIndex((item) => normalizeShortcodeKey(item.shortcode) === key);
+    if (existingIdx !== -1) {
+      return { added: false, position: existingIdx + 1 };
+    }
+    postDownloadQueue.push({
+      shortcode: sc,
+      category: job.category === 'reel' ? 'reel' : 'post',
+      directHandle: job.directHandle || null,
+    });
+    failedPostShortcodes.delete(key);
+    refreshAllPostButtons();
+    syncPostQueueBar();
+    processPostDownloadQueue();
+    return { added: true, position: postDownloadQueue.length };
+  }
+
+  function createCompactPostButton(initialShortcode = '', initialCategory = 'post') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.rustySquirrelBtn = '1';
+    if (initialShortcode) btn.dataset.shortcode = initialShortcode;
+    btn.dataset.category = initialCategory || 'post';
+    btn.style.cssText =
+      'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid transparent;backdrop-filter:blur(10px);font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;line-height:1;cursor:pointer;flex-shrink:0;white-space:nowrap;transition:background .15s,border-color .15s,color .15s,transform .15s;';
+
+    applyPostButtonVisualState(btn, false);
+
+    btn.addEventListener('mouseenter', () => applyPostButtonVisualState(btn, true));
+    btn.addEventListener('mouseleave', () => applyPostButtonVisualState(btn, false));
     return btn;
   }
 
@@ -3415,64 +3833,59 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   function injectOneClickButtons() {
     document.querySelectorAll('article').forEach((article) => {
-      if (article.getAttribute(BTN_ATTR)) return;
+      if (article.getAttribute(BTN_ATTR)) {
+        // Keep existing injected button synced if shortcode became available or downloaded state changed
+        const existingBtn = article.querySelector('button[data-rusty-squirrel-btn="1"]');
+        if (existingBtn && !existingBtn.dataset.shortcode) {
+          const info = extractPostInfoFromArticle(article);
+          if (info.shortcode) {
+            existingBtn.dataset.shortcode = info.shortcode;
+            existingBtn.dataset.category = info.category;
+            applyPostButtonVisualState(existingBtn, false);
+          }
+        }
+        return;
+      }
       const target = findPostButtonSlot(article);
       if (!target) return;
       article.setAttribute(BTN_ATTR, '1');
 
-      const btn = createCompactPostButton();
+      const initialInfo = extractPostInfoFromArticle(article);
+      const btn = createCompactPostButton(initialInfo.shortcode, initialInfo.category);
 
       btn.addEventListener('click', async (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        const label = btn.querySelector('span');
-        if (label) label.textContent = t('loading');
-        try {
-          let directHandle = null;
-          if (activeConfig.downloadMode === 'direct_folder') {
-            const pick = await ensureDirectFolderHandle(false);
-            if (pick.aborted) {
-              if (label) label.textContent = 'HD';
-              return;
-            }
-            if (pick.ok) directHandle = pick.handle;
-          }
 
-          const postAnchor =
-            article.querySelector('a[href*="/p/"], a[href*="/reel/"]') ||
-            { href: window.location.href };
-          const sc = postAnchor.href.match(/\\/(?:p|reel|reels)\\/([^/?#]+)/)?.[1];
-          const items = sc
-            ? await fetchMediaInfoById(
-                shortcodeToMediaId(sc),
-                postAnchor.href.includes('/reel') ? 'reel' : 'post'
-              )
-            : [];
-
-          if (items.length > 0) {
-            if (directHandle) {
-              const wr = await writeItemsToDirectFolder(directHandle, items, 'post');
-              if (label) {
-                label.textContent = wr.succeededCount > 0 ? t('savedCount', { count: wr.succeededCount }) : t('failed');
-              }
-            } else {
-              chrome.runtime.sendMessage({
-                type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                items,
-                options: { source: 'post' },
-              });
-              if (label) label.textContent = t('savedCount', { count: items.length });
-            }
-          } else if (label) {
-            label.textContent = t('failed');
-          }
-        } catch {
-          if (label) label.textContent = t('failed');
+        const resolved = extractPostInfoFromArticle(article);
+        const sc = resolved.shortcode || btn.dataset.shortcode || '';
+        const cat = resolved.category || btn.dataset.category || 'post';
+        if (sc) {
+          btn.dataset.shortcode = sc;
+          btn.dataset.category = cat;
         }
-        setTimeout(() => {
-          const l = btn.querySelector('span');
-          if (l) l.textContent = 'HD';
-        }, 2200);
+
+        if (!sc) {
+          btn.innerHTML = \`\${createAlertSvg()}<span>\${t('failed')}</span>\`;
+          setTimeout(() => applyPostButtonVisualState(btn, false), 1800);
+          return;
+        }
+
+        // Ignore duplicate click if already active or queued
+        const currentState = computePostButtonVisualState(sc).state;
+        if (currentState === 'downloading' || currentState === 'queued') {
+          return;
+        }
+
+        // In Direct Folder mode, obtain folder handle once on user gesture before enqueueing
+        let directHandle = null;
+        if (activeConfig.downloadMode === 'direct_folder') {
+          const pick = await ensureDirectFolderHandle(false);
+          if (pick.aborted) return;
+          if (pick.ok) directHandle = pick.handle;
+        }
+
+        enqueuePostDownloadJob({ shortcode: sc, category: cat, directHandle });
       });
 
       if (target.mode === 'before-bookmark') {
@@ -3976,7 +4389,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.6.6 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.6.7 mode=\${directHandle ? 'direct_folder(' + directHandle.name + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -7348,9 +7761,13 @@ function renderDupResults() {
         ? isEn
           ? \`Exact #\${idx + 1} · Verified SHA-256 + Byte-for-Byte\`
           : \`Identik #\${idx + 1} · Terverifikasi SHA-256 + Byte-per-Byte\`
-        : isEn
-          ? \`Resolution #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Best \${grp.highestRes})\`
-          : \`Beda Resolusi #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`;
+        : grp.hasDifferentResolutions
+          ? isEn
+            ? \`Different Resolution #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Best \${grp.highestRes})\`
+            : \`Beda Resolusi #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`
+          : isEn
+            ? \`Same Resolution, Different Compression #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (\${grp.highestRes})\`
+            : \`Resolusi Sama · Beda Kompresi/Metadata #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (\${grp.highestRes})\`;
     const right = document.createElement('span');
     right.className = 'mono-num';
     right.textContent =
@@ -7664,8 +8081,10 @@ dupScanBtn?.addEventListener('click', async () => {
           if (st) { simSum += st.similarityPct; cnt++; worstH = Math.max(worstH, st.maxHammingDist); }
         }
       }
+      const resSet = new Set(ordered.map((f) => \`\${f.width}x\${f.height}\`));
       resolutionGroups.push({
         keepFileId: ordered[0].id,
+        hasDifferentResolutions: resSet.size > 1,
         highestRes: \`\${ordered[0].width}×\${ordered[0].height}\`,
         matchSimilarityPct: cnt > 0 ? Number((simSum / cnt).toFixed(1)) : 99.0,
         maxHammingDist: worstH,
@@ -7712,7 +8131,8 @@ init().then(() => loadLocalRecords());
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Original Non-Blob Reels MP4 & HD Carousels**: Detects the centered playing video in fullscreen \`/reels/\` and pulls the highest-resolution \`video_versions\` (.mp4) and \`image_versions2.candidates\` (.jpg).
 - **Stories & Highlights with Active-Slide Detection**: Resolves all slides via \`web_profile_info\` + \`/api/v1/feed/reels_media/\` with progress-bar & CDN filename matching for *Download This Slide* and *All Slides*.
-- **Verified Local Duplicate Scanner (Settings Page)**: Scans your main downloaded folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates listed separately, with selective safe deletion.
+- **Sequential Individual Post Queue & Persistent Downloaded Badges**: Clicking **HD** on multiple posts adds them to a rate-limit-safe FIFO queue (with a live mini queue bar & cancel button), waits for verified completion, and marks each post permanently as **✓ Downloaded** across scrolling and reloads via your local history.
+- **Verified Local Duplicate Scanner (Settings Page)**: Scans your main downloaded folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution or re-encoded duplicates listed separately, with selective safe deletion.
 - **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only \`host_permissions\`.
 
 ## How to Install in Google Chrome / Brave

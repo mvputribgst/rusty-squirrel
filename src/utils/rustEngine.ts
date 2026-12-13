@@ -998,5 +998,112 @@ export function partitionVideoOnlyPostGroups<
   };
 }
 
+export type PostDownloadVisualState =
+  | 'idle'
+  | 'queued'
+  | 'downloading'
+  | 'downloaded'
+  | 'failed';
 
+export interface PostDownloadQueueJob {
+  shortcode: string;
+  category: 'post' | 'reel';
+}
 
+export interface PostDownloadEnqueueResult {
+  queue: PostDownloadQueueJob[];
+  added: boolean;
+  /** 1-based position in the waiting queue (0 if currently active or invalid) */
+  position: number;
+}
+
+/**
+ * Normalizes public (10-11 char) and private (38-39 char) Instagram shortcodes
+ * to their canonical media key so history & queue checks match across reloads.
+ */
+export function normalizeShortcodeKey(shortcode: string | null | undefined): string {
+  const clean = String(shortcode || '').trim();
+  if (!clean) return '';
+  return clean.length > 11 ? clean.slice(0, 11) : clean;
+}
+
+/**
+ * Mirrors content.js::enqueuePostDownloadJob.
+ * Enforces FIFO ordering and deduplicates clicks if the same shortcode is already
+ * active or waiting in the queue.
+ */
+export function enqueuePostDownloadJob(
+  queue: PostDownloadQueueJob[],
+  activeShortcode: string | null,
+  job: PostDownloadQueueJob
+): PostDownloadEnqueueResult {
+  const sc = String(job?.shortcode || '').trim();
+  const key = normalizeShortcodeKey(sc);
+  if (!key) {
+    return { queue: [...queue], added: false, position: 0 };
+  }
+  if (activeShortcode && normalizeShortcodeKey(activeShortcode) === key) {
+    return { queue: [...queue], added: false, position: 0 };
+  }
+  const existingIdx = queue.findIndex((entry) => normalizeShortcodeKey(entry.shortcode) === key);
+  if (existingIdx !== -1) {
+    return { queue: [...queue], added: false, position: existingIdx + 1 };
+  }
+  const nextQueue: PostDownloadQueueJob[] = [
+    ...queue,
+    { shortcode: sc, category: job.category === 'reel' ? 'reel' : 'post' },
+  ];
+  return { queue: nextQueue, added: true, position: nextQueue.length };
+}
+
+export interface ComputedPostButtonState {
+  state: PostDownloadVisualState;
+  /** 1-based position in waiting queue when state === 'queued' */
+  queuePosition: number;
+}
+
+/**
+ * Mirrors content.js::computePostButtonVisualState.
+ * Precedence: downloading > queued > downloaded > failed > idle.
+ */
+export function computePostButtonVisualState(
+  shortcode: string | null | undefined,
+  activeShortcode: string | null,
+  queue: Pick<PostDownloadQueueJob, 'shortcode'>[],
+  downloadedShortcodes: ReadonlySet<string>,
+  failedShortcodes: ReadonlySet<string>
+): ComputedPostButtonState {
+  const key = normalizeShortcodeKey(shortcode);
+  if (!key) return { state: 'idle', queuePosition: 0 };
+  if (activeShortcode && normalizeShortcodeKey(activeShortcode) === key) {
+    return { state: 'downloading', queuePosition: 0 };
+  }
+  const qIdx = queue.findIndex((item) => normalizeShortcodeKey(item.shortcode) === key);
+  if (qIdx !== -1) {
+    return { state: 'queued', queuePosition: qIdx + 1 };
+  }
+  if (downloadedShortcodes.has(key)) {
+    return { state: 'downloaded', queuePosition: 0 };
+  }
+  if (failedShortcodes.has(key)) {
+    return { state: 'failed', queuePosition: 0 };
+  }
+  return { state: 'idle', queuePosition: 0 };
+}
+
+/**
+ * Builds a normalized Set of downloaded Instagram shortcodes from persisted
+ * chrome.storage.local download history so individual post buttons immediately
+ * display persistent "Downloaded" badges across page reloads and scrolling.
+ */
+export function buildDownloadedShortcodeSet(
+  historyEntries: Array<{ shortcode?: string | null }> | null | undefined
+): Set<string> {
+  const set = new Set<string>();
+  if (!Array.isArray(historyEntries)) return set;
+  for (const entry of historyEntries) {
+    const key = normalizeShortcodeKey(entry?.shortcode);
+    if (key) set.add(key);
+  }
+  return set;
+}
