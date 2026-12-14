@@ -47,13 +47,11 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: isEn
-        ? 'Rusty Squirrel — Local Instagram Media Stash & Hoard'
-        : 'Rusty Squirrel — Pungut & Kumpulkan Media Instagram Lokal',
+      name: 'Rusty Squirrel',
+      short_name: 'Rusty Squirrel',
       version: '1.8.0',
-      description: isEn
-        ? 'Stash single posts, Reels, and Story slides or Hoard entire Profiles, Highlights, and Saved Posts locally in highest native quality—with compact unified floating docks, collapsible Acorn mode, live per-file progress, Direct Folder/.zip modes, and verified auto-unsave.'
-        : 'Stash (pungut satuan) atau Hoard (kumpulkan massal) foto, carousel, Reels, Story, Highlight, Profil, dan Postingan Tersimpan dalam kualitas asli tertinggi secara 100% lokal dengan dock ringkas seragam, mode ikon buah ek, progres per file langsung, dan auto-unsave terverifikasi.',
+      description:
+        'Stash & Hoard Instagram photos, Reels, Stories, Highlights, and Saved posts locally in original quality.',
       permissions: ['downloads', 'storage', 'activeTab'],
       host_permissions: [
         'https://www.instagram.com/*',
@@ -62,9 +60,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       ],
       action: {
         default_popup: 'popup.html',
-        default_title: isEn
-          ? 'Rusty Squirrel — Stash & Hoard Instagram Media'
-          : 'Rusty Squirrel — Stash & Hoard Media Instagram',
+        default_title: 'Rusty Squirrel',
         default_icon: {
           '16': 'icons/icon16.png',
           '48': 'icons/icon48.png',
@@ -7919,7 +7915,7 @@ button {
   padding: 4px 6px;
 }
 .link-btn:hover { color: var(--text); }
-.hidden { display: none; }
+.hidden, [hidden] { display: none !important; }
 button:disabled { opacity: 0.42; cursor: not-allowed; }
 .status { color: var(--muted); font-size: 12px; margin-bottom: 12px; line-height: 1.45; }
 .grid {
@@ -8830,7 +8826,15 @@ themeToggle.addEventListener('click', async () => {
             </div>
 
             <div id="dupStatusMsg" class="status-msg" role="status" aria-live="polite" style="margin-bottom: 8px;"></div>
+            <div id="dupFilterRow" class="dup-filter-row hidden">
+              <input id="dupFilterInput" type="search" class="dup-filter-input" placeholder="Filter by filename, account, or folder..." />
+              <span id="dupPageSummary" class="dup-page-summary mono-num"></span>
+            </div>
             <div id="dupList" class="dup-list"></div>
+            <div id="dupLoadMoreWrap" class="dup-load-more hidden">
+              <button id="dupLoadMoreBtn" type="button" class="btn-secondary btn-sm"></button>
+              <button id="dupShowAllBtn" type="button" class="btn-secondary btn-sm"></button>
+            </div>
           </div>
         </section>
 
@@ -9165,7 +9169,7 @@ html:not(.dark) .direct-folder-badge.warn {
   gap: 8px;
   flex-shrink: 0;
 }
-.hidden { display: none; }
+.hidden, [hidden] { display: none !important; }
 .actions-bar {
   display: flex;
   align-items: center;
@@ -9382,14 +9386,46 @@ button {
   gap: 10px;
   margin-bottom: 10px;
 }
-.dup-list {
+.dup-filter-row {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  max-height: 420px;
+  margin-bottom: 10px;
+}
+.dup-filter-input {
+  flex: 1 1 240px;
+  min-width: 180px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 12px;
+}
+.dup-filter-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.dup-page-summary {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dup-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  max-height: 540px;
   overflow-y: auto;
+  padding-right: 4px;
 }
 .dup-group {
+  flex-shrink: 0;
+  min-height: fit-content;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface-strong);
@@ -9398,53 +9434,151 @@ button {
 .dup-group-head {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  background: rgba(148, 163, 184, 0.06);
+  font-size: 12px;
   color: var(--muted);
 }
-.dup-group-head strong { color: var(--text); }
+.dup-group-head strong {
+  color: var(--text);
+  font-size: 12px;
+}
 .dup-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
 }
 .dup-row:last-child { border-bottom: none; }
-.dup-row.selected { background: rgba(225, 48, 108, 0.08); }
+.dup-row.selected { background: rgba(225, 48, 108, 0.1); }
+.dup-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.dup-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
 .dup-thumb {
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
   object-fit: cover;
   flex-shrink: 0;
-  background: rgba(148, 163, 184, 0.2);
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.16);
 }
-.dup-row-main { min-width: 0; flex: 1; }
+.dup-thumb-fallback {
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.dup-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dup-name-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.dup-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dup-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+.dup-badge.keep {
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+}
+.dup-badge.del {
+  background: rgba(225, 48, 108, 0.18);
+  color: #fb7185;
+}
+html:not(.dark) .dup-badge.del {
+  color: #be123c;
+}
+.dup-badge.dup {
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+html:not(.dark) .dup-badge.dup {
+  color: #b45309;
+}
 .dup-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dup-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.dup-keep-txt { color: #10b981; font-weight: 600; }
-.dup-del-txt { color: #e1306c; font-weight: 600; }
-.dup-low-txt { color: #f59e0b; font-weight: 600; }
-.dup-keep-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
+.dup-meta {
   font-size: 11px;
-  cursor: pointer;
-  text-decoration: underline;
-  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.dup-keep-btn:hover { color: var(--text); }
+.dup-keep-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dup-keep-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.dup-load-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
 `;
 
   const optionsJs = `const DEFAULT_CONFIG = ${defaultConfigJson};
@@ -10249,8 +10383,15 @@ const dupConfirmText = document.getElementById('dupConfirmText');
 const dupConfirmCancelBtn = document.getElementById('dupConfirmCancelBtn');
 const dupConfirmOkBtn = document.getElementById('dupConfirmOkBtn');
 const dupStatusMsg = document.getElementById('dupStatusMsg');
+const dupFilterRow = document.getElementById('dupFilterRow');
+const dupFilterInput = document.getElementById('dupFilterInput');
+const dupPageSummary = document.getElementById('dupPageSummary');
 const dupList = document.getElementById('dupList');
+const dupLoadMoreWrap = document.getElementById('dupLoadMoreWrap');
+const dupLoadMoreBtn = document.getElementById('dupLoadMoreBtn');
+const dupShowAllBtn = document.getElementById('dupShowAllBtn');
 
+const DUP_PAGE_SIZE = 30;
 const DUP_PHOTO_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp']);
 const DUP_VIDEO_EXTS = new Set(['mp4', 'mov', 'm4v', 'webm', 'mkv']);
 
@@ -10261,6 +10402,8 @@ let dupState = {
   resolutionGroups: [],
   activeTab: 'exact',
   selectedIds: new Set(),
+  visibleLimit: DUP_PAGE_SIZE,
+  filterQuery: '',
 };
 
 function dupFmtBytes(bytes) {
@@ -10562,11 +10705,21 @@ function sanitizeDupSelection() {
   }
 }
 
+function getDupFolderPath(relativePath) {
+  const raw = String(relativePath || '');
+  const idx = raw.lastIndexOf('/');
+  return idx > 0 ? raw.slice(0, idx) : '/';
+}
+
 function renderDupResults() {
   if (!dupResultsArea || !dupList) return;
   if (!dupState.folderName) return;
   const isEn = getLang() === 'en';
   dupResultsArea.classList.remove('hidden');
+
+  if (dupState.selectedIds.size === 0) {
+    dupConfirmBox?.classList.add('hidden');
+  }
 
   const exactDupCount = dupState.exactGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
   const resDupCount = dupState.resolutionGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
@@ -10596,6 +10749,18 @@ function renderDupResults() {
   }
 
   const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
+  const query = String(dupState.filterQuery || '').trim().toLowerCase();
+  const filteredGroups = query
+    ? activeGroups.filter((grp) => {
+        if (grp.sha256 && grp.sha256.toLowerCase().includes(query)) return true;
+        return grp.files.some(
+          (f) =>
+            String(f.name || '').toLowerCase().includes(query) ||
+            String(f.relativePath || '').toLowerCase().includes(query)
+        );
+      })
+    : activeGroups;
+
   if (dupSelectAutoBtn) {
     dupSelectAutoBtn.classList.toggle('hidden', activeGroups.length === 0);
     dupSelectAutoBtn.textContent =
@@ -10611,12 +10776,37 @@ function renderDupResults() {
       : \`Hapus (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`;
   }
 
+  if (dupFilterRow) {
+    dupFilterRow.classList.toggle('hidden', activeGroups.length === 0);
+  }
+  if (dupFilterInput) {
+    dupFilterInput.placeholder = isEn
+      ? 'Filter by filename, account, or folder...'
+      : 'Cari berdasarkan nama file, akun, atau folder...';
+    if (dupFilterInput.value !== (dupState.filterQuery || '')) {
+      dupFilterInput.value = dupState.filterQuery || '';
+    }
+  }
+
+  const limit = Math.max(DUP_PAGE_SIZE, dupState.visibleLimit || DUP_PAGE_SIZE);
+  const visibleGroups = filteredGroups.slice(0, limit);
+
+  if (dupPageSummary) {
+    dupPageSummary.textContent = isEn
+      ? \`Showing \${visibleGroups.length} of \${filteredGroups.length} group\${filteredGroups.length === 1 ? '' : 's'}\`
+      : \`Menampilkan \${visibleGroups.length} dari \${filteredGroups.length} grup\`;
+  }
+
   dupList.textContent = '';
-  if (activeGroups.length === 0) {
+  if (filteredGroups.length === 0) {
+    dupLoadMoreWrap?.classList.add('hidden');
     const empty = document.createElement('div');
     empty.className = 'history-empty';
-    empty.textContent =
-      dupState.activeTab === 'exact'
+    empty.textContent = query
+      ? isEn
+        ? \`No duplicate groups match "\${dupState.filterQuery}".\`
+        : \`Tidak ada grup duplikat yang cocok dengan "\${dupState.filterQuery}".\`
+      : dupState.activeTab === 'exact'
         ? isEn
           ? 'No byte-for-byte identical duplicates found in this folder.'
           : 'Tidak ada duplikat identik (byte-per-byte) di folder ini.'
@@ -10627,31 +10817,35 @@ function renderDupResults() {
     return;
   }
 
-  activeGroups.forEach((grp, idx) => {
+  visibleGroups.forEach((grp, idx) => {
     const card = document.createElement('div');
     card.className = 'dup-group';
 
     const head = document.createElement('div');
     head.className = 'dup-group-head';
     const left = document.createElement('strong');
+    const reclaimBytes = grp.files.reduce(
+      (sum, f) => (f.id === grp.keepFileId ? sum : sum + (f.sizeBytes || 0)),
+      0
+    );
     left.textContent =
       dupState.activeTab === 'exact'
         ? isEn
-          ? \`Exact #\${idx + 1} · Verified SHA-256 + Byte-for-Byte\`
-          : \`Identik #\${idx + 1} · Terverifikasi SHA-256 + Byte-per-Byte\`
+          ? \`Exact #\${idx + 1} · \${grp.files.length} identical copies\`
+          : \`Identik #\${idx + 1} · \${grp.files.length} salinan identik\`
         : grp.hasDifferentResolutions
           ? isEn
-            ? \`Different Resolution #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Best \${grp.highestRes})\`
-            : \`Beda Resolusi #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`
+            ? \`Different Resolution #\${idx + 1} · \${grp.matchSimilarityPct}% visual match (Best \${grp.highestRes})\`
+            : \`Beda Resolusi #\${idx + 1} · Kemiripan \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`
           : isEn
-            ? \`Same Resolution, Different Compression #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (\${grp.highestRes})\`
-            : \`Resolusi Sama · Beda Kompresi/Metadata #\${idx + 1} · Visual \${grp.matchSimilarityPct}% (\${grp.highestRes})\`;
+            ? \`Same Resolution, Different File #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`
+            : \`Resolusi Sama · Beda Kompresi #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`;
     const right = document.createElement('span');
     right.className = 'mono-num';
     right.textContent =
       dupState.activeTab === 'exact'
-        ? \`SHA-256 \${grp.sha256.slice(0, 12)}… · \${dupFmtBytes(grp.sizeBytes)} × \${grp.files.length}\`
-        : \`dHash \${grp.maxHammingDist}/64 · \${grp.files.length} files\`;
+        ? \`\${dupFmtBytes(grp.sizeBytes)} each · save \${dupFmtBytes(reclaimBytes)} · SHA \${String(grp.sha256 || '').slice(0, 8)}\`
+        : \`dHash \${grp.maxHammingDist}/64 · save \${dupFmtBytes(reclaimBytes)}\`;
     head.appendChild(left);
     head.appendChild(right);
     card.appendChild(head);
@@ -10666,6 +10860,7 @@ function renderDupResults() {
       cb.type = 'checkbox';
       cb.checked = isSel;
       cb.disabled = isKeep;
+      cb.setAttribute('aria-label', isEn ? \`Select \${file.name}\` : \`Pilih \${file.name}\`);
       cb.style.accentColor = '#e1306c';
       cb.addEventListener('change', () => {
         dupConfirmBox?.classList.add('hidden');
@@ -10680,29 +10875,52 @@ function renderDupResults() {
         const img = document.createElement('img');
         img.src = file.previewUrl;
         img.alt = file.name;
+        img.loading = 'lazy';
         img.className = 'dup-thumb';
         row.appendChild(img);
+      } else {
+        const badge = document.createElement('div');
+        badge.className = 'dup-thumb-fallback';
+        badge.textContent = file.kind === 'video' ? 'VID' : 'IMG';
+        row.appendChild(badge);
       }
 
       const main = document.createElement('div');
       main.className = 'dup-row-main';
+
+      const nameLine = document.createElement('div');
+      nameLine.className = 'dup-name-line';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'dup-name';
+      nameEl.textContent = file.name || file.relativePath;
+      nameEl.title = file.name || file.relativePath;
+
+      const roleBadge = document.createElement('span');
+      roleBadge.className = \`dup-badge \${isKeep ? 'keep' : isSel ? 'del' : 'dup'}\`;
+      roleBadge.textContent = isKeep
+        ? isEn ? 'Keep' : 'Dipertahankan'
+        : isSel
+          ? isEn ? 'Will delete' : 'Akan dihapus'
+          : dupState.activeTab === 'resolution'
+            ? isEn ? 'Lower / variant' : 'Varian lebih rendah'
+            : isEn ? 'Duplicate' : 'Duplikat';
+      nameLine.appendChild(nameEl);
+      nameLine.appendChild(roleBadge);
+
       const pathEl = document.createElement('div');
       pathEl.className = 'dup-path';
-      pathEl.textContent = file.relativePath;
+      pathEl.textContent = getDupFolderPath(file.relativePath);
+      pathEl.title = file.relativePath;
+
       const metaEl = document.createElement('div');
       metaEl.className = 'dup-meta';
-      const resTxt = file.width && file.height ? \`\${file.width}×\${file.height} · \` : '';
-      const roleSpan = document.createElement('span');
-      roleSpan.className = isKeep ? 'dup-keep-txt' : isSel ? 'dup-del-txt' : 'dup-low-txt';
-      roleSpan.textContent = isKeep
-        ? isEn ? 'Kept' : 'Dipertahankan'
-        : isSel
-          ? isEn ? 'Selected to delete' : 'Akan dihapus'
-          : dupState.activeTab === 'resolution'
-            ? isEn ? 'Lower / variant copy' : 'Resolusi lebih rendah / varian'
-            : isEn ? 'Duplicate copy' : 'Salinan duplikat';
-      metaEl.appendChild(document.createTextNode(\`\${resTxt}\${dupFmtBytes(file.sizeBytes)} · \`));
-      metaEl.appendChild(roleSpan);
+      const metaParts = [];
+      if (file.width && file.height) metaParts.push(\`\${file.width}×\${file.height}\`);
+      metaParts.push(dupFmtBytes(file.sizeBytes || 0));
+      if (file.kind === 'video') metaParts.push('Video');
+      metaEl.textContent = metaParts.join(' · ');
+
+      main.appendChild(nameLine);
       main.appendChild(pathEl);
       main.appendChild(metaEl);
       row.appendChild(main);
@@ -10725,14 +10943,47 @@ function renderDupResults() {
     }
     dupList.appendChild(card);
   });
+
+  const remaining = filteredGroups.length - visibleGroups.length;
+  if (dupLoadMoreWrap) {
+    dupLoadMoreWrap.classList.toggle('hidden', remaining <= 0);
+  }
+  if (remaining > 0) {
+    const nextStep = Math.min(DUP_PAGE_SIZE, remaining);
+    if (dupLoadMoreBtn) {
+      dupLoadMoreBtn.textContent = isEn
+        ? \`Show \${nextStep} more (\${remaining} left)\`
+        : \`Tampilkan \${nextStep} lagi (sisa \${remaining})\`;
+    }
+    if (dupShowAllBtn) {
+      dupShowAllBtn.textContent = isEn
+        ? \`Show all (\${filteredGroups.length})\`
+        : \`Tampilkan semua (\${filteredGroups.length})\`;
+    }
+  }
 }
 
+dupFilterInput?.addEventListener('input', () => {
+  dupState.filterQuery = dupFilterInput.value || '';
+  dupState.visibleLimit = DUP_PAGE_SIZE;
+  renderDupResults();
+});
+dupLoadMoreBtn?.addEventListener('click', () => {
+  dupState.visibleLimit = (dupState.visibleLimit || DUP_PAGE_SIZE) + DUP_PAGE_SIZE;
+  renderDupResults();
+});
+dupShowAllBtn?.addEventListener('click', () => {
+  dupState.visibleLimit = 100000;
+  renderDupResults();
+});
 dupTabExact?.addEventListener('click', () => {
   dupState.activeTab = 'exact';
+  dupState.visibleLimit = DUP_PAGE_SIZE;
   renderDupResults();
 });
 dupTabRes?.addEventListener('click', () => {
   dupState.activeTab = 'resolution';
+  dupState.visibleLimit = DUP_PAGE_SIZE;
   renderDupResults();
 });
 dupSelectAutoBtn?.addEventListener('click', () => {
@@ -10977,6 +11228,8 @@ dupScanBtn?.addEventListener('click', async () => {
       resolutionGroups,
       activeTab: exactGroups.length > 0 ? 'exact' : resolutionGroups.length > 0 ? 'resolution' : 'exact',
       selectedIds: new Set(),
+      visibleLimit: DUP_PAGE_SIZE,
+      filterQuery: '',
     };
     setDupProgress(false, '', 100);
     renderDupResults();

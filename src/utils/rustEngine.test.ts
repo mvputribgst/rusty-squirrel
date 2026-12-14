@@ -1709,6 +1709,33 @@ test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Colle
   assert.ok(directOptionsJs.includes('"downloadMode": "direct_folder"'));
   assert.ok(directOptionsJs.includes('"skipVideoOnlyPosts": true'));
   assert.ok(directOptionsJs.includes('"skipCollectionUnsave": true'));
+  // Verify manifest uses concise "Rusty Squirrel" name & short English description in both ID and EN builds
+  const enManifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
+  const directManifest = JSON.parse(directIdFiles.find((f) => f.path === 'manifest.json')!.content);
+  for (const m of [enManifest, directManifest]) {
+    assert.equal(m.name, 'Rusty Squirrel');
+    assert.equal(m.short_name, 'Rusty Squirrel');
+    assert.equal(m.action.default_title, 'Rusty Squirrel');
+    assert.ok(m.description.length <= 120, `Manifest description too long: ${m.description.length}`);
+    assert.ok(m.description.includes('Stash & Hoard Instagram'));
+    assert.ok(!m.description.includes('kumpulkan'), 'Manifest description must stay concise English');
+  }
+
+  // Verify Duplicate Scanner CSS/JS fixes prevent flex-shrink collapse and .hidden override
+  const dupOptionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
+  const dupOptionsCss = enFiles.find((f) => f.path === 'options.css')!.content;
+  const dupOptionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
+  const dupPopupCss = enFiles.find((f) => f.path === 'popup.css')!.content;
+  assert.ok(dupOptionsCss.includes('.hidden, [hidden] { display: none !important; }'));
+  assert.ok(dupPopupCss.includes('.hidden, [hidden] { display: none !important; }'));
+  assert.ok(dupOptionsCss.includes('grid-template-columns: minmax(0, 1fr);'));
+  assert.ok(dupOptionsCss.includes('flex-shrink: 0;'));
+  assert.ok(dupOptionsHtml.includes('id="dupFilterInput"'));
+  assert.ok(dupOptionsHtml.includes('id="dupLoadMoreBtn"'));
+  assert.ok(dupOptionsHtml.includes('id="dupShowAllBtn"'));
+  assert.ok(dupOptionsJs.includes('const DUP_PAGE_SIZE = 30;'));
+  assert.ok(dupOptionsJs.includes('getDupFolderPath'));
+
   for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
       () => new vm.Script(jsFile.content, { filename: `direct/${jsFile.path}` }),
@@ -1716,3 +1743,4 @@ test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Colle
     );
   }
 });
+
