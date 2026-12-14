@@ -8773,7 +8773,12 @@ themeToggle.addEventListener('click', async () => {
             </div>
             <div class="mini-actions">
               <button id="dupScanBtn" type="button" class="btn-primary btn-sm" data-i18n="dupScanBtn">Pilih Folder & Pindai</button>
+              <button id="dupScanOtherBtn" type="button" class="btn-secondary btn-sm hidden" data-i18n="dupScanOtherBtn">Folder Lain…</button>
             </div>
+          </div>
+
+          <div id="dupSyncedFolderBar" class="dup-sync-bar hidden">
+            <span id="dupSyncedFolderText"></span>
           </div>
 
           <div id="dupNotice" class="warn-box hidden"></div>
@@ -9327,6 +9332,30 @@ button {
   cursor: pointer;
 }
 .btn-danger:hover { background: #b91c1c; }
+.dup-sync-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.08);
+  color: #6ee7b7;
+  font-size: 12px;
+  line-height: 1.45;
+}
+html:not(.dark) .dup-sync-bar {
+  color: #065f46;
+}
+.dup-sync-bar.warn {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+}
+html:not(.dark) .dup-sync-bar.warn {
+  color: #92400e;
+}
 .dup-progress { margin-top: 12px; }
 .dup-progress-head {
   display: flex;
@@ -9675,6 +9704,11 @@ const OPTIONS_I18N = {
     dupSection: 'Deteksi & Hapus Duplikat Folder Utama',
     dupSub: 'Verifikasi ketat 100% lokal: duplikat identik dicek SHA-256 + byte-per-byte, sedangkan duplikat beda resolusi diverifikasi visual (dHash + piksel RGB 32×32) dan didaftarkan terpisah.',
     dupScanBtn: 'Pilih Folder & Pindai',
+    dupScanMainBtn: 'Pindai "{name}"',
+    dupScanOtherBtn: 'Folder Lain…',
+    dupSyncReady: '📁 Folder utama tersinkron: {name} — siap dipindai langsung tanpa pilih ulang.',
+    dupSyncReconfirm: '📁 Folder utama tersinkron: {name} — klik Pindai untuk konfirmasi izin browser.',
+    dupSyncFromDock: '📁 Folder utama dari Dock: {name} — konfirmasi 1× di sini agar selanjutnya langsung pindai tanpa pilih ulang.',
     dupStatScanned: 'Media Dipindai',
     dupStatExact: 'Duplikat Identik',
     dupStatRes: 'Beda Resolusi',
@@ -9774,6 +9808,11 @@ const OPTIONS_I18N = {
     dupSection: 'Main Folder Verified Duplicate Scanner',
     dupSub: '100% local multi-stage verification: exact duplicates are verified via SHA-256 + byte-for-byte comparison, while different-resolution duplicates are verified visually (dHash + 32×32 RGB pixels) and listed separately.',
     dupScanBtn: 'Pick Folder & Scan',
+    dupScanMainBtn: 'Scan "{name}"',
+    dupScanOtherBtn: 'Other Folder…',
+    dupSyncReady: '📁 Synced main folder: {name} — ready for instant 1-click scan.',
+    dupSyncReconfirm: '📁 Synced main folder: {name} — click Scan to re-confirm browser permission.',
+    dupSyncFromDock: '📁 Main folder from Dock: {name} — confirm once here for instant 1-click scans afterwards.',
     dupStatScanned: 'Media Scanned',
     dupStatExact: 'Exact Duplicates',
     dupStatRes: 'Different Res',
@@ -9801,6 +9840,7 @@ const EXT_FS_STORE_NAME = 'handles';
 const EXT_FS_HANDLE_KEY = 'targetDir';
 const DIRECT_FOLDER_META_KEY = 'rustySquirrelDirectFolderMeta';
 let currentDirectFolderMeta = null;
+let currentExtHasHandle = false;
 let currentExtFolderGranted = false;
 const groupByUsernameInput = document.getElementById('groupByUsername');
 const groupByCategoryInput = document.getElementById('groupByCategory');
@@ -9931,15 +9971,23 @@ async function saveExtDirHandle(handle) {
   });
 }
 
-async function loadExtDirHandleStatus() {
+async function loadExtDirHandle() {
   try {
     const db = await openExtFsDbOptions();
-    const handle = await new Promise((resolve) => {
+    return await new Promise((resolve) => {
       const tx = db.transaction(EXT_FS_STORE_NAME, 'readonly');
       const req = tx.objectStore(EXT_FS_STORE_NAME).get(EXT_FS_HANDLE_KEY);
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
     });
+  } catch {
+    return null;
+  }
+}
+
+async function loadExtDirHandleStatus() {
+  try {
+    const handle = await loadExtDirHandle();
     if (!handle) return { hasHandle: false, granted: false, name: '' };
     const perm = await handle.queryPermission?.({ mode: 'readwrite' });
     return { hasHandle: true, granted: perm === 'granted', name: handle.name || '' };
@@ -9994,12 +10042,16 @@ async function refreshDirectFolderState() {
     chrome.storage.local.get(DIRECT_FOLDER_META_KEY),
     loadExtDirHandleStatus(),
   ]);
+  currentExtHasHandle = Boolean(extStatus.hasHandle);
   currentExtFolderGranted = Boolean(extStatus.granted);
   currentDirectFolderMeta = stored?.[DIRECT_FOLDER_META_KEY] || null;
   if (!currentDirectFolderMeta && extStatus.name) {
     currentDirectFolderMeta = { name: extStatus.name, source: 'extension', updatedAt: '' };
   }
   updatePreview();
+  if (typeof syncDupScannerFolderButtons === 'function') {
+    syncDupScannerFolderButtons();
+  }
 }
 
 function updatePreview() {
@@ -10090,6 +10142,7 @@ pickDirectFolderBtn?.addEventListener('click', async () => {
       updatedAt: new Date().toISOString(),
     };
     currentDirectFolderMeta = meta;
+    currentExtHasHandle = true;
     currentExtFolderGranted = true;
     await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: meta });
     // Also persist direct_folder mode if user selected it and hasn't clicked Save yet
@@ -10098,6 +10151,9 @@ pickDirectFolderBtn?.addEventListener('click', async () => {
       await chrome.storage.local.set({ rustySquirrelConfig: nextConfig });
     }
     updatePreview();
+    if (typeof syncDupScannerFolderButtons === 'function') {
+      syncDupScannerFolderButtons();
+    }
     saveStatus.textContent = t('directFolderSavedNote').replace('{name}', meta.name);
   } catch (err) {
     if (err?.name === 'AbortError') {
@@ -10120,9 +10176,13 @@ resetDirectFolderBtn?.addEventListener('click', async () => {
     // Ignore IDB clear error
   }
   currentDirectFolderMeta = null;
+  currentExtHasHandle = false;
   currentExtFolderGranted = false;
   await chrome.storage.local.remove(DIRECT_FOLDER_META_KEY);
   updatePreview();
+  if (typeof syncDupScannerFolderButtons === 'function') {
+    syncDupScannerFolderButtons();
+  }
   saveStatus.textContent = t('directFolderResetNote');
 });
 
@@ -10136,6 +10196,9 @@ async function init() {
 languageSelect?.addEventListener('change', () => {
   applyLanguage(languageSelect.value);
   updatePreview();
+  if (typeof syncDupScannerFolderButtons === 'function') {
+    syncDupScannerFolderButtons();
+  }
 });
 
 form.addEventListener('input', () => {
@@ -10363,6 +10426,9 @@ languageSelect?.addEventListener('change', () => {
 // Verified Local Duplicate Scanner (SHA-256 + Byte-for-Byte & Visual dHash/RGB)
 // ============================================================================
 const dupScanBtn = document.getElementById('dupScanBtn');
+const dupScanOtherBtn = document.getElementById('dupScanOtherBtn');
+const dupSyncedFolderBar = document.getElementById('dupSyncedFolderBar');
+const dupSyncedFolderText = document.getElementById('dupSyncedFolderText');
 const dupNotice = document.getElementById('dupNotice');
 const dupProgressWrap = document.getElementById('dupProgressWrap');
 const dupProgressText = document.getElementById('dupProgressText');
@@ -10792,9 +10858,10 @@ function renderDupResults() {
   const visibleGroups = filteredGroups.slice(0, limit);
 
   if (dupPageSummary) {
+    const folderPrefix = dupState.folderName ? \`📁 \${dupState.folderName} · \` : '';
     dupPageSummary.textContent = isEn
-      ? \`Showing \${visibleGroups.length} of \${filteredGroups.length} group\${filteredGroups.length === 1 ? '' : 's'}\`
-      : \`Menampilkan \${visibleGroups.length} dari \${filteredGroups.length} grup\`;
+      ? \`\${folderPrefix}Showing \${visibleGroups.length} of \${filteredGroups.length} group\${filteredGroups.length === 1 ? '' : 's'}\`
+      : \`\${folderPrefix}Menampilkan \${visibleGroups.length} dari \${filteredGroups.length} grup\`;
   }
 
   dupList.textContent = '';
@@ -11056,32 +11123,77 @@ dupConfirmOkBtn?.addEventListener('click', async () => {
   renderDupResults();
 });
 
-dupScanBtn?.addEventListener('click', async () => {
+function resolveDupScannerFolderSyncState() {
+  const folderName = String(currentDirectFolderMeta?.name || '').trim();
+  if (!folderName) {
+    return {
+      hasSyncedMainFolder: false,
+      folderName: '',
+      scanStrategy: 'pick',
+      showOtherFolderOption: false,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+  if (currentExtHasHandle && currentExtFolderGranted) {
+    return {
+      hasSyncedMainFolder: true,
+      folderName,
+      scanStrategy: 'reuse_granted',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+  if (currentExtHasHandle) {
+    return {
+      hasSyncedMainFolder: true,
+      folderName,
+      scanStrategy: 'request_permission',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+  return {
+    hasSyncedMainFolder: true,
+    folderName,
+    scanStrategy: 'pick_and_link_main',
+    showOtherFolderOption: true,
+    shouldPersistPickedHandleAsMain: true,
+  };
+}
+
+function syncDupScannerFolderButtons() {
+  const sync = resolveDupScannerFolderSyncState();
+  if (dupScanBtn) {
+    dupScanBtn.textContent = sync.hasSyncedMainFolder
+      ? t('dupScanMainBtn').replace('{name}', sync.folderName)
+      : t('dupScanBtn');
+  }
+  if (dupScanOtherBtn) {
+    dupScanOtherBtn.textContent = t('dupScanOtherBtn');
+    dupScanOtherBtn.classList.toggle('hidden', !sync.showOtherFolderOption);
+  }
+  if (dupSyncedFolderBar && dupSyncedFolderText) {
+    if (!sync.hasSyncedMainFolder) {
+      dupSyncedFolderBar.classList.add('hidden');
+    } else {
+      dupSyncedFolderBar.classList.remove('hidden');
+      const isReady = sync.scanStrategy === 'reuse_granted';
+      dupSyncedFolderBar.classList.toggle('warn', !isReady);
+      const msgKey =
+        sync.scanStrategy === 'reuse_granted'
+          ? 'dupSyncReady'
+          : sync.scanStrategy === 'request_permission'
+            ? 'dupSyncReconfirm'
+            : 'dupSyncFromDock';
+      dupSyncedFolderText.textContent = t(msgKey).replace('{name}', sync.folderName);
+    }
+  }
+}
+
+async function runDuplicateScanForHandle(dirHandle) {
   const isEn = getLang() === 'en';
-  dupNotice?.classList.add('hidden');
-  dupConfirmBox?.classList.add('hidden');
-  if (dupStatusMsg) dupStatusMsg.textContent = '';
-
-  if (typeof window.showDirectoryPicker !== 'function') {
-    if (dupNotice) {
-      dupNotice.textContent = Boolean(navigator.brave) ? t('directNoticeBraveOff') : t('directNoticeUnsupported');
-      dupNotice.classList.remove('hidden');
-    }
-    return;
-  }
-
-  let dirHandle;
-  try {
-    dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-  } catch (err) {
-    if (err?.name !== 'AbortError' && dupNotice) {
-      dupNotice.textContent = err?.message || String(err);
-      dupNotice.classList.remove('hidden');
-    }
-    return;
-  }
-
-  dupScanBtn.disabled = true;
+  if (dupScanBtn) dupScanBtn.disabled = true;
+  if (dupScanOtherBtn) dupScanOtherBtn.disabled = true;
   setDupProgress(true, isEn ? 'Listing media files...' : 'Membaca file media...', 10);
 
   try {
@@ -11240,8 +11352,110 @@ dupScanBtn?.addEventListener('click', async () => {
       dupNotice.classList.remove('hidden');
     }
   } finally {
-    dupScanBtn.disabled = false;
+    if (dupScanBtn) dupScanBtn.disabled = false;
+    if (dupScanOtherBtn) dupScanOtherBtn.disabled = false;
   }
+}
+
+dupScanBtn?.addEventListener('click', async () => {
+  dupNotice?.classList.add('hidden');
+  dupConfirmBox?.classList.add('hidden');
+  if (dupStatusMsg) dupStatusMsg.textContent = '';
+
+  if (typeof window.showDirectoryPicker !== 'function') {
+    if (dupNotice) {
+      dupNotice.textContent = Boolean(navigator.brave) ? t('directNoticeBraveOff') : t('directNoticeUnsupported');
+      dupNotice.classList.remove('hidden');
+    }
+    return;
+  }
+
+  const sync = resolveDupScannerFolderSyncState();
+  let dirHandle = null;
+
+  if (sync.scanStrategy === 'reuse_granted' || sync.scanStrategy === 'request_permission') {
+    try {
+      const savedHandle = await loadExtDirHandle();
+      if (savedHandle) {
+        let perm = await savedHandle.queryPermission?.({ mode: 'readwrite' });
+        if (perm !== 'granted' && typeof savedHandle.requestPermission === 'function') {
+          perm = await savedHandle.requestPermission({ mode: 'readwrite' });
+        }
+        if (perm === 'granted') {
+          dirHandle = savedHandle;
+          currentExtHasHandle = true;
+          currentExtFolderGranted = true;
+          syncDupScannerFolderButtons();
+          updatePreview();
+        }
+      }
+    } catch {
+      dirHandle = null;
+    }
+  }
+
+  if (!dirHandle) {
+    try {
+      dirHandle = await window.showDirectoryPicker({
+        id: 'rusty-squirrel-downloads',
+        mode: 'readwrite',
+      });
+      if (sync.shouldPersistPickedHandleAsMain && dirHandle) {
+        try {
+          await saveExtDirHandle(dirHandle);
+          const meta = {
+            name: dirHandle.name || sync.folderName || 'RustySquirrel',
+            source: 'extension',
+            updatedAt: new Date().toISOString(),
+          };
+          currentDirectFolderMeta = meta;
+          currentExtHasHandle = true;
+          currentExtFolderGranted = true;
+          await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: meta });
+          updatePreview();
+          syncDupScannerFolderButtons();
+        } catch {
+          // Proceed scanning even if saving handle fails
+        }
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError' && dupNotice) {
+        dupNotice.textContent = err?.message || String(err);
+        dupNotice.classList.remove('hidden');
+      }
+      return;
+    }
+  }
+
+  await runDuplicateScanForHandle(dirHandle);
+});
+
+dupScanOtherBtn?.addEventListener('click', async () => {
+  dupNotice?.classList.add('hidden');
+  dupConfirmBox?.classList.add('hidden');
+  if (dupStatusMsg) dupStatusMsg.textContent = '';
+
+  if (typeof window.showDirectoryPicker !== 'function') {
+    if (dupNotice) {
+      dupNotice.textContent = Boolean(navigator.brave) ? t('directNoticeBraveOff') : t('directNoticeUnsupported');
+      dupNotice.classList.remove('hidden');
+    }
+    return;
+  }
+
+  let dirHandle;
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+  } catch (err) {
+    if (err?.name !== 'AbortError' && dupNotice) {
+      dupNotice.textContent = err?.message || String(err);
+      dupNotice.classList.remove('hidden');
+    }
+    return;
+  }
+
+  // Intentionally does NOT overwrite the synced Main Direct Folder handle
+  await runDuplicateScanForHandle(dirHandle);
 });
 
 init().then(() => loadLocalRecords());

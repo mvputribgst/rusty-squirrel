@@ -1586,4 +1586,68 @@ export function pickModalNextPostButtonIndex(
   return bestIdx;
 }
 
+export interface DupScannerFolderSyncInput {
+  mainFolderName: string | null | undefined;
+  hasExtensionHandle: boolean;
+  handleGranted: boolean;
+  source?: 'extension' | 'dock' | '' | null;
+}
 
+export interface DupScannerFolderSyncState {
+  hasSyncedMainFolder: boolean;
+  folderName: string;
+  scanStrategy: 'reuse_granted' | 'request_permission' | 'pick_and_link_main' | 'pick';
+  showOtherFolderOption: boolean;
+  shouldPersistPickedHandleAsMain: boolean;
+}
+
+/**
+ * Mirrors options.js::resolveDupScannerFolderSyncState.
+ * Keeps the Duplicate Scanner synced with the user's chosen Main Direct Folder:
+ * - If an extension handle is already stored & granted, scan immediately with zero picker dialog.
+ * - If stored handle needs permission re-confirmation, requestPermission() directly without re-browsing.
+ * - If main folder was picked on the Instagram dock (cross-origin), prompt once and link handle to Settings.
+ * - Always exposes "Scan Other Folder..." as an optional secondary action whenever a main folder is synced.
+ */
+export function resolveDupScannerFolderSyncState(
+  input: DupScannerFolderSyncInput
+): DupScannerFolderSyncState {
+  const folderName = String(input.mainFolderName || '').trim();
+  if (!folderName) {
+    return {
+      hasSyncedMainFolder: false,
+      folderName: '',
+      scanStrategy: 'pick',
+      showOtherFolderOption: false,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+
+  if (input.hasExtensionHandle && input.handleGranted) {
+    return {
+      hasSyncedMainFolder: true,
+      folderName,
+      scanStrategy: 'reuse_granted',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+
+  if (input.hasExtensionHandle) {
+    return {
+      hasSyncedMainFolder: true,
+      folderName,
+      scanStrategy: 'request_permission',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    };
+  }
+
+  return {
+    hasSyncedMainFolder: true,
+    folderName,
+    scanStrategy: 'pick_and_link_main',
+    showOtherFolderOption: true,
+    shouldPersistPickedHandleAsMain: true,
+  };
+}

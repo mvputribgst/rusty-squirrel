@@ -47,6 +47,7 @@ import {
   resolveActiveSlideIndexFromRatios,
   resolveCategoryFolder,
   resolveDirectFolderDisplayState,
+  resolveDupScannerFolderSyncState,
   resolveExactMediaPk,
   resolvePostContainerShortcode,
   sanitizePathSegment,
@@ -1733,8 +1734,13 @@ test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Colle
   assert.ok(dupOptionsHtml.includes('id="dupFilterInput"'));
   assert.ok(dupOptionsHtml.includes('id="dupLoadMoreBtn"'));
   assert.ok(dupOptionsHtml.includes('id="dupShowAllBtn"'));
+  assert.ok(dupOptionsHtml.includes('id="dupScanOtherBtn"'));
+  assert.ok(dupOptionsHtml.includes('id="dupSyncedFolderBar"'));
   assert.ok(dupOptionsJs.includes('const DUP_PAGE_SIZE = 30;'));
   assert.ok(dupOptionsJs.includes('getDupFolderPath'));
+  assert.ok(dupOptionsJs.includes('syncDupScannerFolderButtons'));
+  assert.ok(dupOptionsJs.includes('runDuplicateScanForHandle'));
+  assert.ok(dupOptionsJs.includes('loadExtDirHandle'));
 
   for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
@@ -1743,4 +1749,73 @@ test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Colle
     );
   }
 });
+
+test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Main Direct Folder across all handle states', () => {
+  assert.deepEqual(
+    resolveDupScannerFolderSyncState({
+      mainFolderName: '',
+      hasExtensionHandle: false,
+      handleGranted: false,
+    }),
+    {
+      hasSyncedMainFolder: false,
+      folderName: '',
+      scanStrategy: 'pick',
+      showOtherFolderOption: false,
+      shouldPersistPickedHandleAsMain: false,
+    }
+  );
+
+  // Extension handle already granted -> instant 1-click scan + optional Other Folder button
+  assert.deepEqual(
+    resolveDupScannerFolderSyncState({
+      mainFolderName: 'RustySquirrel',
+      hasExtensionHandle: true,
+      handleGranted: true,
+      source: 'extension',
+    }),
+    {
+      hasSyncedMainFolder: true,
+      folderName: 'RustySquirrel',
+      scanStrategy: 'reuse_granted',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    }
+  );
+
+  // Stored handle needs permission re-confirmation after browser restart
+  assert.deepEqual(
+    resolveDupScannerFolderSyncState({
+      mainFolderName: 'RustySquirrel',
+      hasExtensionHandle: true,
+      handleGranted: false,
+      source: 'extension',
+    }),
+    {
+      hasSyncedMainFolder: true,
+      folderName: 'RustySquirrel',
+      scanStrategy: 'request_permission',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: false,
+    }
+  );
+
+  // Main folder picked on Instagram dock -> confirm once and persist handle to extension Settings
+  assert.deepEqual(
+    resolveDupScannerFolderSyncState({
+      mainFolderName: 'RustySquirrel',
+      hasExtensionHandle: false,
+      handleGranted: false,
+      source: 'dock',
+    }),
+    {
+      hasSyncedMainFolder: true,
+      folderName: 'RustySquirrel',
+      scanStrategy: 'pick_and_link_main',
+      showOtherFolderOption: true,
+      shouldPersistPickedHandleAsMain: true,
+    }
+  );
+});
+
 
