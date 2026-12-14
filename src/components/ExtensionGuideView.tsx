@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -221,19 +221,19 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'saved',
       label: 'Postingan Tersimpan',
-      shortDesc: 'Dock Rusty · Saved: Hoard (default 30) + unsave',
+      shortDesc: 'Dock Rusty · Saved: Hoard, Pilah (Y/N) & jaga koleksi',
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
-      headline: 'Hoard arsip Tersimpan + unsave otomatis aktif bawaan',
+      headline: 'Hoard massal, Mode Pilah (Y/N), & pelindung item Collection',
       summary:
-        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved kini tampil ringkas 1 baris di tengah atas layar dengan batas default 30 & Unsave otomatis aktif bawaan—buka ikon Opsi untuk ubah pengaturan atau klik kecilkan untuk menyusutkannya jadi ikon buah ek.',
+        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved tampil ringkas di tengah atas layar dengan tombol Hoard (default 30 + auto-unsave) dan Mode Pilah terkontrol (tekan Y = Stash + Unsave + Next, N = Lewati), plus opsi Pertahankan koleksi agar item dalam Collection tidak ikut ter-unsave.',
       whereItAppears: 'Tengah atas layar di /<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
       howToUse: [
-        'Buka tab Saved -> All Posts atau koleksi tersimpan tertentu di akun Instagram Anda.',
-        'Langsung klik Hoard untuk mengumpulkan 30 post + auto-unsave, atau buka tombol Opsi (sliders) untuk ubah batas, filter video, & folder.',
-        'Klik tombol kecilkan di pojok kanan dock kapan saja untuk mengubah dock menjadi ikon buah ek kecil yang tetap bisa digeser.',
+        'Klik Hoard untuk mengunduh massal (default 30 post + auto-unsave), atau klik Pilah untuk pembersihan satu per satu dengan keyboard.',
+        'Saat Mode Pilah aktif pada modal postingan, tekan Y untuk Stash + Unsave otomatis + Next, tekan N untuk Lewati (Next), atau Esc untuk keluar.',
+        'Buka tombol Opsi (sliders) untuk mengaktifkan Pertahankan koleksi agar item di dalam Collection tetap diunduh tetapi tidak di-unsave.',
       ],
       localNote:
-        'Setiap item yang dikumpulkan dari Saved otomatis masuk ke kategori Instagram aslinya (Posts untuk foto/carousel, Reels untuk video) di dalam RustySquirrel/<username>/.',
+        'Setiap item dari Saved otomatis masuk ke kategori Instagram aslinya (Posts atau Reels) di dalam RustySquirrel/<username>/.',
       sampleItem: SAMPLE_ITEMS.saved,
     },
     {
@@ -313,16 +313,16 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'saved',
       label: 'Saved Posts',
-      shortDesc: 'Rusty · Saved dock: Hoard (default 30) + auto-unsave',
+      shortDesc: 'Rusty · Saved: Hoard, Review (Y/N) & keep collections',
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
-      headline: 'Hoard Saved posts + auto-unsave enabled by default',
+      headline: 'Bulk Hoard, Review Mode (Y/N), & Collection unsave guard',
       summary:
-        'Open Saved -> All Posts or any collection. The compact single-row Rusty · Saved dock anchors at top-center with a 30-post limit and Auto-unsave ready by default—open the Options toggle for filters or collapse the entire dock into a tiny Acorn icon.',
+        'Open Saved -> All Posts or any collection. The compact top-center Rusty · Saved dock offers bulk Hoard (default 30 + auto-unsave), controlled Review Mode (press Y = Stash + Auto-unsave + Next, N = Skip), and a Keep collections option that keeps Collection items saved.',
       whereItAppears: 'Top-center on /<username>/saved/all-posts/ and /saved/<collection>/<id>/',
       howToUse: [
-        'Navigate to Saved -> All Posts or a specific collection on your Instagram profile.',
-        'Click Hoard right away (30 posts + auto-unsave ready), or toggle Options (sliders) to adjust limit, skip videos, or direct folder.',
-        'Click the collapse icon on the right edge anytime to tuck the dock into a tiny draggable Acorn icon.',
+        'Click Hoard for bulk archiving (30 posts + auto-unsave ready), or click Review for keyboard-controlled post-by-post cleanup.',
+        'In Review Mode with a post open, press Y to Stash + Auto-unsave + advance Next, press N to Skip (Next), or Esc to exit.',
+        'Toggle Options (sliders) to enable Keep collections so posts saved inside an Instagram Collection are downloaded without being unsaved.',
       ],
       localNote:
         'Items hoarded from Saved route automatically to their true Instagram category (Posts or Reels) inside RustySquirrel/<username>/.',
@@ -381,21 +381,21 @@ const REEL_SLIDES_BY_LANG: Record<
 
 const SAVED_GRID_BY_LANG: Record<
   AppLanguage,
-  { id: string; image: string; label: string }[]
+  { id: string; image: string; label: string; inCollection?: boolean }[]
 > = {
   id: [
     { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Biji Ek Tuntorp' },
-    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Ek Keila' },
+    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Ek Keila', inCollection: true },
     { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Daun Gugur' },
-    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Sarang Oak' },
+    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Sarang Oak', inCollection: true },
     { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Tupai Merah' },
     { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
   ],
   en: [
     { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Tuntorp Acorns' },
-    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Keila Acorn' },
+    { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Keila Acorn', inCollection: true },
     { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Autumn Leaves' },
-    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Oak Hollow' },
+    { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Oak Hollow', inCollection: true },
     { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Red Squirrel' },
     { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
   ],
@@ -417,8 +417,19 @@ export function ExtensionGuideView({
   const [reelFeedback, setReelFeedback] = useState<string>('');
   const [savedLimit, setSavedLimit] = useState<number>(DEFAULT_HOARD_LIMIT);
   const [savedAutoUnsave, setSavedAutoUnsave] = useState<boolean>(DEFAULT_SAVED_AUTO_UNSAVE);
+  const [savedSkipCollection, setSavedSkipCollection] = useState<boolean>(
+    Boolean(settings.skipCollectionUnsave)
+  );
   const [savedSkipVideos, setSavedSkipVideos] = useState<boolean>(false);
   const [savedOptionsOpen, setSavedOptionsOpen] = useState<boolean>(false);
+  const [savedReviewActive, setSavedReviewActive] = useState<boolean>(false);
+  const [savedReviewIndex, setSavedReviewIndex] = useState<number>(0);
+  const [savedReviewStats, setSavedReviewStats] = useState<{
+    stashed: number;
+    unsaved: number;
+    skipped: number;
+    keptCollection: number;
+  }>({ stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 });
   const [savedDockCollapsed, setSavedDockCollapsed] = useState<boolean>(false);
   const [storyDockCollapsed, setStoryDockCollapsed] = useState<boolean>(false);
   const [reelDockCollapsed, setReelDockCollapsed] = useState<boolean>(false);
@@ -526,16 +537,28 @@ export function ExtensionGuideView({
   );
 
   const handleTriggerSavedDemo = () => {
+    setSavedReviewActive(false);
     const count = savedTargetPosts;
     const filesCount = savedTargetFiles;
-    const picked = savedGridItems.slice(0, count).map((item) => item.id);
+    const pickedItems = savedGridItems.slice(0, count);
     setSavedCompletedCount(count);
     if (savedAutoUnsave) {
-      setUnsavedIds(picked);
+      const toUnsave = savedSkipCollection
+        ? pickedItems.filter((item) => !item.inCollection)
+        : pickedItems;
+      const keptCol = pickedItems.length - toUnsave.length;
+      setUnsavedIds(toUnsave.map((item) => item.id));
+      const keptSuffix =
+        keptCol > 0
+          ? isEn
+            ? ` · ${keptCol} collection item(s) kept saved`
+            : ` · ${keptCol} item di collection tetap disimpan`
+          : '';
       setSavedStatus(
-        isEn
-          ? `Done! Rusty hoarded ${filesCount} files & auto-unsaved ${count}/${count} posts.`
-          : `Selesai! Rusty mengumpulkan ${filesCount} file & meng-unsave ${count}/${count} postingan otomatis.`
+        (isEn
+          ? `Done! Rusty hoarded ${filesCount} files & auto-unsaved ${toUnsave.length}/${toUnsave.length} posts.`
+          : `Selesai! Rusty mengumpulkan ${filesCount} file & meng-unsave ${toUnsave.length}/${toUnsave.length} postingan otomatis.`) +
+          keptSuffix
       );
     } else {
       setUnsavedIds([]);
@@ -552,6 +575,75 @@ export function ExtensionGuideView({
         : `Rusty mengumpulkan batch Saved (${count} post, ${filesCount} file) -> ${path}`
     );
   };
+
+  const handleReviewSimAction = (decision: 'y' | 'n') => {
+    const currentItem = savedGridItems[savedReviewIndex];
+    if (!currentItem) return;
+    if (decision === 'y') {
+      const willUnsave = savedAutoUnsave && !(savedSkipCollection && currentItem.inCollection);
+      const keptCol = savedAutoUnsave && savedSkipCollection && Boolean(currentItem.inCollection);
+      if (willUnsave) {
+        setUnsavedIds((prev) => (prev.includes(currentItem.id) ? prev : [...prev, currentItem.id]));
+      }
+      setSavedReviewStats((prev) => ({
+        stashed: prev.stashed + 1,
+        unsaved: prev.unsaved + (willUnsave ? 1 : 0),
+        skipped: prev.skipped,
+        keptCollection: prev.keptCollection + (keptCol ? 1 : 0),
+      }));
+      setSavedStatus(
+        keptCol
+          ? isEn
+            ? `[Y] Stashed "${currentItem.label}" (Collection item kept saved) -> Next`
+            : `[Y] "${currentItem.label}" dipungut (item Collection dijaga) -> Next`
+          : willUnsave
+            ? isEn
+              ? `[Y] Stashed & unsaved "${currentItem.label}" -> Next`
+              : `[Y] "${currentItem.label}" dipungut & di-unsave -> Next`
+            : isEn
+              ? `[Y] Stashed "${currentItem.label}" -> Next`
+              : `[Y] "${currentItem.label}" dipungut -> Next`
+      );
+    } else {
+      setSavedReviewStats((prev) => ({ ...prev, skipped: prev.skipped + 1 }));
+      setSavedStatus(
+        isEn
+          ? `[N] Skipped "${currentItem.label}" -> Next`
+          : `[N] Melewati "${currentItem.label}" -> Next`
+      );
+    }
+    if (savedReviewIndex < savedGridItems.length - 1) {
+      setSavedReviewIndex((idx) => idx + 1);
+    } else {
+      setSavedStatus(
+        isEn ? 'Review complete! Reached the last post.' : 'Mode Pilah selesai! Sudah di postingan terakhir.'
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (activeSurface !== 'saved' || !savedReviewActive) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase() || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const key = event.key.toLowerCase();
+      if (key === 'escape') {
+        event.preventDefault();
+        setSavedReviewActive(false);
+      } else if (key === 'y') {
+        event.preventDefault();
+        handleReviewSimAction('y');
+      } else if (key === 'n') {
+        event.preventDefault();
+        handleReviewSimAction('n');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSurface, savedReviewActive, savedReviewIndex, savedAutoUnsave, savedSkipCollection, language]);
 
   return (
     <div className="space-y-12 pb-16">
@@ -571,7 +663,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.7.3</span>
+              <span>v1.8.0</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>
@@ -1169,10 +1261,46 @@ export function ExtensionGuideView({
                           </button>
                           <button
                             type="button"
+                            data-testid="sim-saved-review-btn"
+                            onClick={() => {
+                              if (savedReviewActive) {
+                                setSavedReviewActive(false);
+                              } else {
+                                setSavedReviewStats({ stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 });
+                                setSavedReviewIndex(0);
+                                setSavedReviewActive(true);
+                                setSavedStatus(
+                                  isEn
+                                    ? 'Review Mode ready! Press Y (Stash + Unsave + Next) or N (Skip).'
+                                    : 'Mode Pilah siap! Tekan Y (Stash + Unsave + Next) atau N (Lewati).'
+                                );
+                              }
+                            }}
+                            title={
+                              isEn
+                                ? 'Controlled cleanup mode: Y = Stash + Unsave + Next · N = Skip'
+                                : 'Mode pembersihan terkontrol: Y = Stash + Unsave + Next · N = Lewati'
+                            }
+                            className={`h-7 px-2.5 rounded-full text-xs font-semibold inline-flex items-center whitespace-nowrap border transition-colors cursor-pointer ${
+                              savedReviewActive
+                                ? 'bg-[#E1306C]/25 border-pink-400/60 text-pink-200'
+                                : 'bg-white/10 hover:bg-white/15 border-white/20 text-slate-100'
+                            }`}
+                          >
+                            {savedReviewActive
+                              ? isEn
+                                ? 'Stop Review'
+                                : 'Stop Pilah'
+                              : isEn
+                                ? 'Review'
+                                : 'Pilah'}
+                          </button>
+                          <button
+                            type="button"
                             data-testid="sim-saved-options-btn"
                             aria-expanded={savedOptionsOpen}
                             onClick={() => setSavedOptionsOpen((prev) => !prev)}
-                            title={isEn ? 'Advanced options (limit, auto-unsave, filter)' : 'Opsi lanjutan (batas, auto-unsave, filter)'}
+                            title={isEn ? 'Advanced options (limit, auto-unsave, keep collections, filter)' : 'Opsi lanjutan (batas, auto-unsave, pertahankan koleksi, filter)'}
                             className={`w-7 h-7 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
                               savedOptionsOpen
                                 ? 'bg-[#E1306C]/20 border-[#E1306C]/55 text-rose-200'
@@ -1223,6 +1351,21 @@ export function ExtensionGuideView({
                             <span>{isEn ? 'Auto-unsave' : 'Unsave otomatis'}</span>
                           </label>
 
+                          <label
+                            className={`inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none transition-opacity ${
+                              savedAutoUnsave ? 'opacity-100' : 'opacity-50'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              data-testid="sim-saved-skip-collection"
+                              checked={savedSkipCollection}
+                              onChange={(e) => setSavedSkipCollection(e.target.checked)}
+                              className="accent-[#E1306C] w-3.5 h-3.5"
+                            />
+                            <span>{isEn ? 'Keep collections' : 'Pertahankan koleksi'}</span>
+                          </label>
+
                           <label className="inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer select-none">
                             <input
                               type="checkbox"
@@ -1235,36 +1378,86 @@ export function ExtensionGuideView({
                         </div>
                       )}
 
+                      {/* Active Controlled Cleanup Banner (Y / N / Esc) */}
+                      {savedReviewActive && (
+                        <div
+                          data-testid="sim-saved-review-banner"
+                          className="rounded-xl bg-[#E1306C]/15 border border-pink-400/35 px-2.5 py-2 space-y-1.5"
+                        >
+                          <div className="text-[11px] font-semibold text-pink-200 leading-snug">
+                            {savedAutoUnsave
+                              ? isEn
+                                ? 'Review Mode · [Y] Stash + Unsave + Next · [N] Skip · [Esc] Exit'
+                                : 'Mode Pilah · [Y] Stash + Unsave + Next · [N] Lewati · [Esc] Keluar'
+                              : isEn
+                                ? 'Review Mode · [Y] Stash + Next (unsave off) · [N] Skip · [Esc] Exit'
+                                : 'Mode Pilah · [Y] Stash + Next (unsave nonaktif) · [N] Lewati · [Esc] Keluar'}
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10.5px] font-mono text-slate-200 tabular-nums">
+                              {isEn
+                                ? `Stashed: ${savedReviewStats.stashed} · Unsaved: ${savedReviewStats.unsaved} · Skipped: ${savedReviewStats.skipped}`
+                                : `Dipungut: ${savedReviewStats.stashed} · Unsave: ${savedReviewStats.unsaved} · Dilewati: ${savedReviewStats.skipped}`}
+                              {savedReviewStats.keptCollection > 0
+                                ? isEn
+                                  ? ` · Kept: ${savedReviewStats.keptCollection}`
+                                  : ` · Koleksi: ${savedReviewStats.keptCollection}`
+                                : ''}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleReviewSimAction('y')}
+                                className="ig-primary-btn h-6 px-2.5 rounded-full text-white text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                {isEn ? 'Y · Stash & Next' : 'Y · Stash & Next'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleReviewSimAction('n')}
+                                className="h-6 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/20 text-slate-100 text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                {isEn ? 'N · Skip' : 'N · Lewati'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {/* On-Demand Status & Progress Tray (shown after Hoard runs) */}
                       {(savedCompletedCount > 0 || savedStatus) && (
                         <div className="space-y-1.5 pt-1 border-t border-white/10">
-                          <div
-                            data-testid="saved-batch-summary"
-                            className="text-[10.5px] font-mono text-slate-200/95 bg-white/[0.06] border border-white/10 rounded-lg px-2 py-1 leading-snug"
-                          >
-                            {savedBatchSummary}
-                          </div>
+                          {savedCompletedCount > 0 && (
+                            <div
+                              data-testid="saved-batch-summary"
+                              className="text-[10.5px] font-mono text-slate-200/95 bg-white/[0.06] border border-white/10 rounded-lg px-2 py-1 leading-snug"
+                            >
+                              {savedBatchSummary}
+                            </div>
+                          )}
 
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="text-emerald-300 leading-snug truncate">{savedStatus}</span>
-                            <button
-                              type="button"
-                              onClick={() => setShowSavedLogDemo((prev) => !prev)}
-                              className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              {showSavedLogDemo
-                                ? isEn
-                                  ? 'Hide Log'
-                                  : 'Tutup Log'
-                                : 'Log (3)'}
-                            </button>
+                            {savedCompletedCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowSavedLogDemo((prev) => !prev)}
+                                className="h-6 px-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 text-[10px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                {showSavedLogDemo
+                                  ? isEn
+                                    ? 'Hide Log'
+                                    : 'Tutup Log'
+                                  : 'Log (3)'}
+                              </button>
+                            )}
                           </div>
 
                           {showSavedLogDemo && (
                             <pre className="text-[10px] font-mono text-slate-300 bg-black/55 border border-white/10 rounded-xl p-2 overflow-x-auto leading-relaxed">
 {`[SCAN] Queued ${savedTargetPosts} posts (${savedTargetFiles} files)
 [DL] Post 1/${savedTargetPosts} verified complete -> Downloads/${settings.baseFolder || 'RustySquirrel'}/oakhollow.vault/Posts/
-[UNSAVE:DOM] Action bar matched Bookmark ribbon -> unsaved (removed=true)`}
+${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in collection — kept saved)' : '[UNSAVE:DOM] Action bar matched Bookmark ribbon -> unsaved (removed=true)'}`}
                             </pre>
                           )}
                         </div>
@@ -1282,6 +1475,9 @@ export function ExtensionGuideView({
                         onClick={() => {
                           setUnsavedIds([]);
                           setSavedCompletedCount(0);
+                          setSavedReviewActive(false);
+                          setSavedReviewIndex(0);
+                          setSavedReviewStats({ stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 });
                           setSavedStatus('');
                         }}
                         className="text-[#E1306C] hover:underline cursor-pointer"
@@ -1291,20 +1487,28 @@ export function ExtensionGuideView({
                     </div>
 
                     <div className="grid grid-cols-3 gap-2.5">
-                      {savedGridItems.map((item) => {
+                      {savedGridItems.map((item, idx) => {
                         const isUnsaved = unsavedIds.includes(item.id);
+                        const isReviewCurrent = savedReviewActive && savedReviewIndex === idx;
                         return (
                           <div
                             key={item.id}
-                            className={`relative aspect-square rounded-xl overflow-hidden border border-black/10 dark:border-white/10 transition-opacity ${
-                              isUnsaved ? 'opacity-35' : 'opacity-100'
-                            }`}
+                            className={`relative aspect-square rounded-xl overflow-hidden border transition-all ${
+                              isReviewCurrent
+                                ? 'border-[#E1306C] ring-2 ring-[#E1306C]/70'
+                                : 'border-black/10 dark:border-white/10'
+                            } ${isUnsaved ? 'opacity-35' : 'opacity-100'}`}
                           >
                             <img
                               src={item.image}
                               alt={item.label}
                               className="w-full h-full object-cover"
                             />
+                            {item.inCollection && !isUnsaved && (
+                              <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-amber-200 text-[9px] font-semibold">
+                                {isEn ? 'Collection' : 'Koleksi'}
+                              </span>
+                            )}
                             <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/80 to-transparent text-[10px] text-white font-medium truncate">
                               {isUnsaved ? (isEn ? 'Unsaved' : 'Sudah di-unsave') : item.label}
                             </div>

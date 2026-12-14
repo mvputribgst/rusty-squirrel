@@ -46,6 +46,7 @@ export interface FolderSettings {
   downloadMode: DownloadMode;
   alwaysSelectHighestHd: boolean;
   skipVideoOnlyPosts: boolean;
+  skipCollectionUnsave: boolean;
   defaultDarkMode: boolean;
   language: AppLanguage;
 }
@@ -63,6 +64,7 @@ export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
   downloadMode: 'browser',
   alwaysSelectHighestHd: true,
   skipVideoOnlyPosts: false,
+  skipCollectionUnsave: false,
   defaultDarkMode: true,
   language: 'id',
 };
@@ -747,6 +749,7 @@ export interface DockPreservationParams {
   existingMode: FloatingDockMode | null;
   nextMode: FloatingDockMode | null;
   savedBatchRunning: boolean;
+  savedReviewModeActive?: boolean;
   profileBatchRunning?: boolean;
   hasOpenPostDialog: boolean;
   pathname: string;
@@ -755,11 +758,11 @@ export interface DockPreservationParams {
 /**
  * Mirrors content.js::shouldPreserveFloatingDock.
  * Prevents Instagram's SPA router (/saved/... or /<user>/ -> /p/<sc>/ modal -> back)
- * from tearing down and resetting the Saved or Profile dock while a batch is active or a post modal is open.
+ * from tearing down and resetting the Saved or Profile dock while a batch or Review mode is active or a post modal is open.
  */
 export function shouldPreserveFloatingDock(params: DockPreservationParams): boolean {
   if (params.existingMode === 'saved') {
-    if (params.savedBatchRunning) return true;
+    if (params.savedBatchRunning || params.savedReviewModeActive) return true;
     if (params.hasOpenPostDialog && /^\/(?:[^/]+\/)?(?:p|reel)\//.test(params.pathname || '')) {
       return true;
     }
@@ -1450,4 +1453,137 @@ export function resolveDirectFolderDisplayState(
   }
   return { visible: true, canPick: true, folderName: cleanName, status: 'ready' };
 }
+
+export interface UnsaveConfirmDecision {
+  action: 'confirm' | 'cancel_keep_saved' | 'none';
+  buttonIndex: number;
+}
+
+/**
+ * Mirrors content.js::decideUnsaveConfirmAction.
+ * When Instagram pops up the 2-click confirmation dialog ("Remove from collection / Remove / Cancel"),
+ * `skipCollectionUnsave = true` cancels the dialog to keep the Collection post saved instead of unsaving it.
+ */
+export function decideUnsaveConfirmAction(
+  buttonLabels: string[],
+  skipCollectionUnsave: boolean
+): UnsaveConfirmDecision {
+  const normalized = (buttonLabels || []).map((l) =>
+    String(l || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  );
+  const cancelRe = /^(cancel|batal|close|tutup|kembali|back)$/;
+
+  if (skipCollectionUnsave) {
+    const cancelIdx = normalized.findIndex((txt) => cancelRe.test(txt));
+    return { action: 'cancel_keep_saved', buttonIndex: cancelIdx };
+  }
+
+  const confirmIdx = pickUnsaveConfirmButtonIndex(buttonLabels);
+  if (confirmIdx >= 0) {
+    return { action: 'confirm', buttonIndex: confirmIdx };
+  }
+  return { action: 'none', buttonIndex: -1 };
+}
+
+/**
+ * Mirrors content.js::hasSavedCollectionMembership.
+ * Checks whether a Saved item belongs to one or more Instagram Collections based on API metadata
+ * (`saved_collection_ids`) or the active collection URL context.
+ */
+export function hasSavedCollectionMembership(
+  savedCollectionIds?: Array<string | number> | null,
+  activeCollectionId?: string | null
+): boolean {
+  if (String(activeCollectionId || '').trim().length > 0) {
+    return true;
+  }
+  if (!Array.isArray(savedCollectionIds)) return false;
+  return savedCollectionIds.some((id) => String(id ?? '').trim().length > 0);
+}
+
+export interface SavedReviewKeyInput {
+  key: string;
+  reviewActive: boolean;
+  busy: boolean;
+  batchRunning: boolean;
+  hasOpenPostDialog: boolean;
+  isEditableTarget: boolean;
+  hasModifier: boolean;
+  isRepeat: boolean;
+}
+
+export type SavedReviewKeyAction = 'stash_unsave_next' | 'skip_next' | 'exit' | 'ignore';
+
+/**
+ * Mirrors content.js::classifySavedReviewKeyEvent.
+ * Guarded keyboard dispatcher for Controlled Cleanup Mode on /saved/:
+ * - `Y`: Stash -> Auto-unsave (if enabled) -> Next post
+ * - `N`: Skip immediately -> Next post
+ * - `Escape`: Exit Controlled Cleanup Mode cleanly
+ */
+export function classifySavedReviewKeyEvent(input: SavedReviewKeyInput): SavedReviewKeyAction {
+  if (!input.reviewActive || input.batchRunning || input.hasModifier || input.isRepeat) {
+    return 'ignore';
+  }
+  const normalizedKey = String(input.key || '').trim().toLowerCase();
+  if (normalizedKey === 'escape') {
+    return 'exit';
+  }
+  if (input.isEditableTarget || input.busy || !input.hasOpenPostDialog) {
+    return 'ignore';
+  }
+  if (normalizedKey === 'y') return 'stash_unsave_next';
+  if (normalizedKey === 'n') return 'skip_next';
+  return 'ignore';
+}
+
+export interface ModalNextButtonCandidate {
+  label: string;
+  centerX: number;
+  centerY: number;
+  isOutsidePostCard: boolean;
+  insideMediaFrame: boolean;
+}
+
+/**
+ * Mirrors content.js::pickModalNextPostButtonIndex.
+ * Picks the outer Modal "Next post" navigation arrow while ignoring Carousel "Next slide" buttons
+ * inside the media pane. Returns -1 when no modal Next Post button exists (e.g., on the last post).
+ */
+export function pickModalNextPostButtonIndex(
+  candidates: ModalNextButtonCandidate[],
+  dialogRect: { left: number; right: number; width: number },
+  viewportWidth: number
+): number {
+  if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+  const nextLabelRe = /^(next|berikutnya|selanjutnya|next post|postingan berikutnya)$/i;
+  const prevLabelRe = /(previous|prev|sebelumnya|go back|back|kembali)/i;
+
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+  const isWideSplitModal = dialogRect.width >= 680;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const cleanLabel = String(c.label || '').trim();
+    if (!nextLabelRe.test(cleanLabel) || prevLabelRe.test(cleanLabel)) continue;
+    if (c.insideMediaFrame) continue;
+
+    // On wide two-column Instagram post modals, carousel slide arrows sit inside the left media half
+    // well to the left of the comments sidebar; outer modal Next Post arrows sit near the far right edge.
+    const nearViewportRight = c.centerX >= Math.max(dialogRect.right - 64, viewportWidth - 140);
+    if (!c.isOutsidePostCard && isWideSplitModal && !nearViewportRight) {
+      continue;
+    }
+
+    const score = (c.isOutsidePostCard ? 10000 : 0) + (nearViewportRight ? 5000 : 0) + c.centerX;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  return bestIdx;
+}
+
 

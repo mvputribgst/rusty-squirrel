@@ -370,6 +370,29 @@ export function FolderSettingsView({
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                checked={Boolean(draft.skipCollectionUnsave)}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, skipCollectionUnsave: e.target.checked }))
+                }
+                className="mt-1 w-4 h-4 rounded accent-[#E1306C]"
+              />
+              <span>
+                <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
+                  {isEn
+                    ? 'Keep Collection items saved during auto-unsave (do not unsave)'
+                    : 'Pertahankan item di Collection saat auto-unsave (jangan di-unsave)'}
+                </span>
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Still downloads posts inside an Instagram Collection, but cancels the 2-click unsave confirmation so they remain saved.'
+                    : 'Tetap mengunduh item yang masuk Collection, tetapi membatalkan konfirmasi 2 klik sehingga tidak ter-unsave.'}
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
                 checked={Boolean(draft.skipVideoOnlyPosts)}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, skipVideoOnlyPosts: e.target.checked }))

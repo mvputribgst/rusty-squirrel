@@ -73,13 +73,13 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.7.3 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.7.3 di Chrome & Brave'}
+                ? 'Install Rusty Squirrel v1.8.0 on Chrome & Brave'
+                : 'Pasang Rusty Squirrel v1.8.0 di Chrome & Brave'}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, compact single-row 4-mode docks (top-center on Saved, collapsible Advanced Options & Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Saved auto-unsave default, Direct Folder & .zip modes, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), dock 4 mode ringkas satu baris (tengah atas di Saved, Opsi Lanjutan & ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, unsave otomatis default di Saved, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
+                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, Saved Controlled Cleanup Mode (Y = Stash + Unsave + Next, N = Skip), Keep Collections guard, compact 4-mode docks (Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Direct Folder & .zip modes, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), Mode Pilah Terkontrol di Saved (Y = Stash + Unsave + Next, N = Lewati), pelindung item Collection, dock 4 mode ringkas (ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>
@@ -142,16 +142,16 @@ export function ExtensionPackagerView({
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <BookmarkCheck className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            {isEn ? 'Hoard Saved & Default Auto-Unsave' : 'Hoard Saved & Unsave Otomatis'}
+            {isEn ? 'Saved Hoard, Review (Y/N) & Collection Guard' : 'Hoard Saved, Mode Pilah (Y/N) & Pelindung Koleksi'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {isEn ? (
               <>
-                Open <code className="font-mono text-[11px]">/saved/all-posts/</code> or any collection — Hoard defaults to <strong>30</strong> posts, auto-unsaves after verified completion, and sorts files directly into <code className="font-mono text-[11px]">Posts</code> or <code className="font-mono text-[11px]">Reels</code>.
+                On <code className="font-mono text-[11px]">/saved/</code>, bulk <strong>Hoard</strong> (default <strong>30</strong>) or triage post-by-post in <strong>Review</strong> mode (press <strong>Y</strong> to Stash + Auto-unsave + Next, <strong>N</strong> to Skip), with an option to keep Collection items saved.
               </>
             ) : (
               <>
-                Buka <code className="font-mono text-[11px]">/saved/all-posts/</code> atau koleksi — batas default Hoard <strong>30</strong> post, unsave otomatis aktif bawaan setelah terverifikasi, dan file langsung masuk ke <code className="font-mono text-[11px]">Posts</code> atau <code className="font-mono text-[11px]">Reels</code>.
+                Di <code className="font-mono text-[11px]">/saved/</code>, jalankan <strong>Hoard</strong> (default <strong>30</strong>) atau mode <strong>Pilah</strong> terkontrol (tekan <strong>Y</strong> = Stash + Unsave + Next, <strong>N</strong> = Lewati), lengkap dengan opsi mempertahankan item yang masuk Collection.
               </>
             )}
           </p>

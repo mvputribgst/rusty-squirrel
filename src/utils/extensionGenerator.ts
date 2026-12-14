@@ -34,6 +34,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       downloadMode: settings.downloadMode || 'browser',
       alwaysSelectHighestHd: settings.alwaysSelectHighestHd,
       skipVideoOnlyPosts: Boolean(settings.skipVideoOnlyPosts),
+      skipCollectionUnsave: Boolean(settings.skipCollectionUnsave),
       defaultDarkMode: settings.defaultDarkMode,
       defaultSavedLimit: 30,
       defaultAutoUnsave: true,
@@ -49,7 +50,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       name: isEn
         ? 'Rusty Squirrel — Local Instagram Media Stash & Hoard'
         : 'Rusty Squirrel — Pungut & Kumpulkan Media Instagram Lokal',
-      version: '1.7.3',
+      version: '1.8.0',
       description: isEn
         ? 'Stash single posts, Reels, and Story slides or Hoard entire Profiles, Highlights, and Saved Posts locally in highest native quality—with compact unified floating docks, collapsible Acorn mode, live per-file progress, Direct Folder/.zip modes, and verified auto-unsave.'
         : 'Stash (pungut satuan) atau Hoard (kumpulkan massal) foto, carousel, Reels, Story, Highlight, Profil, dan Postingan Tersimpan dalam kualitas asli tertinggi secara 100% lokal dengan dock ringkas seragam, mode ikon buah ek, progres per file langsung, dan auto-unsave terverifikasi.',
@@ -1518,6 +1519,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const userIdCache = new Map();
   let stopScrollRequested = false;
   let savedBatchRunning = false;
+  let savedReviewModeActive = false;
+  let savedReviewBusy = false;
+  let savedReviewCleanupFn = null;
   let profileBatchRunning = false;
   let sessionRestUnsaveDead = false;
   let activeConfig = ${defaultConfigJson};
@@ -1896,6 +1900,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logShort: 'Log ({count})',
       logHideShort: 'Tutup Log',
       failedDownloadSuffix: ' · {failed} post gagal (cek [FAIL] di akhir Log)',
+      skipCollectionUnsave: 'Pertahankan koleksi',
+      skipCollectionUnsaveTitle: 'Jangan unsave item yang tersimpan di Collection (yang butuh klik 2x untuk unsave)',
+      keptCollectionSuffix: ' · {kept} item di collection tetap disimpan',
+      reviewBtn: 'Pilah',
+      reviewStopBtn: 'Stop Pilah',
+      reviewBtnTitle: 'Mode pembersihan terkontrol: tekan Y = Stash + Unsave + Next · N = Lewati (Next)',
+      reviewHintWithUnsave: 'Mode Pilah · [Y] Stash + Unsave + Next · [N] Lewati · [Esc] Keluar',
+      reviewHintStashOnly: 'Mode Pilah · [Y] Stash + Next (unsave nonaktif) · [N] Lewati · [Esc] Keluar',
+      reviewStatsLine: 'Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}',
+      reviewStatsCollectionPart: ' · Koleksi dijaga: {kept}',
+      reviewOpeningFirst: 'Mode Pilah aktif — membuka postingan pertama...',
+      reviewReady: 'Mode Pilah siap! Tekan Y (Stash + Unsave + Next) atau N (Lewati).',
+      reviewReadyNoUnsave: 'Mode Pilah siap! Tekan Y (Stash + Next) atau N (Lewati).',
+      reviewNoPostOpen: 'Buka salah satu postingan tersimpan dulu, lalu tekan Y atau N.',
+      reviewStashing: 'Mode Pilah [Y]: Rusty sedang memungut media asli...',
+      reviewUnsaving: 'Mode Pilah [Y]: Berhasil di-stash, meng-unsave...',
+      reviewAdvancing: 'Membuka postingan berikutnya...',
+      reviewSkippedPost: 'Mode Pilah [N]: Dilewati -> membuka postingan berikutnya...',
+      reviewKeptCollection: 'Mode Pilah [Y]: Berhasil di-stash (tersimpan di Collection -> tidak di-unsave) -> lanjut...',
+      reviewStashFailed: 'Mode Pilah [Y]: Gagal Stash — tidak di-unsave. Coba Y lagi atau tekan N untuk lewati.',
+      reviewUnsaveFailed: 'Mode Pilah [Y]: Berhasil di-stash, tapi unsave gagal — cek modal sebelum lanjut.',
+      reviewLastPost: 'Mode Pilah selesai! Sudah di postingan terakhir.',
+      reviewExited: 'Mode Pilah selesai (Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}).',
+      reviewKeyYBtn: 'Y · Stash & Next',
+      reviewKeyNBtn: 'N · Lewati',
     },
     en: {
       stashBtn: 'Stash',
@@ -2000,6 +2029,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logShort: 'Log ({count})',
       logHideShort: 'Hide Log',
       failedDownloadSuffix: ' · {failed} post(s) failed (see [FAIL] at bottom of Log)',
+      skipCollectionUnsave: 'Keep collections',
+      skipCollectionUnsaveTitle: 'Do not unsave items saved inside a Collection (2-click confirm dialog)',
+      keptCollectionSuffix: ' · {kept} collection item(s) kept saved',
+      reviewBtn: 'Review',
+      reviewStopBtn: 'Stop Review',
+      reviewBtnTitle: 'Controlled cleanup mode: press Y = Stash + Unsave + Next · N = Skip (Next)',
+      reviewHintWithUnsave: 'Review Mode · [Y] Stash + Unsave + Next · [N] Skip · [Esc] Exit',
+      reviewHintStashOnly: 'Review Mode · [Y] Stash + Next (unsave off) · [N] Skip · [Esc] Exit',
+      reviewStatsLine: 'Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}',
+      reviewStatsCollectionPart: ' · Collections kept: {kept}',
+      reviewOpeningFirst: 'Review Mode active — opening first saved post...',
+      reviewReady: 'Review Mode ready! Press Y (Stash + Unsave + Next) or N (Skip).',
+      reviewReadyNoUnsave: 'Review Mode ready! Press Y (Stash + Next) or N (Skip).',
+      reviewNoPostOpen: 'Open any saved post first, then press Y or N.',
+      reviewStashing: 'Review [Y]: Rusty is stashing native media...',
+      reviewUnsaving: 'Review [Y]: Stashed, unsaving post...',
+      reviewAdvancing: 'Opening next post...',
+      reviewSkippedPost: 'Review [N]: Skipped -> moving to next post...',
+      reviewKeptCollection: 'Review [Y]: Stashed (in Collection -> kept saved) -> next...',
+      reviewStashFailed: 'Review [Y]: Stash failed — left saved. Press Y to retry or N to skip.',
+      reviewUnsaveFailed: 'Review [Y]: Stashed, but unsave failed — check post before continuing.',
+      reviewLastPost: 'Review Mode finished! Reached the last post.',
+      reviewExited: 'Review Mode exited (Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}).',
+      reviewKeyYBtn: 'Y · Stash & Next',
+      reviewKeyNBtn: 'N · Skip',
     },
   };
 
@@ -2748,6 +2802,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       ? new Date(item.taken_at * 1000).toISOString().slice(0, 10)
       : new Date().toISOString().slice(0, 10);
 
+    const savedCollectionIds = Array.isArray(item.saved_collection_ids)
+      ? item.saved_collection_ids.map((x) => String(x ?? '').trim()).filter(Boolean)
+      : [];
+    const inCollection = savedCollectionIds.length > 0;
+
     const mediaNodes = Array.isArray(item.carousel_media) && item.carousel_media.length > 0
       ? item.carousel_media
       : [item];
@@ -2787,6 +2846,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         width: (isVideo ? bestVideo.width : bestImage?.width) || 1080,
         height: (isVideo ? bestVideo.height : bestImage?.height) || 1080,
         takenAt,
+        savedCollectionIds,
+        inCollection,
       });
     }
     return out;
@@ -3170,21 +3231,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, null);
   }
 
+  function hasSavedCollectionMembership(savedCollectionIds, activeCollectionId) {
+    if (String(activeCollectionId || '').trim().length > 0) return true;
+    if (!Array.isArray(savedCollectionIds)) return false;
+    return savedCollectionIds.some((id) => String(id ?? '').trim().length > 0);
+  }
+
   function groupItemsByParentPost(items) {
     const map = new Map();
     for (const item of items || []) {
       const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
       if (!pid) continue;
       const existing = map.get(pid);
+      const itemInCollection = Boolean(
+        item.inCollection || hasSavedCollectionMembership(item.savedCollectionIds, null)
+      );
       if (existing) {
         existing.items.push(item);
         if (!existing.shortcode && item.shortcode) existing.shortcode = item.shortcode;
         if (!existing.fullMediaId && item.fullMediaId) existing.fullMediaId = item.fullMediaId;
+        if (itemInCollection) existing.inCollection = true;
       } else {
         map.set(pid, {
           parentMediaId: pid,
           fullMediaId: String(item.fullMediaId || pid),
           shortcode: String(item.shortcode || ''),
+          inCollection: itemInCollection,
           items: [item],
         });
       }
@@ -3365,6 +3437,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return -1;
   }
 
+  function decideUnsaveConfirmAction(labels, skipCollectionUnsave) {
+    const normalized = (labels || []).map((l) =>
+      String(l || '').trim().replace(/\\s+/g, ' ').toLowerCase()
+    );
+    const cancelRe = /^(cancel|batal|close|tutup|kembali|back)$/;
+    if (skipCollectionUnsave) {
+      const cancelIdx = normalized.findIndex((txt) => cancelRe.test(txt));
+      return { action: 'cancel_keep_saved', buttonIndex: cancelIdx };
+    }
+    const confirmIdx = pickUnsaveConfirmButtonIndex(labels);
+    if (confirmIdx >= 0) {
+      return { action: 'confirm', buttonIndex: confirmIdx };
+    }
+    return { action: 'none', buttonIndex: -1 };
+  }
+
   function findUnsaveConfirmDialog(postDialog) {
     const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter((d) => {
       if (postDialog && (d === postDialog || d.contains(postDialog))) return false;
@@ -3397,15 +3485,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         /saved|collection|tersimpan|koleksi|remove from|hapus dari/.test(dialogText);
       if (!looksLikeSavedConfirm) continue;
 
+      const cancelIdx = labels.findIndex((l) => /^(cancel|batal|close|tutup|kembali|back)$/i.test(l));
       return {
         dialog: d,
         button: buttons[pickedIdx],
+        cancelButton: cancelIdx >= 0 ? buttons[cancelIdx] : null,
+        buttons,
         label: labels[pickedIdx],
         allLabels: labels,
       };
     }
 
     return null;
+  }
+
+  async function dismissUnsaveConfirmDialog(confirm, postDialog) {
+    if (!confirm) return;
+    if (confirm.cancelButton) {
+      triggerSingleReactClick(confirm.cancelButton);
+    } else {
+      dispatchEscapeKey();
+    }
+    const deadline = Date.now() + 1400;
+    let checks = 0;
+    while (checks < 2 || Date.now() < deadline) {
+      await sleep(110);
+      checks++;
+      if (!findUnsaveConfirmDialog(postDialog || null)) return;
+    }
+    dispatchEscapeKey();
+    await sleep(160);
   }
 
   function sortInnermostControls(list) {
@@ -3677,9 +3786,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // Layer 3 Fallback: triggers Instagram's own live Polaris GraphQL mutation via native post modal Bookmark click
-  async function unsaveViaNativePostModal(shortcode) {
-    if (!shortcode) return { ok: false, detail: 'empty shortcode' };
+  async function unsaveViaNativePostModal(shortcode, opts = {}) {
+    if (!shortcode) return { ok: false, skippedCollection: false, detail: 'empty shortcode' };
     const safePrefix = String(shortcode).slice(0, 11);
+    const skipCollectionUnsave = Boolean(opts?.skipCollectionUnsave);
 
     // Pre-flight cleanup: if a previous post (e.g. Sponsored/Ad Reel or background tab) left a stray overlay or drifted URL, clear it first
     if (!parseSavedPageUrl(window.location.href) && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(window.location.pathname)) {
@@ -3698,7 +3808,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const { tile: tileLink, scrolled, scrollSteps } = await findOrScrollToSavedTile(safePrefix);
     if (!tileLink) {
       addDiagLog('UNSAVE:DOM', \`FAILED sc=\${safePrefix}: Tile link not in DOM even after scrolling grid\`);
-      return { ok: false, detail: 'tile not in DOM' };
+      return { ok: false, skippedCollection: false, detail: 'tile not in DOM' };
     }
 
     const startedUrl = window.location.href;
@@ -3733,7 +3843,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       );
       await closeNativePostModal(startedUrl);
       if (!scrolled) window.scrollTo(0, savedScrollY);
-      return { ok: false, detail: 'modal did not open' };
+      return { ok: false, skippedCollection: false, detail: 'modal did not open' };
     }
 
     // Wait briefly for modal animation & React hydration to settle before clicking
@@ -3748,7 +3858,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       addDiagLog('UNSAVE:DOM', \`FAILED sc=\${safePrefix}: No safe Bookmark button found in modal — aborted click safely\`);
       await closeNativePostModal(startedUrl);
       if (!scrolled) window.scrollTo(0, savedScrollY);
-      return { ok: false, detail: 'bookmark button missing' };
+      return { ok: false, skippedCollection: false, detail: 'bookmark button missing' };
     }
 
     const savedBefore = isBookmarkSavedControl(bookmarkBtn);
@@ -3757,16 +3867,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!savedBefore) {
       await closeNativePostModal(startedUrl);
       if (!scrolled) window.scrollTo(0, savedScrollY);
-      return { ok: true, detail: 'already-unsaved' };
+      return { ok: true, skippedCollection: false, detail: 'already-unsaved' };
     }
 
     let verifiedUnsaved = false;
+    let skippedCollection = false;
     let confirmClicked = false;
     let lastConfirmLabel = '';
     let verifiedMs = 0;
     const tryTargets = candidates.slice(0, 2);
 
-    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved && !confirmClicked; tIdx++) {
+    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved && !confirmClicked && !skippedCollection; tIdx++) {
       const targetEl = tryTargets[tIdx];
       const clickStartedAt = Date.now();
       triggerSingleReactClick(targetEl);
@@ -3777,13 +3888,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await sleep(140);
         checkCount++;
 
-        // Handle Instagram's "Remove From Saved and Collections?" confirmation modal on Collection pages
-        if (!confirmClicked) {
+        // Handle Instagram's 2-click "Remove From Saved and Collections?" confirmation modal
+        if (!confirmClicked && !skippedCollection) {
           const confirm = findUnsaveConfirmDialog(dialog);
           if (confirm) {
+            const decision = decideUnsaveConfirmAction(confirm.allLabels, skipCollectionUnsave);
+            if (decision.action === 'cancel_keep_saved') {
+              skippedCollection = true;
+              await dismissUnsaveConfirmDialog(confirm, dialog);
+              break;
+            }
             confirmClicked = true;
             lastConfirmLabel = confirm.label;
-            triggerSingleReactClick(confirm.button);
+            const confirmTargetBtn =
+              decision.buttonIndex >= 0 && confirm.buttons?.[decision.buttonIndex]
+                ? confirm.buttons[decision.buttonIndex]
+                : confirm.button;
+            triggerSingleReactClick(confirmTargetBtn);
             // Extend wall-clock deadline so Instagram can close confirm modal and flip Bookmark -> Save
             verifyDeadline = Math.max(verifyDeadline, Date.now() + 2600);
             continue;
@@ -3809,7 +3930,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     }
 
-    if (!verifiedUnsaved) {
+    if (!verifiedUnsaved && !skippedCollection) {
       findBookmarkCandidatesInDialog(dialog, true);
       const activeDialog = findActivePostDialog();
       const afterBtn = findBookmarkButtonInDialog(activeDialog || dialog, false) || bookmarkBtn;
@@ -3821,27 +3942,228 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     await closeNativePostModal(startedUrl);
     if (!scrolled) window.scrollTo(0, savedScrollY);
+    if (skippedCollection) {
+      return { ok: false, skippedCollection: true, detail: 'in-collection (2-click confirm cancelled)' };
+    }
     const notes = [];
     if (scrollSteps > 0) notes.push(\`scroll \${scrollSteps}x\`);
     if (confirmClicked && lastConfirmLabel) notes.push(\`confirm "\${lastConfirmLabel}"\`);
     if (verifiedMs > 0) notes.push(\`\${verifiedMs}ms\`);
-    return { ok: verifiedUnsaved, detail: notes.join(', ') };
+    return { ok: verifiedUnsaved, skippedCollection: false, detail: notes.join(', ') };
+  }
+
+  // In-place modal unsave for Controlled Cleanup Mode (Y key) — keeps the post modal open so Next can be clicked immediately
+  async function unsaveActivePostModalInPlace(dialog, opts = {}) {
+    if (!dialog) return { ok: false, skippedCollection: false, detail: 'no open modal' };
+    const skipCollectionUnsave = Boolean(opts?.skipCollectionUnsave);
+    if (skipCollectionUnsave && opts?.inCollection) {
+      return { ok: false, skippedCollection: true, detail: 'in-collection (metadata)' };
+    }
+
+    const candidates = findBookmarkCandidatesInDialog(dialog, false);
+    const bookmarkBtn = candidates[0] || null;
+    if (!bookmarkBtn) {
+      return { ok: false, skippedCollection: false, detail: 'bookmark button missing' };
+    }
+    if (!isBookmarkSavedControl(bookmarkBtn)) {
+      return { ok: true, skippedCollection: false, detail: 'already-unsaved' };
+    }
+
+    let verifiedUnsaved = false;
+    let skippedCollection = false;
+    let confirmClicked = false;
+    let lastConfirmLabel = '';
+    const tryTargets = candidates.slice(0, 2);
+
+    for (let tIdx = 0; tIdx < tryTargets.length && !verifiedUnsaved && !confirmClicked && !skippedCollection; tIdx++) {
+      const targetEl = tryTargets[tIdx];
+      triggerSingleReactClick(targetEl);
+      let verifyDeadline = Date.now() + (tIdx === 0 ? 1800 : 2200);
+      let checks = 0;
+      while (checks < 2 || Date.now() < verifyDeadline) {
+        await sleep(120);
+        checks++;
+        if (!confirmClicked && !skippedCollection) {
+          const confirm = findUnsaveConfirmDialog(dialog);
+          if (confirm) {
+            const decision = decideUnsaveConfirmAction(confirm.allLabels, skipCollectionUnsave);
+            if (decision.action === 'cancel_keep_saved') {
+              skippedCollection = true;
+              await dismissUnsaveConfirmDialog(confirm, dialog);
+              break;
+            }
+            confirmClicked = true;
+            lastConfirmLabel = confirm.label;
+            const confirmTargetBtn =
+              decision.buttonIndex >= 0 && confirm.buttons?.[decision.buttonIndex]
+                ? confirm.buttons[decision.buttonIndex]
+                : confirm.button;
+            triggerSingleReactClick(confirmTargetBtn);
+            verifyDeadline = Math.max(verifyDeadline, Date.now() + 2400);
+            continue;
+          }
+        }
+        const activeDialog = findActivePostDialog();
+        if (confirmClicked && !activeDialog && !findUnsaveConfirmDialog(null)) {
+          verifiedUnsaved = true;
+          break;
+        }
+        const currentBtn = findBookmarkButtonInDialog(activeDialog || dialog, false) || targetEl;
+        if (!isBookmarkSavedControl(currentBtn)) {
+          verifiedUnsaved = true;
+          break;
+        }
+      }
+    }
+
+    if (skippedCollection) {
+      return { ok: false, skippedCollection: true, detail: 'in-collection (kept saved)' };
+    }
+    if (verifiedUnsaved && opts?.shortcode) {
+      markSavedTileUnsaved(opts.shortcode);
+    }
+    return {
+      ok: verifiedUnsaved,
+      skippedCollection: false,
+      detail: confirmClicked && lastConfirmLabel ? \`confirm "\${lastConfirmLabel}"\` : 'modal-direct',
+    };
+  }
+
+  function classifySavedReviewKeyEvent(input) {
+    if (!input.reviewActive || input.batchRunning || input.hasModifier || input.isRepeat) {
+      return 'ignore';
+    }
+    const normalizedKey = String(input.key || '').trim().toLowerCase();
+    if (normalizedKey === 'escape') return 'exit';
+    if (input.isEditableTarget || input.busy || !input.hasOpenPostDialog) return 'ignore';
+    if (normalizedKey === 'y') return 'stash_unsave_next';
+    if (normalizedKey === 'n') return 'skip_next';
+    return 'ignore';
+  }
+
+  function pickModalNextPostButtonIndex(candidates, dialogRect, viewportWidth) {
+    if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+    const nextLabelRe = /^(next|berikutnya|selanjutnya|next post|postingan berikutnya)$/i;
+    const prevLabelRe = /(previous|prev|sebelumnya|go back|back|kembali)/i;
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+    const isWideSplitModal = dialogRect.width >= 680;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const cleanLabel = String(c.label || '').trim();
+      if (!nextLabelRe.test(cleanLabel) || prevLabelRe.test(cleanLabel)) continue;
+      if (c.insideMediaFrame) continue;
+      const nearViewportRight = c.centerX >= Math.max(dialogRect.right - 64, viewportWidth - 140);
+      if (!c.isOutsidePostCard && isWideSplitModal && !nearViewportRight) continue;
+      const score = (c.isOutsidePostCard ? 10000 : 0) + (nearViewportRight ? 5000 : 0) + c.centerX;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function findModalNextPostButton(dialog) {
+    if (!dialog) return null;
+    const dialogRect = dialog.getBoundingClientRect();
+    const postCard = dialog.querySelector('article') || dialog;
+    const allControls = Array.from(document.querySelectorAll('button, [role="button"], a')).filter((el) => {
+      if (el.closest(\`#\${DOCK_ID}\`) || el.closest('form') || el.closest('header')) return false;
+      if (el.dataset?.rustySquirrelBtn === '1') return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 14 || r.height < 14 || r.width > 120 || r.height > 120) return false;
+      return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+    });
+
+    const candidates = [];
+    const elements = [];
+    for (const el of allControls) {
+      const svg = el.querySelector('svg');
+      const label = String(
+        el.getAttribute('aria-label') ||
+          el.getAttribute('title') ||
+          (svg ? getSvgAccessibleLabel(svg) : '') ||
+          ''
+      ).trim();
+      if (!label) continue;
+      const r = el.getBoundingClientRect();
+      const isOutsidePostCard = !postCard.contains(el);
+      const inCarouselUl = Boolean(el.closest('ul'));
+      const closestMediaWrap = el.closest('div[role="presentation"]');
+      const insideMediaFrame =
+        inCarouselUl ||
+        Boolean(
+          closestMediaWrap &&
+            closestMediaWrap.querySelector('img, video') &&
+            !closestMediaWrap.querySelector('section')
+        );
+      candidates.push({
+        label,
+        centerX: r.left + r.width / 2,
+        centerY: r.top + r.height / 2,
+        isOutsidePostCard,
+        insideMediaFrame,
+      });
+      elements.push(el);
+    }
+
+    const bestIdx = pickModalNextPostButtonIndex(candidates, dialogRect, window.innerWidth);
+    return bestIdx >= 0 ? elements[bestIdx] : null;
+  }
+
+  async function advanceToNextPostModal(dialog, prevShortcode) {
+    const nextBtn = findModalNextPostButton(dialog);
+    if (!nextBtn) return { moved: false, reason: 'last_post' };
+    const prevHref = window.location.href;
+    triggerSingleReactClick(nextBtn);
+    const deadline = Date.now() + 2400;
+    let polls = 0;
+    while (polls < 2 || Date.now() < deadline) {
+      await sleep(110);
+      polls++;
+      const curDialog = findActivePostDialog();
+      const curInfo = curDialog ? extractPostInfoFromArticle(curDialog) : { shortcode: '' };
+      if (
+        (curInfo.shortcode && curInfo.shortcode !== prevShortcode) ||
+        window.location.href !== prevHref
+      ) {
+        await sleep(160);
+        return { moved: true, shortcode: curInfo.shortcode || '' };
+      }
+    }
+    return { moved: true, shortcode: '' };
   }
 
   // 3-Layer Resilient Unsave:
   // Layer 1: /api/v1/web/save/<exact_64bit_pk>/unsave/ (Instagram Web native endpoint with exact string/BigInt PK)
   // Layer 2: /api/v1/media/<exact_64bit_pk>/unsave/ & /web/save/<exact_64bit_pk>/unsave/
-  // Layer 3: Native Instagram Polaris modal Bookmark click (innermost-first button + settle wait)
+  // Layer 3: Native Instagram Polaris modal Bookmark click (innermost-first button + settle wait + 2-click collection guard)
   async function unsaveSinglePost(target) {
     const rawInfo =
       typeof target === 'string'
-        ? { mediaId: target, fullMediaId: target, shortcode: '' }
+        ? { mediaId: target, fullMediaId: target, shortcode: '', inCollection: false, skipCollectionUnsave: false }
         : {
             mediaId: String(target?.parentMediaId || target?.mediaId || '').trim(),
             fullMediaId: String(target?.fullMediaId || target?.parentMediaId || target?.mediaId || '').trim(),
             shortcode: String(target?.shortcode || '').trim(),
             collectionId: target?.collectionId || null,
+            inCollection: Boolean(target?.inCollection),
+            skipCollectionUnsave: Boolean(target?.skipCollectionUnsave),
           };
+
+    // Instant zero-click guard when user opted to keep Collection items saved and metadata already confirms collection membership
+    if (rawInfo.skipCollectionUnsave && (rawInfo.inCollection || Boolean(rawInfo.collectionId))) {
+      return {
+        ok: false,
+        skippedCollection: true,
+        method: 'meta',
+        detail: 'in-collection (kept saved)',
+        lastStatus: 0,
+        rateLimited: false,
+      };
+    }
 
     // Always resolve exact 64-bit numeric PK (never float64-rounded pk!)
     const exactPk = resolveExactMediaPk({
@@ -3856,7 +4178,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (!info.mediaId && !info.shortcode) {
       addDiagLog('UNSAVE', 'Skipped: empty mediaId & shortcode');
-      return { ok: false, method: 'none', lastStatus: 0, rateLimited: false };
+      return { ok: false, skippedCollection: false, method: 'none', lastStatus: 0, rateLimited: false };
     }
 
     const endpoints = [];
@@ -3871,7 +4193,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     let lastStatus = 0;
-    if (!sessionRestUnsaveDead) {
+    // When skipCollectionUnsave is ON, bypass blind REST unsave so the native modal's 2-click collection prompt can be safely detected & cancelled
+    if (!sessionRestUnsaveDead && !info.skipCollectionUnsave) {
       let allHtml404 = endpoints.length > 0;
       for (const endpoint of endpoints) {
         const shortPath = endpoint.replace('https://www.instagram.com', '');
@@ -3899,11 +4222,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             \`POST \${shortPath} -> HTTP \${res.status} ok=\${ok} ct="\${ct.split(';')[0]}" body="\${snippet}"\`
           );
           if (res.status === 429) {
-            return { ok: false, method: 'api', lastStatus: 429, rateLimited: true };
+            return { ok: false, skippedCollection: false, method: 'api', lastStatus: 429, rateLimited: true };
           }
           if (ok) {
             markSavedTileUnsaved(info.shortcode);
-            return { ok: true, method: 'api', lastStatus: res.status, rateLimited: false };
+            return { ok: true, skippedCollection: false, method: 'api', lastStatus: res.status, rateLimited: false };
           }
         } catch (err) {
           allHtml404 = false;
@@ -3919,17 +4242,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Layer 3: Native Polaris modal Bookmark click
     if (info.shortcode) {
       try {
-        const domRes = await unsaveViaNativePostModal(info.shortcode);
+        const domRes = await unsaveViaNativePostModal(info.shortcode, {
+          skipCollectionUnsave: info.skipCollectionUnsave,
+        });
+        if (domRes?.skippedCollection) {
+          return {
+            ok: false,
+            skippedCollection: true,
+            method: 'dom',
+            detail: domRes.detail || 'in-collection (kept saved)',
+            lastStatus: 200,
+            rateLimited: false,
+          };
+        }
         if (domRes?.ok) {
           markSavedTileUnsaved(info.shortcode);
-          return { ok: true, method: 'dom', detail: domRes.detail || '', lastStatus: 200, rateLimited: false };
+          return {
+            ok: true,
+            skippedCollection: false,
+            method: 'dom',
+            detail: domRes.detail || '',
+            lastStatus: 200,
+            rateLimited: false,
+          };
         }
       } catch (err) {
         addDiagLog('UNSAVE:DOM', \`ERR \${err?.message || 'dom fallback failed'}\`);
       }
     }
 
-    return { ok: false, method: 'none', detail: '', lastStatus, rateLimited: false };
+    return { ok: false, skippedCollection: false, method: 'none', detail: '', lastStatus, rateLimited: false };
   }
 
   async function unsaveMediaList(rawTargets) {
@@ -3947,6 +4289,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     let unsavedCount = 0;
+    let skippedCollectionCount = 0;
     let rateLimited = false;
     let lastStatus = 0;
     const failedIds = [];
@@ -3954,10 +4297,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     for (let i = 0; i < normalizedTargets.length; i++) {
       if (stopScrollRequested) break;
       const target = normalizedTargets[i];
-      const res = await unsaveSinglePost(target);
+      const res = await unsaveSinglePost({
+        ...target,
+        skipCollectionUnsave:
+          typeof target?.skipCollectionUnsave === 'boolean'
+            ? target.skipCollectionUnsave
+            : Boolean(activeConfig.skipCollectionUnsave),
+      });
       if (res.lastStatus) lastStatus = res.lastStatus;
       if (res.ok) {
         unsavedCount++;
+      } else if (res.skippedCollection) {
+        skippedCollectionCount++;
       } else {
         failedIds.push(target.parentMediaId || target.shortcode || '');
       }
@@ -3980,6 +4331,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     return {
       unsavedCount,
+      skippedCollectionCount,
       totalRequested: normalizedTargets.length,
       failedIds,
       rateLimited,
@@ -5045,9 +5397,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return null;
   }
 
-  function shouldPreserveFloatingDock(existingMode, nextMode, isSavedRunning, isProfileRunning, hasDialog, pathname) {
+  function shouldPreserveFloatingDock(
+    existingMode,
+    nextMode,
+    isSavedRunning,
+    isProfileRunning,
+    hasDialog,
+    pathname,
+    isReviewActive
+  ) {
     if (existingMode === 'saved') {
-      if (isSavedRunning) return true;
+      if (isSavedRunning || isReviewActive) return true;
       if (hasDialog && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(pathname || '')) return true;
       return false;
     }
@@ -5086,7 +5446,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const nextProfileUser = profileTarget?.username || '';
 
     // Jangan pernah menghancurkan atau me-reset dock Saved/Profil saat modal postingan (/p/... atau /reel/...)
-    // terbuka sementara atau saat batch sedang berjalan!
+    // terbuka sementara, saat batch sedang berjalan, atau saat Mode Pilah sedang aktif!
     if (
       existing &&
       shouldPreserveFloatingDock(
@@ -5095,13 +5455,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         savedBatchRunning,
         profileBatchRunning,
         Boolean(findActivePostDialog()),
-        path
+        path,
+        savedReviewModeActive
       )
     ) {
       return;
     }
 
     if (!nextMode) {
+      if (typeof savedReviewCleanupFn === 'function') savedReviewCleanupFn();
       if (existing) existing.remove();
       return;
     }
@@ -5117,6 +5479,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ) {
       return;
     }
+    if (typeof savedReviewCleanupFn === 'function') savedReviewCleanupFn();
     if (existing) existing.remove();
 
     const dock = document.createElement('div');
@@ -5388,6 +5751,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         \`<input type="checkbox" checked style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
       const unsaveCheck = unsaveLabel.querySelector('input');
 
+      const skipCollectionLabel = document.createElement('label');
+      skipCollectionLabel.title = t('skipCollectionUnsaveTitle');
+      skipCollectionLabel.style.cssText =
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;transition:opacity .15s;';
+      skipCollectionLabel.innerHTML =
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipCollectionUnsave')}</span>\`;
+      const skipCollectionCheck = skipCollectionLabel.querySelector('input');
+      skipCollectionCheck.checked = Boolean(activeConfig.skipCollectionUnsave);
+
+      const syncSkipCollectionState = () => {
+        skipCollectionLabel.style.opacity = unsaveCheck.checked ? '1' : '0.52';
+      };
+      unsaveCheck.addEventListener('change', syncSkipCollectionState);
+      syncSkipCollectionState();
+
       const skipVideoLabel = document.createElement('label');
       skipVideoLabel.title = t('skipVideoOnlyTitle');
       skipVideoLabel.style.cssText =
@@ -5406,12 +5784,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (typeof cfg.defaultAutoUnsave === 'boolean') {
           unsaveCheck.checked = cfg.defaultAutoUnsave;
         }
+        if (typeof cfg.skipCollectionUnsave === 'boolean') {
+          skipCollectionCheck.checked = cfg.skipCollectionUnsave;
+        }
         if (typeof cfg.skipVideoOnlyPosts === 'boolean') {
           skipVideoCheck.checked = cfg.skipVideoOnlyPosts;
         }
+        syncSkipCollectionState();
       });
 
       const startBtn = makeDockBtn(t('downloadSaved'), true, t('savedHoardTitle'));
+      const reviewBtn = makeDockBtn(t('reviewBtn'), false, t('reviewBtnTitle'));
       const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
@@ -5639,6 +6022,350 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (diagLogs.length > 0) renderDiagLogs(diagLogs);
       hydratePersistedSavedState();
 
+      // Controlled Cleanup Mode (Mode Pilah: Y = Stash + Unsave + Next, N = Skip -> Next, Esc = Exit)
+      const reviewBanner = document.createElement('div');
+      reviewBanner.dataset.rustyReviewBanner = '1';
+      reviewBanner.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);box-sizing:border-box;';
+      const reviewHintRow = document.createElement('div');
+      reviewHintRow.style.cssText =
+        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;';
+      const reviewBottomRow = document.createElement('div');
+      reviewBottomRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+      const reviewStatsEl = document.createElement('span');
+      reviewStatsEl.style.cssText =
+        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;';
+      const reviewQuickBtns = document.createElement('div');
+      reviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+
+      const reviewKeyYBtn = document.createElement('button');
+      reviewKeyYBtn.type = 'button';
+      reviewKeyYBtn.textContent = t('reviewKeyYBtn');
+      reviewKeyYBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+
+      const reviewKeyNBtn = document.createElement('button');
+      reviewKeyNBtn.type = 'button';
+      reviewKeyNBtn.textContent = t('reviewKeyNBtn');
+      reviewKeyNBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      reviewQuickBtns.appendChild(reviewKeyYBtn);
+      reviewQuickBtns.appendChild(reviewKeyNBtn);
+      reviewBottomRow.appendChild(reviewStatsEl);
+      reviewBottomRow.appendChild(reviewQuickBtns);
+      reviewBanner.appendChild(reviewHintRow);
+      reviewBanner.appendChild(reviewBottomRow);
+
+      let reviewDirectTarget = null;
+      let reviewStats = { stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 };
+
+      const renderReviewBanner = () => {
+        reviewHintRow.textContent = unsaveCheck.checked
+          ? t('reviewHintWithUnsave')
+          : t('reviewHintStashOnly');
+        const baseStats = t('reviewStatsLine', {
+          stashed: reviewStats.stashed,
+          unsaved: reviewStats.unsaved,
+          skipped: reviewStats.skipped,
+        });
+        const colPart =
+          reviewStats.keptCollection > 0
+            ? t('reviewStatsCollectionPart', { kept: reviewStats.keptCollection })
+            : '';
+        reviewStatsEl.textContent = baseStats + colPart;
+        reviewKeyYBtn.disabled = savedReviewBusy;
+        reviewKeyNBtn.disabled = savedReviewBusy;
+        reviewKeyYBtn.style.opacity = savedReviewBusy ? '0.6' : '1';
+        reviewKeyNBtn.style.opacity = savedReviewBusy ? '0.6' : '1';
+      };
+
+      unsaveCheck.addEventListener('change', () => {
+        if (savedReviewModeActive) renderReviewBanner();
+      });
+
+      const handleReviewKeyY = async () => {
+        if (!savedReviewModeActive || savedReviewBusy || savedBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setStatus(t('reviewNoPostOpen'), false);
+          return;
+        }
+        const postInfo = extractPostInfoFromArticle(dialog);
+        const sc = postInfo?.shortcode || '';
+        const cat = postInfo?.category === 'reel' ? 'reel' : 'post';
+        if (!sc) {
+          setStatus(t('reviewNoPostOpen'), false);
+          return;
+        }
+
+        savedReviewBusy = true;
+        setAcornBusy(true);
+        renderReviewBanner();
+        setStatus(t('reviewStashing'), false);
+
+        try {
+          const mediaId = shortcodeToMediaId(sc);
+          const items = mediaId ? await fetchMediaInfoById(mediaId, cat) : [];
+          if (!items || items.length === 0) {
+            setStatus(t('reviewStashFailed'), false);
+            return;
+          }
+
+          const shouldUnsave = Boolean(unsaveCheck.checked);
+          const skipCol = Boolean(skipCollectionCheck.checked);
+          const effectiveMode = activeConfig.downloadMode || 'browser';
+          const parentId = String(items[0]?.parentMediaId || mediaId || sc);
+          const itemInCollection = items.some((it) => Boolean(it?.inCollection));
+          const savedTarget = parseSavedPageUrl(window.location.href);
+
+          const dlRes = reviewDirectTarget
+            ? await writeDirectTargetItems(reviewDirectTarget, items, 'saved')
+            : await new Promise((resolve) => {
+                chrome.runtime.sendMessage(
+                  {
+                    type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                    items,
+                    options: {
+                      verifyCompletion: shouldUnsave,
+                      source: 'saved',
+                      downloadMode: effectiveMode === 'zip_bundle' ? 'zip_bundle' : 'browser',
+                      forceZip: effectiveMode === 'zip_bundle',
+                    },
+                  },
+                  (response) => {
+                    if (chrome.runtime.lastError) {
+                      resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    } else {
+                      resolve(response);
+                    }
+                  }
+                );
+              });
+
+          const filesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
+          const completedIds = Array.isArray(dlRes?.completedParentIds) ? dlRes.completedParentIds : [];
+          const postCompleted = Boolean(
+            dlRes?.ok && (completedIds.includes(parentId) || (!shouldUnsave && filesOk >= items.length))
+          );
+
+          if (!postCompleted) {
+            setStatus(t('reviewStashFailed'), false);
+            return;
+          }
+
+          reviewStats.stashed++;
+          const normKey = normalizeShortcodeKey(sc);
+          if (normKey) {
+            downloadedShortcodes.add(normKey);
+            if (typeof refreshAllPostButtons === 'function') refreshAllPostButtons();
+          }
+
+          let keptCollectionNow = false;
+          if (shouldUnsave) {
+            setStatus(t('reviewUnsaving'), false);
+            const curDialog = findActivePostDialog() || dialog;
+            const unsaveRes = await unsaveActivePostModalInPlace(curDialog, {
+              shortcode: sc,
+              inCollection: itemInCollection || Boolean(savedTarget?.collectionId),
+              skipCollectionUnsave: skipCol,
+            });
+            if (unsaveRes.ok) {
+              reviewStats.unsaved++;
+              try {
+                chrome.runtime.sendMessage({
+                  type: 'RUSTY_SQUIRREL_RECORD_UNSAVE',
+                  parentMediaId: parentId,
+                  shortcode: sc,
+                });
+              } catch {
+                // Ignore
+              }
+            } else if (unsaveRes.skippedCollection) {
+              keptCollectionNow = true;
+              reviewStats.keptCollection++;
+            } else {
+              renderReviewBanner();
+              setStatus(t('reviewUnsaveFailed'), false);
+              return;
+            }
+          }
+
+          renderReviewBanner();
+          setStatus(keptCollectionNow ? t('reviewKeptCollection') : t('reviewAdvancing'), false);
+          const activeDlgAfter = findActivePostDialog() || dialog;
+          const adv = await advanceToNextPostModal(activeDlgAfter, sc);
+          if (!adv.moved && adv.reason === 'last_post') {
+            setStatus(t('reviewLastPost'), false);
+          } else {
+            setStatus(shouldUnsave ? t('reviewReady') : t('reviewReadyNoUnsave'), false);
+          }
+        } catch (err) {
+          setStatus(t('errorOccurred', { error: err?.message || t('failed') }), false);
+        } finally {
+          savedReviewBusy = false;
+          setAcornBusy(false);
+          if (savedReviewModeActive) renderReviewBanner();
+        }
+      };
+
+      const handleReviewKeyN = async () => {
+        if (!savedReviewModeActive || savedReviewBusy || savedBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setStatus(t('reviewNoPostOpen'), false);
+          return;
+        }
+        const postInfo = extractPostInfoFromArticle(dialog);
+        const sc = postInfo?.shortcode || '';
+
+        savedReviewBusy = true;
+        renderReviewBanner();
+        setStatus(t('reviewSkippedPost'), false);
+        try {
+          reviewStats.skipped++;
+          renderReviewBanner();
+          const adv = await advanceToNextPostModal(dialog, sc);
+          if (!adv.moved && adv.reason === 'last_post') {
+            setStatus(t('reviewLastPost'), false);
+          } else {
+            setStatus(unsaveCheck.checked ? t('reviewReady') : t('reviewReadyNoUnsave'), false);
+          }
+        } finally {
+          savedReviewBusy = false;
+          if (savedReviewModeActive) renderReviewBanner();
+        }
+      };
+
+      const onReviewKeyDown = (e) => {
+        const targetEl = e.target;
+        const tag = String(targetEl?.tagName || '').toUpperCase();
+        const isEditableTarget = Boolean(
+          tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            targetEl?.isContentEditable ||
+            targetEl?.closest?.('[contenteditable="true"]')
+        );
+        const action = classifySavedReviewKeyEvent({
+          key: e.key,
+          hasModifier: Boolean(e.ctrlKey || e.metaKey || e.altKey),
+          isRepeat: Boolean(e.repeat),
+          isEditableTarget,
+          reviewActive: savedReviewModeActive,
+          busy: savedReviewBusy,
+          batchRunning: savedBatchRunning,
+          hasOpenPostDialog: Boolean(findActivePostDialog()),
+        });
+        if (action === 'ignore') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (action === 'exit') {
+          exitReviewMode(true);
+        } else if (action === 'stash_unsave_next') {
+          void handleReviewKeyY();
+        } else if (action === 'skip_next') {
+          void handleReviewKeyN();
+        }
+      };
+
+      const exitReviewMode = (announce = true) => {
+        const wasActive = savedReviewModeActive;
+        savedReviewModeActive = false;
+        savedReviewBusy = false;
+        reviewDirectTarget = null;
+        window.removeEventListener('keydown', onReviewKeyDown, true);
+        if (savedReviewCleanupFn === cleanupReviewSession) {
+          savedReviewCleanupFn = null;
+        }
+        reviewBanner.style.display = 'none';
+        const rSpan = reviewBtn.querySelector('span');
+        if (rSpan) rSpan.textContent = t('reviewBtn');
+        reviewBtn.style.background = 'rgba(255,255,255,0.12)';
+        reviewBtn.style.borderColor = 'rgba(255,255,255,0.18)';
+        reviewBtn.style.color = '#f8fafc';
+        setAcornBusy(false);
+        if (wasActive && announce) {
+          setStatus(
+            t('reviewExited', {
+              stashed: reviewStats.stashed,
+              unsaved: reviewStats.unsaved,
+              skipped: reviewStats.skipped,
+            }),
+            false
+          );
+        }
+      };
+
+      const cleanupReviewSession = () => exitReviewMode(false);
+
+      const enterReviewMode = async () => {
+        if (savedBatchRunning) return;
+        const effectiveMode = activeConfig.downloadMode || 'browser';
+        reviewDirectTarget = null;
+        if (effectiveMode === 'direct_folder') {
+          const pick = await acquireDirectTarget(false);
+          if (pick.ok) {
+            reviewDirectTarget = pick;
+            if (folderBtn) folderBtn.textContent = \`📁 \${pick.folderName}\`;
+          } else {
+            setStatus(describeDirectFolderFailure(pick), false);
+            return;
+          }
+        }
+
+        reviewStats = { stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 };
+        savedReviewModeActive = true;
+        savedReviewBusy = false;
+        savedReviewCleanupFn = cleanupReviewSession;
+        window.addEventListener('keydown', onReviewKeyDown, true);
+
+        const rSpan = reviewBtn.querySelector('span');
+        if (rSpan) rSpan.textContent = t('reviewStopBtn');
+        reviewBtn.style.background = 'rgba(225,48,108,0.28)';
+        reviewBtn.style.borderColor = 'rgba(244,114,182,0.55)';
+        reviewBtn.style.color = '#fbcfe8';
+        reviewBanner.style.display = 'flex';
+        renderReviewBanner();
+
+        if (!findActivePostDialog()) {
+          const firstPostLink = Array.from(
+            document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"], a[href*="/p/"], a[href*="/reel/"]')
+          ).find((a) => {
+            if (a.closest(\`#\${DOCK_ID}\`)) return false;
+            const r = a.getBoundingClientRect();
+            return r.width >= 60 && r.height >= 60;
+          });
+          if (firstPostLink) {
+            setStatus(t('reviewOpeningFirst'), false);
+            triggerSingleReactClick(firstPostLink);
+            const openDeadline = Date.now() + 3500;
+            while (Date.now() < openDeadline && savedReviewModeActive) {
+              if (findActivePostDialog()) break;
+              await sleep(120);
+            }
+          }
+        }
+
+        if (!savedReviewModeActive) return;
+        if (findActivePostDialog()) {
+          setStatus(unsaveCheck.checked ? t('reviewReady') : t('reviewReadyNoUnsave'), false);
+        } else {
+          setStatus(t('reviewNoPostOpen'), false);
+        }
+      };
+
+      reviewBtn.addEventListener('click', () => {
+        if (savedReviewModeActive) {
+          exitReviewMode(true);
+        } else {
+          void enterReviewMode();
+        }
+      });
+      reviewKeyYBtn.addEventListener('click', () => void handleReviewKeyY());
+      reviewKeyNBtn.addEventListener('click', () => void handleReviewKeyN());
+
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
         addDiagLog('USER', 'Stop requested by user');
@@ -5646,8 +6373,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
 
       startBtn.addEventListener('click', async () => {
+        if (savedReviewModeActive) exitReviewMode(false);
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
         const shouldUnsave = Boolean(unsaveCheck.checked);
+        const skipCollectionUnsave = Boolean(skipCollectionCheck.checked);
         const skipVideoOnly = Boolean(skipVideoCheck.checked);
         const effectiveMode = activeConfig.downloadMode || 'browser';
         const span = startBtn.querySelector('span');
@@ -5675,11 +6404,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         clearDiagLogs();
         setSummary(null);
         startBtn.disabled = true;
+        reviewBtn.disabled = true;
         stopBtn.style.display = 'inline-flex';
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.7.3 mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v1.8.0 mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipCollectionUnsave=\${skipCollectionUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -5725,6 +6455,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             let totalPostsSaved = 0;
             let totalUnsaved = 0;
             let totalEligibleUnsave = 0;
+            let totalSkippedCollection = 0;
             let lastErrorStatus = 0;
             let hitRateLimit = false;
             const failedDownloads = [];
@@ -5811,6 +6542,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     fullMediaId: group.fullMediaId,
                     shortcode: group.shortcode,
                     collectionId: savedTarget?.collectionId || null,
+                    inCollection: Boolean(group.inCollection || savedTarget?.collectionId),
+                    skipCollectionUnsave,
                   });
                   if (unsaveRes.ok) {
                     totalUnsaved++;
@@ -5827,6 +6560,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     } catch {
                       // Ignore
                     }
+                  } else if (unsaveRes.skippedCollection) {
+                    totalEligibleUnsave = Math.max(0, totalEligibleUnsave - 1);
+                    totalSkippedCollection++;
+                    addDiagLog(
+                      'UNSAVE',
+                      \`Post \${idx + 1}/\${targetPosts} SKIPPED sc=\${group.shortcode} (in collection — kept saved)\`
+                    );
                   } else {
                     if (unsaveRes.lastStatus) lastErrorStatus = unsaveRes.lastStatus;
                     failedUnsaves.push({
@@ -5955,6 +6695,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                       fullMediaId: group.fullMediaId,
                       shortcode: group.shortcode,
                       collectionId: savedTarget?.collectionId || null,
+                      inCollection: Boolean(group.inCollection || savedTarget?.collectionId),
+                      skipCollectionUnsave,
                     });
                     if (unsaveRes.ok) {
                       totalUnsaved++;
@@ -5971,6 +6713,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                       } catch {
                         // Ignore
                       }
+                    } else if (unsaveRes.skippedCollection) {
+                      totalEligibleUnsave = Math.max(0, totalEligibleUnsave - 1);
+                      totalSkippedCollection++;
+                      addDiagLog(
+                        'UNSAVE',
+                        \`Post \${idx + 1}/\${targetPosts} SKIPPED sc=\${group.shortcode} (in collection — kept saved)\`
+                      );
                     } else {
                       if (unsaveRes.lastStatus) lastErrorStatus = unsaveRes.lastStatus;
                       failedUnsaves.push({
@@ -6015,12 +6764,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               doneFiles: totalFilesSaved,
               autoUnsave: shouldUnsave,
               unsavedPosts: totalUnsaved,
-              eligibleUnsavePosts: totalEligibleUnsave || targetPosts,
+              eligibleUnsavePosts: totalEligibleUnsave,
               stopped: stopScrollRequested,
               failedDownloads,
               failedUnsaves,
             });
 
+            const keptCollectionSuffix =
+              totalSkippedCollection > 0
+                ? t('keptCollectionSuffix', { kept: totalSkippedCollection })
+                : '';
             const failedDlSuffix =
               failedDownloads.length > 0
                 ? t('failedDownloadSuffix', { failed: failedDownloads.length })
@@ -6032,8 +6785,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                   t('savedRateLimited', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || targetPosts,
-                  }) + skippedSuffix + failedDlSuffix
+                    total: totalEligibleUnsave,
+                  }) +
+                    keptCollectionSuffix +
+                    skippedSuffix +
+                    failedDlSuffix
                 );
               } else if (totalUnsaved < totalEligibleUnsave) {
                 setStatus(
@@ -6042,7 +6798,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     unsaved: totalUnsaved,
                     total: totalEligibleUnsave,
                     status: lastErrorStatus || 'DOM',
-                  }) + skippedSuffix + failedDlSuffix
+                  }) +
+                    keptCollectionSuffix +
+                    skippedSuffix +
+                    failedDlSuffix
                 );
               } else if (directTarget) {
                 setStatus(
@@ -6050,24 +6809,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     count: totalFilesSaved,
                     folder: directTarget.folderName,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || targetPosts,
-                  }) + skippedSuffix + failedDlSuffix
+                    total: totalEligibleUnsave,
+                  }) +
+                    keptCollectionSuffix +
+                    skippedSuffix +
+                    failedDlSuffix
                 );
               } else if (effectiveMode === 'zip_bundle') {
                 setStatus(
                   t('zipSavedAndUnsaved', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || targetPosts,
-                  }) + skippedSuffix + failedDlSuffix
+                    total: totalEligibleUnsave,
+                  }) +
+                    keptCollectionSuffix +
+                    skippedSuffix +
+                    failedDlSuffix
                 );
               } else {
                 setStatus(
                   t('savedAndUnsaved', {
                     count: totalFilesSaved,
                     unsaved: totalUnsaved,
-                    total: totalEligibleUnsave || targetPosts,
-                  }) + skippedSuffix + failedDlSuffix
+                    total: totalEligibleUnsave,
+                  }) +
+                    keptCollectionSuffix +
+                    skippedSuffix +
+                    failedDlSuffix
                 );
               }
             } else if (directTarget) {
@@ -6092,17 +6860,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           updateSavedFileProgress(null);
           persistDiagLogs(true);
           startBtn.disabled = false;
+          reviewBtn.disabled = false;
           stopBtn.style.display = 'none';
           if (span) span.textContent = t('downloadSaved');
         }
       });
 
       actionCluster.appendChild(startBtn);
+      actionCluster.appendChild(reviewBtn);
       actionCluster.appendChild(stopBtn);
       optionsDrawer.appendChild(limitLabel);
       optionsDrawer.appendChild(unsaveLabel);
+      optionsDrawer.appendChild(skipCollectionLabel);
       optionsDrawer.appendChild(skipVideoLabel);
       if (folderBtn) optionsDrawer.appendChild(folderBtn);
+      expandedWrap.appendChild(reviewBanner);
       expandedWrap.appendChild(summaryBar);
       expandedWrap.appendChild(fileProgressWrap);
       expandedWrap.appendChild(statusRow);
@@ -6410,7 +7182,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.7.3 scope=profile(@\${profileUser}) mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
+          \`v1.8.0 scope=profile(@\${profileUser}) mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
         );
         setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
 
@@ -7972,6 +8744,13 @@ themeToggle.addEventListener('click', async () => {
             </label>
             <label class="toggle-row">
               <span>
+                <strong data-i18n="skipCollectionTitle">Pertahankan item di Collection (jangan di-unsave)</strong>
+                <small data-i18n="skipCollectionDesc">Tetap mengunduh item yang masuk Collection, tapi membatalkan dialog konfirmasi 2 klik sehingga tidak ter-unsave</small>
+              </span>
+              <input id="skipCollectionUnsave" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
                 <strong data-i18n="skipVideoTitle">Lewati postingan video murni secara default</strong>
                 <small data-i18n="skipVideoDesc">Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave</small>
               </span>
@@ -8731,6 +9510,8 @@ const OPTIONS_I18N = {
     savedLimitLabel: 'Batas jumlah post Hoard default (0 = semua)',
     autoUnsaveTitle: 'Aktifkan unsave otomatis di halaman Saved',
     autoUnsaveDesc: 'Aktif secara default di /saved/ — hanya meng-unsave setelah semua slide selesai diunduh',
+    skipCollectionTitle: 'Pertahankan item di Collection (jangan di-unsave)',
+    skipCollectionDesc: 'Tetap mengunduh item yang masuk Collection, tapi membatalkan dialog konfirmasi 2 klik sehingga tidak ter-unsave',
     skipVideoTitle: 'Lewati postingan video murni secara default',
     skipVideoDesc: 'Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave',
     resetBtn: 'Reset Default',
@@ -8828,6 +9609,8 @@ const OPTIONS_I18N = {
     savedLimitLabel: 'Default Hoard post limit (0 = all)',
     autoUnsaveTitle: 'Enable auto-unsave on Saved pages by default',
     autoUnsaveDesc: 'Enabled by default on /saved/ — only unsaves a post after every slide finishes downloading',
+    skipCollectionTitle: 'Keep Collection items saved (do not unsave)',
+    skipCollectionDesc: 'Still downloads posts inside an Instagram Collection, but cancels the 2-click confirmation modal so they remain saved',
     skipVideoTitle: 'Skip video-only posts by default',
     skipVideoDesc: 'Skips Reels & pure-video posts — mixed photo + video carousels are still downloaded in full and skipped posts are never auto-unsaved',
     resetBtn: 'Reset Defaults',
@@ -8894,6 +9677,7 @@ const alwaysSelectHighestHdInput = document.getElementById('alwaysSelectHighestH
 const defaultDarkModeInput = document.getElementById('defaultDarkMode');
 const defaultSavedLimitInput = document.getElementById('defaultSavedLimit');
 const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
+const skipCollectionUnsaveInput = document.getElementById('skipCollectionUnsave');
 const skipVideoOnlyPostsInput = document.getElementById('skipVideoOnlyPosts');
 const pathPreview = document.getElementById('pathPreview');
 const saveStatus = document.getElementById('saveStatus');
@@ -8956,6 +9740,7 @@ function readFormConfig() {
     conflictAction: conflictActionSelect.value || 'uniquify',
     alwaysSelectHighestHd: Boolean(alwaysSelectHighestHdInput.checked),
     skipVideoOnlyPosts: Boolean(skipVideoOnlyPostsInput?.checked),
+    skipCollectionUnsave: Boolean(skipCollectionUnsaveInput?.checked),
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
     defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 30,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
@@ -8979,6 +9764,7 @@ function applyConfigToForm(cfg) {
   conflictActionSelect.value = cfg.conflictAction || 'uniquify';
   alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
   if (skipVideoOnlyPostsInput) skipVideoOnlyPostsInput.checked = Boolean(cfg.skipVideoOnlyPosts);
+  if (skipCollectionUnsaveInput) skipCollectionUnsaveInput.checked = Boolean(cfg.skipCollectionUnsave);
   defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
   defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 30);
   defaultAutoUnsaveInput.checked = cfg.defaultAutoUnsave !== false;
@@ -10209,16 +10995,17 @@ init().then(() => loadLocalRecords());
 `;
 
   const readmeMd = isEn
-    ? `# Rusty Squirrel v1.7.3 — Stash & Hoard Instagram Media Locally for Chrome & Brave
+    ? `# Rusty Squirrel v1.8.0 — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
 ## Stash vs Hoard
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
 - **Hoard** (bulk archive): Collect many posts at once from Profiles, Saved Posts, or all Story/Highlight slides (default limit: **30** posts, \`0\` = all).
+- **Controlled Cleanup (Review Mode on Saved)**: Click **Review** on the \`Rusty · Saved\` dock, then press **Y** (Stash + Auto-unsave + Next post), **N** (Skip -> Next post), or **Esc** to exit.
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Verified Features
-- **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
-- **Smart Operational Defaults**: Bulk **Hoard** defaults to **30** posts, and **Auto-unsave** is enabled by default exclusively on Saved pages (\`/saved/\`) after verified completion.
+- **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Keep collections, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
+- **Smart Operational Defaults & Collection Guard**: Bulk **Hoard** defaults to **30** posts, **Auto-unsave** is enabled by default on \`/saved/\` after verified completion, and enabling **Keep collections** downloads items inside an Instagram Collection while safely cancelling the 2-click unsave modal so they stay saved.
 - **Optional Download Modes to Bypass Save As Dialogs**: Keeps standard Chrome/Brave downloads as default, with two optional modes in **Settings**:
   - **Direct Folder Write**: Uses the File System Access API to write files directly into a user-chosen folder with zero browser Save As popups.
   - **Single .zip Bundle**: Combines multi-slide or Hoard batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
@@ -10246,16 +11033,17 @@ chmod +x build-wasm.sh
 ./build-wasm.sh
 \`\`\`
 `
-    : `# Rusty Squirrel v1.7.3 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
+    : `# Rusty Squirrel v1.8.0 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
 
 ## Kamus si Rusty: Stash vs Hoard
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
 - **Hoard** (*mengumpulkan / mengoleksi* — massal): Mengunduh banyak konten sekaligus dari Profil, Saved, atau seluruh slide Story/Highlight (batas default **30** post, \`0\` = semua).
+- **Mode Pilah Terkontrol (Saved)**: Klik **Pilah** di dock \`Rusty · Saved\`, lalu tekan **Y** (Stash + Unsave otomatis + Next post), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
 - **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
 
 ## Fitur Terverifikasi
-- **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
-- **Default Cerdas Siap Pakai**: Batas default **Hoard** diatur ke **30** post, dan **Unsave otomatis** aktif secara bawaan khusus di halaman Tersimpan (\`/saved/\`) setelah seluruh slide benar-benar selesai terunduh.
+- **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Pertahankan koleksi, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
+- **Default Cerdas & Pelindung Collection**: Batas default **Hoard** diatur ke **30** post, **Unsave otomatis** aktif secara bawaan di \`/saved/\` setelah seluruh slide selesai terunduh, dan opsi **Pertahankan koleksi** tetap mengunduh item di dalam Collection tanpa meng-unsave (membatalkan dialog konfirmasi 2 klik).
 - **Mode Unduhan Opsional untuk Melewati Dialog Save As**: Mempertahankan unduhan standar Chrome/Brave sebagai bawaan, ditambah dua mode opsional di halaman **Pengaturan**:
   - **Tulis Langsung ke Folder**: Memakai File System Access API untuk menulis file langsung ke folder pilihan Anda tanpa dialog Save As sama sekali.
   - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Hoard ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.

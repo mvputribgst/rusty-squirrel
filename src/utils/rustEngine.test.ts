@@ -12,11 +12,13 @@ import {
   buildZipBundleFilename,
   calculateSelectionStats,
   clampDockCoordinates,
+  classifySavedReviewKeyEvent,
   computeDownloadStats,
   computeFileProgressPercent,
   computeFloatingDockPlacement,
   computePostButtonVisualState,
   decideSavedTileScrollAction,
+  decideUnsaveConfirmAction,
   enqueuePostDownloadJob,
   extractHighlightIdFromUrl,
   extractProfileTargetFromUrl,
@@ -31,6 +33,7 @@ import {
   formatSavedBatchSummary,
   getDockCapabilityFlags,
   groupMediaItemsByParentPost,
+  hasSavedCollectionMembership,
   isProtectedDiagLogLine,
   isUnsaveApiResponseOk,
   isVideoOnlyPostGroup,
@@ -38,6 +41,7 @@ import {
   normalizeRelativeFolderParts,
   normalizeShortcodeKey,
   partitionVideoOnlyPostGroups,
+  pickModalNextPostButtonIndex,
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
@@ -1352,10 +1356,112 @@ test('resolveDirectFolderDisplayState computes visibility and ready/reconfirm/un
   );
 });
 
-test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved modal Stash support, clean Settings layout, Stash/Hoard persona, and valid JS', () => {
+test('decideUnsaveConfirmAction confirms normally and cancels 2-click collection prompt when skipCollectionUnsave is ON', () => {
+  assert.deepEqual(decideUnsaveConfirmAction(['Remove from collection', 'Cancel'], false), {
+    action: 'confirm',
+    buttonIndex: 0,
+  });
+  assert.deepEqual(decideUnsaveConfirmAction(['Remove from collection', 'Cancel'], true), {
+    action: 'cancel_keep_saved',
+    buttonIndex: 1,
+  });
+  assert.deepEqual(decideUnsaveConfirmAction(['Hapus dari koleksi', 'Batal'], true), {
+    action: 'cancel_keep_saved',
+    buttonIndex: 1,
+  });
+  // If a dialog has confirm but no Cancel button text, still returns cancel_keep_saved (-1) so Escape fallback triggers
+  assert.deepEqual(decideUnsaveConfirmAction(['Remove'], true), {
+    action: 'cancel_keep_saved',
+    buttonIndex: -1,
+  });
+  assert.deepEqual(decideUnsaveConfirmAction(['OK', 'Details'], false), {
+    action: 'none',
+    buttonIndex: -1,
+  });
+});
+
+test('hasSavedCollectionMembership detects collection items from API metadata or active collection URL', () => {
+  assert.equal(hasSavedCollectionMembership(['180123456789'], null), true);
+  assert.equal(hasSavedCollectionMembership([], '180123456789'), true);
+  assert.equal(hasSavedCollectionMembership([], null), false);
+  assert.equal(hasSavedCollectionMembership(undefined, null), false);
+});
+
+test('classifySavedReviewKeyEvent handles Y, N, Escape and ignores unsafe/busy/editable contexts', () => {
+  const base = {
+    key: 'y',
+    hasModifier: false,
+    isRepeat: false,
+    isEditableTarget: false,
+    reviewActive: true,
+    busy: false,
+    batchRunning: false,
+    hasOpenPostDialog: true,
+  };
+  assert.equal(classifySavedReviewKeyEvent(base), 'stash_unsave_next');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'Y' }), 'stash_unsave_next');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'n' }), 'skip_next');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'N' }), 'skip_next');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'Escape' }), 'exit');
+  // Escape still exits even when modal is closed or busy
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'Escape', hasOpenPostDialog: false, busy: true }), 'exit');
+  // Guardrails: ignore modifiers, repeats, inputs, closed modal, busy, batchRunning, inactive
+  assert.equal(classifySavedReviewKeyEvent({ ...base, hasModifier: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, isRepeat: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, isEditableTarget: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, busy: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, batchRunning: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, hasOpenPostDialog: false }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reviewActive: false }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'a' }), 'ignore');
+});
+
+test('pickModalNextPostButtonIndex selects outer modal Next Post button and ignores Carousel Next Slide & Previous', () => {
+  const dialogRect = { left: 220, right: 1220, top: 60, bottom: 840, width: 1000, height: 780 };
+  const viewportWidth = 1440;
+  // Carousel slide "Next" inside media frame (x=760) vs outer modal Next Post button (x=1390)
+  assert.equal(
+    pickModalNextPostButtonIndex(
+      [
+        { label: 'Go back', centerX: 50, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+        { label: 'Next', centerX: 760, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+        { label: 'Berikutnya', centerX: 1390, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+      ],
+      dialogRect,
+      viewportWidth
+    ),
+    2
+  );
+  // Last post: only Carousel Next Slide exists -> must return -1 (do NOT click carousel arrow as next post!)
+  assert.equal(
+    pickModalNextPostButtonIndex(
+      [{ label: 'Next', centerX: 760, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true }],
+      dialogRect,
+      viewportWidth
+    ),
+    -1
+  );
+});
+
+test('shouldPreserveFloatingDock keeps Saved dock alive while Controlled Cleanup Mode is active', () => {
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'saved',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: false,
+      savedReviewModeActive: true,
+      hasOpenPostDialog: false,
+      pathname: '/p/DD9xK2pL8mQ/',
+    }),
+    true
+  );
+});
+
+test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Collections guard, Direct Folder picker, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.7.3');
+  assert.equal(manifest.version, '1.8.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1390,6 +1496,7 @@ test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved m
   assert.ok(optionsHtml.includes('id="directFolderBadge"'));
   assert.ok(optionsHtml.includes('id="directFolderPathText"'));
   assert.ok(optionsHtml.includes('id="directFolderNotice"'));
+  assert.ok(optionsHtml.includes('id="skipCollectionUnsave"'));
   assert.ok(optionsHtml.includes('id="skipVideoOnlyPosts"'));
   assert.ok(!optionsHtml.includes('inline-toggle'), 'Settings HTML must not use ragged side-by-side inline-toggle layout');
   assert.ok(!optionsHtml.includes('class="toggle-list"'), 'Settings HTML must use consistent toggle-grid layout');
@@ -1413,8 +1520,10 @@ test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved m
   assert.ok(optionsJs.includes('"language": "en"'));
   assert.ok(optionsJs.includes('"downloadMode": "browser"'));
   assert.ok(optionsJs.includes('"skipVideoOnlyPosts": false'));
+  assert.ok(optionsJs.includes('"skipCollectionUnsave": false'));
   assert.ok(optionsJs.includes('brandGlossary'));
   assert.ok(optionsJs.includes('rusty.acorns'));
+  assert.ok(optionsJs.includes('skipCollectionUnsaveInput'));
   assert.ok(optionsJs.includes('skipVideoOnlyPostsInput'));
   assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('directFolderNotice'));
@@ -1567,6 +1676,19 @@ test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved m
   assert.ok(contentJs.includes('findActivePostDialog'));
   assert.ok(contentJs.includes('summaryWithUnsave'));
   assert.ok(contentJs.includes('copyLog'));
+  // v1.8.0 Controlled Cleanup Mode (Y/N/Esc) + Keep Collection items guard
+  assert.ok(contentJs.includes('skipCollectionUnsave'));
+  assert.ok(contentJs.includes('decideUnsaveConfirmAction'));
+  assert.ok(contentJs.includes('dismissUnsaveConfirmDialog'));
+  assert.ok(contentJs.includes('hasSavedCollectionMembership'));
+  assert.ok(contentJs.includes('unsaveActivePostModalInPlace'));
+  assert.ok(contentJs.includes('classifySavedReviewKeyEvent'));
+  assert.ok(contentJs.includes('pickModalNextPostButtonIndex'));
+  assert.ok(contentJs.includes('findModalNextPostButton'));
+  assert.ok(contentJs.includes('advanceToNextPostModal'));
+  assert.ok(contentJs.includes('savedReviewModeActive'));
+  assert.ok(contentJs.includes("reviewBanner.dataset.rustyReviewBanner = '1'"));
+  assert.ok(contentJs.includes('keptCollectionSuffix'));
 
   for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
@@ -1575,16 +1697,18 @@ test('extension generator v1.7.3 emits Direct Folder picker in Settings, Saved m
     );
   }
 
-  // Also validate generated JS when initialized with direct_folder & skipVideoOnlyPosts defaults
+  // Also validate generated JS when initialized with direct_folder, skipVideoOnlyPosts & skipCollectionUnsave defaults
   const directIdFiles = generateExtensionFiles({
     ...DEFAULT_FOLDER_SETTINGS,
     language: 'id',
     downloadMode: 'direct_folder',
     skipVideoOnlyPosts: true,
+    skipCollectionUnsave: true,
   });
   const directOptionsJs = directIdFiles.find((f) => f.path === 'options.js')!.content;
   assert.ok(directOptionsJs.includes('"downloadMode": "direct_folder"'));
   assert.ok(directOptionsJs.includes('"skipVideoOnlyPosts": true'));
+  assert.ok(directOptionsJs.includes('"skipCollectionUnsave": true'));
   for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
       () => new vm.Script(jsFile.content, { filename: `direct/${jsFile.path}` }),
