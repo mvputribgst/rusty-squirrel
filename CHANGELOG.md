@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to **Rusty Squirrel** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+> Note: Chrome Manifest V3 allows 1–4 numeric dot-separated segments (`0–65535`). Automated CI builds append the build run number as Chrome's 4th segment (`MAJOR.MINOR.PATCH.<build>`) so Chrome and Brave always recognize new builds as an upgrade over the base SemVer release.
+
+## [Unreleased]
+
+## [1.8.1] - 2026-12-15
+
+### Added
+- **Single-source Semantic Versioning & automatic CI bumping**: Centralized the base SemVer version in `package.json` (`src/utils/extensionVersion.ts`), added `npm run version:bump` (`patch` / `minor` / `major`), and configured GitHub Actions to auto-increment Chrome's 4th Manifest V3 version segment on every release build.
+- **Synced Duplicate Scanner main folder**: Automatically syncs the Duplicate Scanner in extension Settings with your selected Main Direct Folder for instant 1-click scanning (`Scan "<Folder>"`), plus an optional **Other Folder…** action that scans elsewhere without overwriting the main folder.
+- **Duplicate Scanner search & pagination**: Added live filtering by filename, account, folder, or SHA-256 prefix, plus 30-group pagination (`Show 30 more` / `Show all`) for smooth scrolling across hundreds of duplicate groups.
+- **Repository documentation**: Added a full English `README.md` and adopted Keep a Changelog (`CHANGELOG.md`).
+
+### Changed
+- Simplified the Chrome/Brave extension manifest name (`name`, `short_name`, and `action.default_title`) to **Rusty Squirrel** with a concise English description so it no longer truncates in the browser address bar or extensions page.
+- Upgraded Duplicate Scanner result cards with larger 54×54 thumbnails, `IMG`/`VID` fallbacks, bold filenames, color-coded status badges (`Keep`, `Duplicate`, `Will delete`), folder paths, and reclaimable size totals.
+
+### Fixed
+- Fixed Duplicate Scanner cards collapsing into unreadable 2px lines when scanning hundreds of duplicate groups by switching `.dup-list` from shrinking Flexbox to CSS Grid with `flex-shrink: 0` on cards.
+- Fixed the Duplicate Scanner delete confirmation banner staying visible when `0` files were selected by raising `.hidden` specificity (`!important`) and hiding the banner whenever selection is empty.
+
+## [1.8.0] - 2026-12-14
+
+### Added
+- **Controlled Cleanup Mode (`Review`) on Saved pages**: Keyboard-driven triage on `/saved/` modals—press **`Y`** to Stash, Auto-unsave (if enabled), and advance to the next post; **`N`** to skip to the next post; or **`Esc`** to exit cleanly.
+- **Keep Collection items saved (`skipCollectionUnsave`)**: Downloads posts belonging to Instagram Collections while automatically cancelling the 2-click collection unsave confirmation modal so curated collections remain intact.
+- **Main Direct Folder picker in Settings**: Select, view status, or reset your Direct Folder directly from the extension Settings page with automatic sync to all Instagram docks.
+
+### Fixed
+- Restored the inline **Stash** button inside post modals opened from Saved pages.
+- Fixed layout spacing and alignment inside the Hoard & Saved Posts Settings card.
+
+## [1.7.0] - 2026-12-12
+
+### Added
+- **Unified compact 4-mode floating docks**: Consistent single-row Liquid Glass docks for `Saved`, `Profile`, `Story`, and `Reels` with embedded Rusty logo, collapsible **Advanced Options** drawer, and one-click collapse to a mini **Acorn** icon.
+- **Live per-file download progress**: Real-time file counter, filename, transferred MB, and percentage bar inside floating docks.
+- **Priority-preserving diagnostic log buffer**: Expanded local diagnostic log retention to 1,500 lines while protecting `[SCAN]`, `[ERR]`, `[SUMMARY]`, and `[FAIL]` entries from eviction during large batches, with actionable per-post failure URLs.
+
+### Changed
+- Anchored the **Saved** floating dock to **top-center** by default on desktop viewports.
+- Simplified inline and dock action labels to clean single-word **Stash** and **Hoard** verbs (with natural Indonesian equivalents *memungut* and *mengumpulkan*) without redundant "HD" suffixes.
+
+## [1.6.0] - 2026-12-10
+
+### Added
+- **Verified Local Duplicate Scanner**: 100% local multi-stage duplicate detection in extension Settings using SHA-256 + byte-for-byte comparison for exact copies and perceptual `dHash` + 32×32 RGB pixel verification (including video frames) for different-resolution duplicates.
+- **Optional Download Modes**: Added **Direct Folder Write** (File System Access API, zero *Save As* dialogs) and **Single `.zip` Bundle** (auto-splitting ~40 MB batches) alongside Standard Browser downloads.
+- **Skip Video-Only Posts**: Optional filter that skips Reels and pure-video posts while keeping mixed photo + video carousels intact.
+- **Sequential FIFO Stash queue & persistent `✓ Stashed` badges**: Rate-limit-safe queue with mini status bar and persistent downloaded markers across scrolling and reloads.
+- **Bilingual English & Bahasa Indonesia UI** with Dark and Light themes across Popup, Settings, and all floating docks.

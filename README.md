@@ -101,7 +101,7 @@ Alternatively, **Standard Browser** and **Single `.zip` Bundle** modes work out 
 | `npm run dev` | Start the companion web studio & extension packager at `http://localhost:3000` |
 | `npm run build` | Build the companion web app to `dist/` |
 | `npm run build:extension` | Generate unpacked MV3 extension files and `.zip` packages in `release-dist/` |
-| `npm run version:bump` | Bump the base SemVer version in `package.json` (`patch` by default, or pass `minor` / `major`) |
+| `npm run version:bump` | Bump the Semantic Version in `package.json` (`patch`, `minor`, or `major`) and promote `## [Unreleased]` in `CHANGELOG.md` |
 | `npm test` | Run the Node.js unit test suite (`src/utils/rustEngine.test.ts`) |
 | `npm run lint` | Run TypeScript type-checking (`tsc --noEmit`) |
 | `npm run clean` | Remove `dist/` and `release-dist/` build artifacts |
@@ -133,6 +133,7 @@ npx tsx --test src/utils/duplicateScanner.test.ts
 │       ├── pngGenerator.ts       # Programmatic binary PNG icon generator (16px, 48px, 128px)
 │       ├── rustEngine.test.ts    # Unit & generated-script syntax regression tests
 │       └── duplicateScanner.test.ts
+├── CHANGELOG.md                 # Release history (Keep a Changelog 1.1.0 + SemVer 2.0.0)
 ├── index.html
 ├── package.json
 └── vite.config.ts
@@ -155,8 +156,10 @@ No external domains are contacted, and no cookies, tokens, or downloaded media e
 
 ## Automated Releases & Versioning
 
-- **Single source of truth**: The base SemVer version lives in `package.json` (`src/utils/extensionVersion.ts`) and feeds `manifest.json`, diagnostic logs, and the web studio UI automatically. Use `npm run version:bump` (`patch`, `minor`, or `major`) to increment it locally.
-- **Automatic Chrome version bumping in CI**: Pushing to `main` or `master` (or triggering `.github/workflows/release-extension.yml` manually) runs unit tests, type-checks, builds the web app, appends the CI build number as Chrome's 4th Manifest V3 version segment (`MAJOR.MINOR.PATCH.<run_number>`), packages the extension `.zip`, and publishes a GitHub Release with SHA-256 checksums.
+This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) and documents every release in [`CHANGELOG.md`](./CHANGELOG.md) using [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
+
+- **Single source of truth**: The base SemVer version (`MAJOR.MINOR.PATCH`) lives in `package.json` (`src/utils/extensionVersion.ts`) and feeds `manifest.json`, diagnostic logs, and the web studio UI automatically. Run `npm run version:bump` (`patch`, `minor`, or `major`) to bump `package.json` and automatically promote `## [Unreleased]` into a dated `CHANGELOG.md` release section.
+- **Automatic Chrome version bumping & release notes in CI**: Pushing to `main` or `master` (or triggering `.github/workflows/release-extension.yml` manually) runs unit tests, type-checks, builds the web app, appends the CI build number as Chrome's 4th Manifest V3 version segment (`MAJOR.MINOR.PATCH.<run_number>`), extracts the matching SemVer notes from `CHANGELOG.md`, packages the extension `.zip`, and publishes a GitHub Release with SHA-256 checksums.
 
 ---
 

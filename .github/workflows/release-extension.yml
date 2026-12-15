@@ -58,16 +58,21 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           VERSION=$(node -p "require('./release-dist/build-meta.json').version")
+          BASE_VERSION=$(node -p "require('./release-dist/build-meta.json').baseVersion")
           STABLE_ZIP=$(node -p "require('./release-dist/build-meta.json').stableZipName")
           VERSIONED_ZIP=$(node -p "require('./release-dist/build-meta.json').versionedZipName")
           SHA256=$(node -p "require('./release-dist/build-meta.json').sha256")
           SHORT_SHA="${COMMIT_SHA:0:7}"
           TAG="v${VERSION}-${SHORT_SHA}"
 
+          CHANGELOG_NOTES=$(npx tsx -e "import fs from 'node:fs'; import { extractChangelogSection } from './src/utils/extensionVersion.ts'; console.log(extractChangelogSection(fs.readFileSync('CHANGELOG.md', 'utf8'), '${BASE_VERSION}'));")
+
           cat <<EOF > release-dist/RELEASE_NOTES.md
           ## Rusty Squirrel v${VERSION}
 
-          Automated release from commit \`${SHORT_SHA}\` (CI build #${RUN_NUMBER}). The Chrome/Brave \`manifest.json\` version automatically increments to **\`${VERSION}\`** on every release build.
+          Automated release from commit \`${SHORT_SHA}\` (SemVer \`${BASE_VERSION}\`, CI build #${RUN_NUMBER}).
+
+          ${CHANGELOG_NOTES}
 
           ### Install or Update on Chrome & Brave
           1. Download **\`${STABLE_ZIP}\`** below and extract it.

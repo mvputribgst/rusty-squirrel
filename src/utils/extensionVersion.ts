@@ -101,3 +101,65 @@ export function getActiveExtensionVersion(
   const buildNumber = runtimeEnv?.EXTENSION_BUILD_NUMBER || runtimeEnv?.GITHUB_RUN_NUMBER;
   return resolveChromeExtensionVersion(EXTENSION_BASE_VERSION, buildNumber);
 }
+
+/**
+ * Promotes content under `## [Unreleased]` in a Keep a Changelog file into
+ * a new dated Semantic Versioning section `## [<nextVersion>] - <YYYY-MM-DD>`,
+ * leaving a fresh empty `## [Unreleased]` section at the top.
+ */
+export function promoteUnreleasedChangelog(
+  changelog: string,
+  nextVersion: string,
+  releaseDate: string
+): string {
+  const version = normalizeSemverTriplet(nextVersion);
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(releaseDate.trim())
+    ? releaseDate.trim()
+    : new Date().toISOString().slice(0, 10);
+
+  const normalized = changelog.replace(/\r\n/g, '\n');
+  const unreleasedRe = /^## \[Unreleased\]\s*$/m;
+  const match = unreleasedRe.exec(normalized);
+
+  if (!match) {
+    const header =
+      '# Changelog\n\nAll notable changes to this project will be documented in this file.\n\n' +
+      'The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),\n' +
+      'and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n\n';
+    return `${header}## [Unreleased]\n\n## [${version}] - ${dateStr}\n\n### Changed\n- Bump version to \`${version}\`.\n`;
+  }
+
+  const afterHeaderIdx = match.index + match[0].length;
+  const rest = normalized.slice(afterHeaderIdx);
+  const nextHeadingMatch = /\n(?=## \[)/m.exec(rest);
+  const unreleasedBody = (nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index) : rest).trim();
+  const remainingReleases = nextHeadingMatch ? rest.slice(nextHeadingMatch.index).trimStart() : '';
+
+  const promotedBody =
+    unreleasedBody.length > 0
+      ? unreleasedBody
+      : `### Changed\n- Bump version to \`${version}\`.`;
+
+  const prefix = normalized.slice(0, match.index);
+  const suffix = remainingReleases ? `\n\n${remainingReleases}` : '\n';
+  return `${prefix}## [Unreleased]\n\n## [${version}] - ${dateStr}\n\n${promotedBody}${suffix}`;
+}
+
+/**
+ * Extracts the Keep a Changelog entry body for a given SemVer or 4-part Chrome version
+ * (e.g. `1.8.1` or `1.8.1.42` both resolve to the `## [1.8.1]` section).
+ */
+export function extractChangelogSection(changelog: string, version: string): string {
+  const triplet = normalizeSemverTriplet(version);
+  const escaped = triplet.replace(/\./g, '\\.');
+  const normalized = changelog.replace(/\r\n/g, '\n');
+  const headingRe = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, 'm');
+  const match = headingRe.exec(normalized);
+  if (!match) return '';
+
+  const afterHeadingIdx = match.index + match[0].length;
+  const rest = normalized.slice(afterHeadingIdx);
+  const nextHeadingMatch = /\n(?=## \[)/m.exec(rest);
+  return (nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index) : rest).trim();
+}
+

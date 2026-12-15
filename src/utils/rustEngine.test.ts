@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 import {
   DEFAULT_FOLDER_SETTINGS,
@@ -66,9 +68,11 @@ import { buildExtensionZipEntries, generateExtensionFiles } from './extensionGen
 import {
   EXTENSION_BASE_VERSION,
   bumpSemverVersion,
+  extractChangelogSection,
   getActiveExtensionVersion,
   isValidChromeExtensionVersion,
   normalizeSemverTriplet,
+  promoteUnreleasedChangelog,
   resolveChromeExtensionVersion,
 } from './extensionVersion';
 import { generateExtensionPngIcon } from './pngGenerator';
@@ -1860,6 +1864,44 @@ test('extensionVersion resolves single-source SemVer, bumps cleanly, and auto-ap
   assert.ok(ciContentJs.includes(`v${EXTENSION_BASE_VERSION}.27 mode=`));
   assert.ok(ciReadme.includes(`v${EXTENSION_BASE_VERSION}.27`));
 });
+
+test('Keep a Changelog helpers promote Unreleased entries, extract SemVer sections, and match CHANGELOG.md', () => {
+  const sample = [
+    '# Changelog',
+    '',
+    '## [Unreleased]',
+    '',
+    '### Added',
+    '- New keyboard shortcut for Review mode.',
+    '',
+    '## [1.8.1] - 2026-12-15',
+    '',
+    '### Fixed',
+    '- Duplicate scanner layout.',
+    '',
+  ].join('\n');
+
+  const promoted = promoteUnreleasedChangelog(sample, '1.9.0', '2026-12-20');
+  assert.ok(promoted.includes('## [Unreleased]\n\n## [1.9.0] - 2026-12-20\n\n### Added\n- New keyboard shortcut for Review mode.'));
+  assert.ok(promoted.includes('## [1.8.1] - 2026-12-15'));
+
+  const emptySample = '# Changelog\n\n## [Unreleased]\n\n## [1.8.1] - 2026-12-15\n\n### Fixed\n- Bug.\n';
+  const promotedEmpty = promoteUnreleasedChangelog(emptySample, '1.8.2', '2026-12-21');
+  assert.ok(promotedEmpty.includes('## [1.8.2] - 2026-12-21\n\n### Changed\n- Bump version to `1.8.2`.'));
+
+  // Extracts both exact SemVer and 4-part Chrome CI version from the matching SemVer section
+  assert.equal(extractChangelogSection(promoted, '1.9.0'), '### Added\n- New keyboard shortcut for Review mode.');
+  assert.equal(extractChangelogSection(promoted, '1.8.1.42'), '### Fixed\n- Duplicate scanner layout.');
+
+  // Verify repository CHANGELOG.md exists, follows Keep a Changelog, and documents current EXTENSION_BASE_VERSION
+  const repoChangelog = fs.readFileSync(path.resolve(process.cwd(), 'CHANGELOG.md'), 'utf8');
+  assert.ok(repoChangelog.includes('Keep a Changelog'));
+  assert.ok(repoChangelog.includes('Semantic Versioning'));
+  assert.ok(repoChangelog.includes('## [Unreleased]'));
+  const activeNotes = extractChangelogSection(repoChangelog, EXTENSION_BASE_VERSION);
+  assert.ok(activeNotes.length > 0, `CHANGELOG.md must contain a section for ${EXTENSION_BASE_VERSION}`);
+});
+
 
 
 
