@@ -101,6 +101,7 @@ Alternatively, **Standard Browser** and **Single `.zip` Bundle** modes work out 
 | `npm run dev` | Start the companion web studio & extension packager at `http://localhost:3000` |
 | `npm run build` | Build the companion web app to `dist/` |
 | `npm run build:extension` | Generate unpacked MV3 extension files and `.zip` packages in `release-dist/` |
+| `npm run version:bump` | Bump the base SemVer version in `package.json` (`patch` by default, or pass `minor` / `major`) |
 | `npm test` | Run the Node.js unit test suite (`src/utils/rustEngine.test.ts`) |
 | `npm run lint` | Run TypeScript type-checking (`tsc --noEmit`) |
 | `npm run clean` | Remove `dist/` and `release-dist/` build artifacts |
@@ -152,9 +153,10 @@ No external domains are contacted, and no cookies, tokens, or downloaded media e
 
 ---
 
-## Automated Releases
+## Automated Releases & Versioning
 
-Pushing to `main` or `master` (or triggering the workflow manually via `workflow_dispatch`) runs `.github/workflows/release-extension.yml`, which executes unit tests, type-checks, builds the web app, packages the MV3 extension `.zip`, and publishes a GitHub Release with SHA-256 checksums.
+- **Single source of truth**: The base SemVer version lives in `package.json` (`src/utils/extensionVersion.ts`) and feeds `manifest.json`, diagnostic logs, and the web studio UI automatically. Use `npm run version:bump` (`patch`, `minor`, or `major`) to increment it locally.
+- **Automatic Chrome version bumping in CI**: Pushing to `main` or `master` (or triggering `.github/workflows/release-extension.yml` manually) runs unit tests, type-checks, builds the web app, appends the CI build number as Chrome's 4th Manifest V3 version segment (`MAJOR.MINOR.PATCH.<run_number>`), packages the extension `.zip`, and publishes a GitHub Release with SHA-256 checksums.
 
 ---
 

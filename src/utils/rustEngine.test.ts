@@ -63,6 +63,14 @@ import {
 } from './rustEngine';
 import { crc32, createZipArchive } from './zipBuilder';
 import { buildExtensionZipEntries, generateExtensionFiles } from './extensionGenerator';
+import {
+  EXTENSION_BASE_VERSION,
+  bumpSemverVersion,
+  getActiveExtensionVersion,
+  isValidChromeExtensionVersion,
+  normalizeSemverTriplet,
+  resolveChromeExtensionVersion,
+} from './extensionVersion';
 import { generateExtensionPngIcon } from './pngGenerator';
 
 test('shortcodeToMediaId decodes 11-char public and 39-char private shortcodes identically', () => {
@@ -1459,10 +1467,11 @@ test('shouldPreserveFloatingDock keeps Saved dock alive while Controlled Cleanup
   );
 });
 
-test('extension generator v1.8.0 emits Controlled Cleanup Mode (Y/N), Keep Collections guard, Direct Folder picker, and valid JS', () => {
+test('extension generator emits Controlled Cleanup Mode (Y/N), Keep Collections guard, Direct Folder picker, dynamic version, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, '1.8.0');
+  assert.equal(manifest.version, EXTENSION_BASE_VERSION);
+  assert.equal(EXTENSION_BASE_VERSION, '1.8.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1817,5 +1826,40 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
     }
   );
 });
+
+test('extensionVersion resolves single-source SemVer, bumps cleanly, and auto-appends CI build number for Chrome MV3', () => {
+  assert.equal(normalizeSemverTriplet('1.8.1'), '1.8.1');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.8.1');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.8.1');
+
+  assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
+  assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
+  assert.equal(bumpSemverVersion('1.8.1', 'major'), '2.0.0');
+
+  assert.equal(isValidChromeExtensionVersion('1.8.1'), true);
+  assert.equal(isValidChromeExtensionVersion('1.8.1.42'), true);
+  assert.equal(isValidChromeExtensionVersion('1.8.1-beta.1'), false);
+  assert.equal(isValidChromeExtensionVersion('1.8.1.70000'), false);
+  assert.equal(isValidChromeExtensionVersion('1.8.1.2.3'), false);
+
+  assert.equal(resolveChromeExtensionVersion('1.8.1', undefined), '1.8.1');
+  assert.equal(resolveChromeExtensionVersion('1.8.1', '42'), '1.8.1.42');
+  assert.equal(resolveChromeExtensionVersion('1.8.1', 0), '1.8.1');
+
+  assert.equal(getActiveExtensionVersion({}), EXTENSION_BASE_VERSION);
+  assert.equal(getActiveExtensionVersion({ GITHUB_RUN_NUMBER: '27' }), `${EXTENSION_BASE_VERSION}.27`);
+  assert.equal(getActiveExtensionVersion({ EXTENSION_VERSION: '2.0.5' }), '2.0.5');
+
+  // Verify generator propagates CI auto-version to manifest.json, content.js diagnostic logs, and README.md
+  const ciVersion = getActiveExtensionVersion({ GITHUB_RUN_NUMBER: '27' });
+  const ciFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS, ciVersion);
+  const ciManifest = JSON.parse(ciFiles.find((f) => f.path === 'manifest.json')!.content);
+  const ciContentJs = ciFiles.find((f) => f.path === 'content.js')!.content;
+  const ciReadme = ciFiles.find((f) => f.path === 'README.md')!.content;
+  assert.equal(ciManifest.version, `${EXTENSION_BASE_VERSION}.27`);
+  assert.ok(ciContentJs.includes(`v${EXTENSION_BASE_VERSION}.27 mode=`));
+  assert.ok(ciReadme.includes(`v${EXTENSION_BASE_VERSION}.27`));
+});
+
 
 

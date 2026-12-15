@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
+import { EXTENSION_BASE_VERSION } from '../utils/extensionVersion';
 import {
   DEFAULT_HOARD_LIMIT,
   DEFAULT_SAVED_AUTO_UNSAVE,
@@ -663,7 +664,7 @@ export function ExtensionGuideView({
                 {isEn ? 'Chrome & Brave Extension (Manifest V3)' : 'Ekstensi Chrome & Brave (Manifest V3)'}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>v1.8.0</span>
+              <span>v{EXTENSION_BASE_VERSION}</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{isEn ? '100% local in your browser' : '100% lokal di browser'}</span>
             </div>

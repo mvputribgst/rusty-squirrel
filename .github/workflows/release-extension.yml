@@ -46,6 +46,9 @@ jobs:
         run: npm run build
 
       - name: Package Chrome & Brave extension (.zip)
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_SHA: ${{ github.sha }}
         run: npm run build:extension
 
       - name: Publish GitHub Release
@@ -59,19 +62,19 @@ jobs:
           VERSIONED_ZIP=$(node -p "require('./release-dist/build-meta.json').versionedZipName")
           SHA256=$(node -p "require('./release-dist/build-meta.json').sha256")
           SHORT_SHA="${COMMIT_SHA:0:7}"
-          TAG="v${VERSION}-build.${RUN_NUMBER}-${SHORT_SHA}"
+          TAG="v${VERSION}-${SHORT_SHA}"
 
           cat <<EOF > release-dist/RELEASE_NOTES.md
-          ## Rusty Squirrel v${VERSION} (Build #${RUN_NUMBER})
+          ## Rusty Squirrel v${VERSION}
 
-          Rilis otomatis dari commit \`${SHORT_SHA}\` dengan folder simpan bawaan \`Downloads/Rusty Squirrel/\` dan format nama file \`username_tanggal_shortcode\`.
+          Automated release from commit \`${SHORT_SHA}\` (CI build #${RUN_NUMBER}). The Chrome/Brave \`manifest.json\` version automatically increments to **\`${VERSION}\`** on every release build.
 
-          ### Cara Memasang / Memperbarui di Chrome & Brave
-          1. Unduh file **\`${STABLE_ZIP}\`** di bawah ini lalu ekstrak.
-          2. Buka \`chrome://extensions\` (Chrome) atau \`brave://extensions\` (Brave) dan aktifkan **Developer mode**.
-          3. Klik **Load unpacked** lalu pilih folder \`rusty-squirrel-extension\` (atau ganti isi folder lama lalu klik tombol muat ulang ekstensi).
+          ### Install or Update on Chrome & Brave
+          1. Download **\`${STABLE_ZIP}\`** below and extract it.
+          2. Open \`chrome://extensions\` (Chrome) or \`brave://extensions\` (Brave) and enable **Developer mode**.
+          3. Click **Load unpacked** and select \`rusty-squirrel-extension\` (or overwrite your existing folder and click the reload button on the extension card).
 
-          ### Verifikasi Integritas
+          ### Integrity Check
           - **SHA-256**: \`${SHA256}\`
           EOF
 
@@ -79,6 +82,6 @@ jobs:
             "release-dist/${STABLE_ZIP}" \
             "release-dist/${VERSIONED_ZIP}" \
             "release-dist/SHA256SUMS.txt" \
-            --title "Rusty Squirrel v${VERSION} (Build #${RUN_NUMBER})" \
+            --title "Rusty Squirrel v${VERSION}" \
             --notes-file release-dist/RELEASE_NOTES.md \
             --latest

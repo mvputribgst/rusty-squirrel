@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BookmarkCheck, CheckCircle2, Cpu, Download, FileArchive, ShieldCheck } from 'lucide-react';
 import { generateExtensionFiles } from '../utils/extensionGenerator';
+import { EXTENSION_BASE_VERSION } from '../utils/extensionVersion';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 import type { AppLanguage, FolderSettings } from '../utils/rustEngine';
 
@@ -73,8 +74,8 @@ export function ExtensionPackagerView({
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               {isEn
-                ? 'Install Rusty Squirrel v1.8.0 on Chrome & Brave'
-                : 'Pasang Rusty Squirrel v1.8.0 di Chrome & Brave'}
+                ? `Install Rusty Squirrel v${EXTENSION_BASE_VERSION} on Chrome & Brave`
+                : `Pasang Rusty Squirrel v${EXTENSION_BASE_VERSION} di Chrome & Brave`}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn

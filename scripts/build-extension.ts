@@ -5,6 +5,10 @@ import {
   buildExtensionZipEntries,
   generateExtensionFiles,
 } from '../src/utils/extensionGenerator.ts';
+import {
+  EXTENSION_BASE_VERSION,
+  getActiveExtensionVersion,
+} from '../src/utils/extensionVersion.ts';
 import { DEFAULT_FOLDER_SETTINGS } from '../src/utils/rustEngine.ts';
 import { createZipArchive } from '../src/utils/zipBuilder.ts';
 
@@ -12,17 +16,18 @@ const outDir = path.resolve(process.cwd(), 'release-dist');
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
-const sourceFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+const resolvedVersion = getActiveExtensionVersion(process.env);
+const sourceFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS, resolvedVersion);
 const manifestEntry = sourceFiles.find((file) => file.path === 'manifest.json');
 if (!manifestEntry) {
   throw new Error('manifest.json tidak ditemukan pada generator ekstensi.');
 }
 
 const manifest = JSON.parse(manifestEntry.content) as { version?: string; name?: string };
-const version = manifest.version || '1.0.0';
+const version = manifest.version || resolvedVersion;
 const shortSha = (process.env.GITHUB_SHA || '').slice(0, 7);
 
-const zipEntries = buildExtensionZipEntries(DEFAULT_FOLDER_SETTINGS);
+const zipEntries = buildExtensionZipEntries(DEFAULT_FOLDER_SETTINGS, version);
 
 // Tulis folder unpacked ke release-dist/rusty-squirrel-extension/
 for (const entry of zipEntries) {
@@ -53,6 +58,7 @@ fs.writeFileSync(path.join(outDir, 'SHA256SUMS.txt'), checksumContent, 'utf8');
 
 const buildMeta = {
   name: manifest.name || 'Rusty Squirrel',
+  baseVersion: EXTENSION_BASE_VERSION,
   version,
   shortSha: shortSha || 'local',
   fileCount: zipEntries.length,

@@ -1,4 +1,5 @@
 import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
+import { getActiveExtensionVersion } from './extensionVersion';
 import type { FolderSettings } from './rustEngine';
 import type { ZipFileEntry } from './zipBuilder';
 
@@ -18,9 +19,14 @@ export interface ExtensionSourceFile {
   content: string;
 }
 
-export function generateExtensionFiles(settings: FolderSettings): ExtensionSourceFile[] {
+export function generateExtensionFiles(
+  settings: FolderSettings,
+  versionOverride?: string
+): ExtensionSourceFile[] {
   const lang = settings.language === 'en' ? 'en' : 'id';
   const isEn = lang === 'en';
+  const extensionVersion =
+    (versionOverride && versionOverride.trim()) || getActiveExtensionVersion();
   const embeddedRustyIconDataUrl = getEmbeddedRustyIcon32DataUrl();
 
   const defaultConfigJson = JSON.stringify(
@@ -49,7 +55,7 @@ export function generateExtensionFiles(settings: FolderSettings): ExtensionSourc
       manifest_version: 3,
       name: 'Rusty Squirrel',
       short_name: 'Rusty Squirrel',
-      version: '1.8.0',
+      version: extensionVersion,
       description:
         'Stash & Hoard Instagram photos, Reels, Stories, Highlights, and Saved posts locally in original quality.',
       permissions: ['downloads', 'storage', 'activeTab'],
@@ -6405,7 +6411,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.8.0 mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipCollectionUnsave=\${skipCollectionUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
+          \`v${extensionVersion} mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} autoUnsave=\${shouldUnsave} skipCollectionUnsave=\${skipCollectionUnsave} skipVideoOnly=\${skipVideoOnly} csrf=\${Boolean(getCsrfToken())} claim=\${getWwwClaim() !== '0'} ajax=\${Boolean(getRolloutHash())}\`
         );
         setStatus(
           maxPosts > 0
@@ -7178,7 +7184,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (span) span.textContent = t('scanning');
         addDiagLog(
           'ENV',
-          \`v1.8.0 scope=profile(@\${profileUser}) mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
+          \`v${extensionVersion} scope=profile(@\${profileUser}) mode=\${directTarget ? 'direct_folder(' + directTarget.folderName + (directTarget.useExtensionHandle ? ':settings' : ':dock') + ')' : effectiveMode} fsApi=\${typeof window.showDirectoryPicker === 'function'} brave=\${isBraveBrowser()} path="\${window.location.pathname}" limit=\${maxPosts} skipVideoOnly=\${skipVideoOnly}\`
         );
         setProfileStatus(t('scrollingProfile', { user: profileUser, links: 0 }));
 
@@ -11462,7 +11468,7 @@ init().then(() => loadLocalRecords());
 `;
 
   const readmeMd = isEn
-    ? `# Rusty Squirrel v1.8.0 — Stash & Hoard Instagram Media Locally for Chrome & Brave
+    ? `# Rusty Squirrel v${extensionVersion} — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
 ## Stash vs Hoard
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
@@ -11500,7 +11506,7 @@ chmod +x build-wasm.sh
 ./build-wasm.sh
 \`\`\`
 `
-    : `# Rusty Squirrel v1.8.0 — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
+    : `# Rusty Squirrel v${extensionVersion} — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
 
 ## Kamus si Rusty: Stash vs Hoard
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
@@ -11687,8 +11693,11 @@ chmod +x build-wasm.sh
   ];
 }
 
-export function buildExtensionZipEntries(settings: FolderSettings): ZipFileEntry[] {
-  const textEntries: ZipFileEntry[] = generateExtensionFiles(settings).map((file) => ({
+export function buildExtensionZipEntries(
+  settings: FolderSettings,
+  versionOverride?: string
+): ZipFileEntry[] {
+  const textEntries: ZipFileEntry[] = generateExtensionFiles(settings, versionOverride).map((file) => ({
     path: `rusty-squirrel-extension/${file.path}`,
     content: file.content,
   }));
