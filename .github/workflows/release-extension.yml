@@ -45,32 +45,41 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Resolve next 3-segment SemVer version
+        id: version
+        run: |
+          BASE_VERSION=$(node -p "require('./package.json').version")
+          TAGS=$(git tag -l "v*")
+          NEXT_VERSION=$(TAGS="$TAGS" BASE_VERSION="$BASE_VERSION" npx tsx -e "import { resolveNextUnusedSemver } from './src/utils/extensionVersion.ts'; const tags = (process.env.TAGS || '').split(/\r?\n/).filter(Boolean); console.log(resolveNextUnusedSemver(process.env.BASE_VERSION || '1.8.1', tags));")
+          echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "base_version=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved SemVer release version: v${NEXT_VERSION} (base: ${BASE_VERSION})"
+
       - name: Package Chrome & Brave extension (.zip)
         env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          EXTENSION_VERSION: ${{ steps.version.outputs.version }}
           GITHUB_SHA: ${{ github.sha }}
         run: npm run build:extension
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_NUMBER: ${{ github.run_number }}
           COMMIT_SHA: ${{ github.sha }}
+          BASE_VERSION: ${{ steps.version.outputs.base_version }}
         run: |
           VERSION=$(node -p "require('./release-dist/build-meta.json').version")
-          BASE_VERSION=$(node -p "require('./release-dist/build-meta.json').baseVersion")
           STABLE_ZIP=$(node -p "require('./release-dist/build-meta.json').stableZipName")
           VERSIONED_ZIP=$(node -p "require('./release-dist/build-meta.json').versionedZipName")
           SHA256=$(node -p "require('./release-dist/build-meta.json').sha256")
           SHORT_SHA="${COMMIT_SHA:0:7}"
-          TAG="v${VERSION}-${SHORT_SHA}"
+          TAG="v${VERSION}"
 
-          CHANGELOG_NOTES=$(npx tsx -e "import fs from 'node:fs'; import { extractChangelogSection } from './src/utils/extensionVersion.ts'; console.log(extractChangelogSection(fs.readFileSync('CHANGELOG.md', 'utf8'), '${BASE_VERSION}'));")
+          CHANGELOG_NOTES=$(npx tsx -e "import fs from 'node:fs'; import { extractChangelogSection } from './src/utils/extensionVersion.ts'; const md = fs.readFileSync('CHANGELOG.md', 'utf8'); console.log(extractChangelogSection(md, '${VERSION}') || extractChangelogSection(md, '${BASE_VERSION}'));")
 
           cat <<EOF > release-dist/RELEASE_NOTES.md
           ## Rusty Squirrel v${VERSION}
 
-          Automated release from commit \`${SHORT_SHA}\` (SemVer \`${BASE_VERSION}\`, CI build #${RUN_NUMBER}).
+          Automated release from commit \`${SHORT_SHA}\`.
 
           ${CHANGELOG_NOTES}
 

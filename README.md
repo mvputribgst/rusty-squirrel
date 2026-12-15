@@ -156,10 +156,10 @@ No external domains are contacted, and no cookies, tokens, or downloaded media e
 
 ## Automated Releases & Versioning
 
-This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) and documents every release in [`CHANGELOG.md`](./CHANGELOG.md) using [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
+This project follows strict 3-segment [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`) and documents every release in [`CHANGELOG.md`](./CHANGELOG.md) using [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-- **Single source of truth**: The base SemVer version (`MAJOR.MINOR.PATCH`) lives in `package.json` (`src/utils/extensionVersion.ts`) and feeds `manifest.json`, diagnostic logs, and the web studio UI automatically. Run `npm run version:bump` (`patch`, `minor`, or `major`) to bump `package.json` and automatically promote `## [Unreleased]` into a dated `CHANGELOG.md` release section.
-- **Automatic Chrome version bumping & release notes in CI**: Pushing to `main` or `master` (or triggering `.github/workflows/release-extension.yml` manually) runs unit tests, type-checks, builds the web app, appends the CI build number as Chrome's 4th Manifest V3 version segment (`MAJOR.MINOR.PATCH.<run_number>`), extracts the matching SemVer notes from `CHANGELOG.md`, packages the extension `.zip`, and publishes a GitHub Release with SHA-256 checksums.
+- **Single source of truth**: The SemVer version (`MAJOR.MINOR.PATCH`) lives in `package.json` (`src/utils/extensionVersion.ts`) and feeds `manifest.json`, diagnostic logs, and the web studio UI automatically. Run `npm run version:bump` (`patch`, `minor`, or `major`) to bump `package.json` and automatically promote `## [Unreleased]` into a dated `CHANGELOG.md` release section.
+- **Automatic 3-segment patch bumping & release notes in CI**: Pushing to `main` or `master` (or triggering `.github/workflows/release-extension.yml` manually) runs unit tests, type-checks, builds the web app, checks existing `vX.Y.Z` git tags (automatically bumping the `PATCH` segment if the current version was already released), extracts the matching notes from `CHANGELOG.md`, packages the extension `.zip`, and publishes a clean `vX.Y.Z` GitHub Release with SHA-256 checksums.
 
 ---
 

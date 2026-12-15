@@ -70,10 +70,10 @@ import {
   bumpSemverVersion,
   extractChangelogSection,
   getActiveExtensionVersion,
-  isValidChromeExtensionVersion,
+  isValidSemverVersion,
   normalizeSemverTriplet,
   promoteUnreleasedChangelog,
-  resolveChromeExtensionVersion,
+  resolveNextUnusedSemver,
 } from './extensionVersion';
 import { generateExtensionPngIcon } from './pngGenerator';
 
@@ -1474,7 +1474,7 @@ test('shouldPreserveFloatingDock keeps Saved dock alive while Controlled Cleanup
 test('extension generator emits Controlled Cleanup Mode (Y/N), Keep Collections guard, Direct Folder picker, dynamic version, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
-  assert.equal(manifest.version, EXTENSION_BASE_VERSION);
+  assert.equal(manifest.version, getActiveExtensionVersion());
   assert.equal(EXTENSION_BASE_VERSION, '1.8.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
@@ -1831,8 +1831,9 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
   );
 });
 
-test('extensionVersion resolves single-source SemVer, bumps cleanly, and auto-appends CI build number for Chrome MV3', () => {
+test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
   assert.equal(normalizeSemverTriplet('1.8.1'), '1.8.1');
+  assert.equal(normalizeSemverTriplet('v1.8.1'), '1.8.1');
   assert.equal(normalizeSemverTriplet('0.0.0'), '1.8.1');
   assert.equal(normalizeSemverTriplet('invalid'), '1.8.1');
 
@@ -1840,29 +1841,35 @@ test('extensionVersion resolves single-source SemVer, bumps cleanly, and auto-ap
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
   assert.equal(bumpSemverVersion('1.8.1', 'major'), '2.0.0');
 
-  assert.equal(isValidChromeExtensionVersion('1.8.1'), true);
-  assert.equal(isValidChromeExtensionVersion('1.8.1.42'), true);
-  assert.equal(isValidChromeExtensionVersion('1.8.1-beta.1'), false);
-  assert.equal(isValidChromeExtensionVersion('1.8.1.70000'), false);
-  assert.equal(isValidChromeExtensionVersion('1.8.1.2.3'), false);
+  assert.equal(isValidSemverVersion('1.8.1'), true);
+  assert.equal(isValidSemverVersion('2.0.0'), true);
+  assert.equal(isValidSemverVersion('1.8.1.30'), false);
+  assert.equal(isValidSemverVersion('1.8.1-beta.1'), false);
+  assert.equal(isValidSemverVersion('1.8.70000'), false);
+  assert.equal(isValidSemverVersion('01.8.1'), false);
 
-  assert.equal(resolveChromeExtensionVersion('1.8.1', undefined), '1.8.1');
-  assert.equal(resolveChromeExtensionVersion('1.8.1', '42'), '1.8.1.42');
-  assert.equal(resolveChromeExtensionVersion('1.8.1', 0), '1.8.1');
+  assert.equal(resolveNextUnusedSemver('1.8.1', []), '1.8.1');
+  assert.equal(resolveNextUnusedSemver('1.8.1', ['v1.8.0', 'v1.8.0-build.29-abc']), '1.8.1');
+  assert.equal(resolveNextUnusedSemver('1.8.1', ['v1.8.1']), '1.8.2');
+  assert.equal(resolveNextUnusedSemver('1.8.1', ['v1.8.1', 'v1.8.2', '1.8.3']), '1.8.4');
+  assert.equal(resolveNextUnusedSemver('1.9.0', ['v1.8.1', 'v1.8.2']), '1.9.0');
 
   assert.equal(getActiveExtensionVersion({}), EXTENSION_BASE_VERSION);
-  assert.equal(getActiveExtensionVersion({ GITHUB_RUN_NUMBER: '27' }), `${EXTENSION_BASE_VERSION}.27`);
-  assert.equal(getActiveExtensionVersion({ EXTENSION_VERSION: '2.0.5' }), '2.0.5');
+  // GITHUB_RUN_NUMBER must never create a 4-segment version
+  assert.equal(getActiveExtensionVersion({ GITHUB_RUN_NUMBER: '30' }), EXTENSION_BASE_VERSION);
+  assert.equal(getActiveExtensionVersion({ EXTENSION_VERSION: '1.8.2' }), '1.8.2');
+  assert.equal(getActiveExtensionVersion({ EXTENSION_VERSION: 'v2.0.5' }), '2.0.5');
+  assert.equal(getActiveExtensionVersion({ EXTENSION_VERSION: '1.8.1.30' }), EXTENSION_BASE_VERSION);
 
-  // Verify generator propagates CI auto-version to manifest.json, content.js diagnostic logs, and README.md
-  const ciVersion = getActiveExtensionVersion({ GITHUB_RUN_NUMBER: '27' });
+  // Verify generator propagates 3-segment CI version to manifest.json, content.js diagnostic logs, and README.md
+  const ciVersion = getActiveExtensionVersion({ EXTENSION_VERSION: '1.8.2' });
   const ciFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS, ciVersion);
   const ciManifest = JSON.parse(ciFiles.find((f) => f.path === 'manifest.json')!.content);
   const ciContentJs = ciFiles.find((f) => f.path === 'content.js')!.content;
   const ciReadme = ciFiles.find((f) => f.path === 'README.md')!.content;
-  assert.equal(ciManifest.version, `${EXTENSION_BASE_VERSION}.27`);
-  assert.ok(ciContentJs.includes(`v${EXTENSION_BASE_VERSION}.27 mode=`));
-  assert.ok(ciReadme.includes(`v${EXTENSION_BASE_VERSION}.27`));
+  assert.equal(ciManifest.version, '1.8.2');
+  assert.ok(ciContentJs.includes('v1.8.2 mode='));
+  assert.ok(ciReadme.includes('v1.8.2'));
 });
 
 test('Keep a Changelog helpers promote Unreleased entries, extract SemVer sections, and match CHANGELOG.md', () => {
@@ -1889,9 +1896,10 @@ test('Keep a Changelog helpers promote Unreleased entries, extract SemVer sectio
   const promotedEmpty = promoteUnreleasedChangelog(emptySample, '1.8.2', '2026-12-21');
   assert.ok(promotedEmpty.includes('## [1.8.2] - 2026-12-21\n\n### Changed\n- Bump version to `1.8.2`.'));
 
-  // Extracts both exact SemVer and 4-part Chrome CI version from the matching SemVer section
+  // Extracts exact 3-segment SemVer section, and falls back to [Unreleased] for auto-bumped CI patches
   assert.equal(extractChangelogSection(promoted, '1.9.0'), '### Added\n- New keyboard shortcut for Review mode.');
-  assert.equal(extractChangelogSection(promoted, '1.8.1.42'), '### Fixed\n- Duplicate scanner layout.');
+  assert.equal(extractChangelogSection(promoted, '1.8.1'), '### Fixed\n- Duplicate scanner layout.');
+  assert.equal(extractChangelogSection(sample, '1.8.9'), '### Added\n- New keyboard shortcut for Review mode.');
 
   // Verify repository CHANGELOG.md exists, follows Keep a Changelog, and documents current EXTENSION_BASE_VERSION
   const repoChangelog = fs.readFileSync(path.resolve(process.cwd(), 'CHANGELOG.md'), 'utf8');

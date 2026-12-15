@@ -6,13 +6,14 @@ const FALLBACK_BASE_VERSION = '1.8.1';
 const MAX_CHROME_VERSION_PART = 65535;
 
 /**
- * Normalizes a SemVer triplet (MAJOR.MINOR.PATCH) into a valid Chrome-safe 3-part string.
+ * Normalizes a SemVer triplet (MAJOR.MINOR.PATCH) into a strict 3-segment string.
  * Falls back safely if package.json is still on placeholder 0.0.0 or malformed.
  */
 export function normalizeSemverTriplet(raw: string | null | undefined): string {
   const match = String(raw || '')
     .trim()
-    .match(/^(\d+)\.(\d+)\.(\d+)/);
+    .replace(/^v/i, '')
+    .match(/^(\d+)\.(\d+)\.(\d+)$/);
   if (!match) return FALLBACK_BASE_VERSION;
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > MAX_CHROME_VERSION_PART)) {
@@ -25,14 +26,14 @@ export function normalizeSemverTriplet(raw: string | null | undefined): string {
 }
 
 /**
- * Validates Chrome Manifest V3 `manifest.version` syntax:
- * 1 to 4 dot-separated integers, each between 0 and 65535, no leading zeros on multi-digit segments.
+ * Validates strict 3-segment Semantic Versioning (MAJOR.MINOR.PATCH) compatible with
+ * Chrome Manifest V3 (each integer 0..65535, no leading zeros, no 4th segment or suffix).
  */
-export function isValidChromeExtensionVersion(version: string | null | undefined): boolean {
+export function isValidSemverVersion(version: string | null | undefined): boolean {
   const trimmed = String(version || '').trim();
   if (!trimmed) return false;
   const segments = trimmed.split('.');
-  if (segments.length < 1 || segments.length > 4) return false;
+  if (segments.length !== 3) return false;
   return segments.every((seg) => {
     if (!/^(0|[1-9]\d*)$/.test(seg)) return false;
     const num = Number(seg);
@@ -54,35 +55,39 @@ export function bumpSemverVersion(
 }
 
 /**
- * Resolves the final Chrome Manifest V3 version string.
- * - Locally (no buildNumber): returns base `MAJOR.MINOR.PATCH` (e.g. `1.8.1`).
- * - In CI (e.g. `GITHUB_RUN_NUMBER=42`): appends a valid 4th integer segment -> `1.8.1.42`,
- *   guaranteeing Chrome & Brave always see a strictly newer version on every automated build.
+ * Resolves the next unused 3-segment SemVer release version given `baseVersion` and existing git tags.
+ * - If `v<baseVersion>` does not exist yet (e.g. `v1.8.1`), returns `1.8.1`.
+ * - If `v1.8.1` (and `v1.8.2`) already exist, auto-bumps the PATCH segment -> `1.8.3`
+ *   so CI releases always stay clean 3-segment SemVer and strictly increase on every push.
  */
-export function resolveChromeExtensionVersion(
+export function resolveNextUnusedSemver(
   baseVersion: string,
-  buildNumber?: string | number | null
+  existingTags: Iterable<string>
 ): string {
-  const base = normalizeSemverTriplet(baseVersion);
-  if (buildNumber === undefined || buildNumber === null || String(buildNumber).trim() === '') {
-    return base;
+  const normalizedBase = normalizeSemverTriplet(baseVersion);
+  const taken = new Set<string>();
+  for (const rawTag of existingTags) {
+    const cleaned = String(rawTag || '').trim().replace(/^v/i, '');
+    if (isValidSemverVersion(cleaned)) {
+      taken.add(cleaned);
+    }
   }
-  const parsed = Number.parseInt(String(buildNumber).trim(), 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return base;
+
+  let candidate = normalizedBase;
+  let guard = 0;
+  while (taken.has(candidate) && guard < 10000) {
+    candidate = bumpSemverVersion(candidate, 'patch');
+    guard++;
   }
-  // Keep within Chrome's 16-bit unsigned integer segment ceiling (<= 65535)
-  const bounded = parsed <= MAX_CHROME_VERSION_PART ? parsed : ((parsed - 1) % MAX_CHROME_VERSION_PART) + 1;
-  return `${base}.${bounded}`;
+  return candidate;
 }
 
 export const EXTENSION_BASE_VERSION: string = normalizeSemverTriplet(pkg.version);
 
 /**
- * Returns the active extension version for the current runtime:
- * 1. Explicit `EXTENSION_VERSION` override (if valid Chrome MV3 version)
- * 2. `EXTENSION_BASE_VERSION` + `EXTENSION_BUILD_NUMBER` or `GITHUB_RUN_NUMBER` (CI auto-increment)
- * 3. `EXTENSION_BASE_VERSION` (local & browser web studio)
+ * Returns the active 3-segment SemVer extension version for the current runtime:
+ * 1. Explicit `EXTENSION_VERSION` override (if valid 3-segment SemVer, e.g. from CI tag check)
+ * 2. `EXTENSION_BASE_VERSION` from `package.json`
  */
 export function getActiveExtensionVersion(
   env?: Record<string, string | undefined>
@@ -93,13 +98,12 @@ export function getActiveExtensionVersion(
       ? process.env
       : undefined);
 
-  const explicit = runtimeEnv?.EXTENSION_VERSION;
-  if (explicit && isValidChromeExtensionVersion(explicit)) {
-    return explicit.trim();
+  const explicit = runtimeEnv?.EXTENSION_VERSION?.trim().replace(/^v/i, '');
+  if (explicit && isValidSemverVersion(explicit)) {
+    return explicit;
   }
 
-  const buildNumber = runtimeEnv?.EXTENSION_BUILD_NUMBER || runtimeEnv?.GITHUB_RUN_NUMBER;
-  return resolveChromeExtensionVersion(EXTENSION_BASE_VERSION, buildNumber);
+  return EXTENSION_BASE_VERSION;
 }
 
 /**
@@ -146,20 +150,23 @@ export function promoteUnreleasedChangelog(
 }
 
 /**
- * Extracts the Keep a Changelog entry body for a given SemVer or 4-part Chrome version
- * (e.g. `1.8.1` or `1.8.1.42` both resolve to the `## [1.8.1]` section).
+ * Extracts the Keep a Changelog entry body for a given 3-segment SemVer version
+ * (falls back cleanly to `## [Unreleased]` if the auto-bumped patch section isn't listed yet).
  */
 export function extractChangelogSection(changelog: string, version: string): string {
   const triplet = normalizeSemverTriplet(version);
-  const escaped = triplet.replace(/\./g, '\\.');
   const normalized = changelog.replace(/\r\n/g, '\n');
-  const headingRe = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, 'm');
-  const match = headingRe.exec(normalized);
-  if (!match) return '';
 
-  const afterHeadingIdx = match.index + match[0].length;
-  const rest = normalized.slice(afterHeadingIdx);
-  const nextHeadingMatch = /\n(?=## \[)/m.exec(rest);
-  return (nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index) : rest).trim();
+  const extractByHeading = (headingLabel: string): string => {
+    const escaped = headingLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const headingRe = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, 'm');
+    const match = headingRe.exec(normalized);
+    if (!match) return '';
+    const afterHeadingIdx = match.index + match[0].length;
+    const rest = normalized.slice(afterHeadingIdx);
+    const nextHeadingMatch = /\n(?=## \[)/m.exec(rest);
+    return (nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index) : rest).trim();
+  };
+
+  return extractByHeading(triplet) || extractByHeading('Unreleased');
 }
-

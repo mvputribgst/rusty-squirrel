@@ -5,14 +5,12 @@ All notable changes to **Rusty Squirrel** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> Note: Chrome Manifest V3 allows 1–4 numeric dot-separated segments (`0–65535`). Automated CI builds append the build run number as Chrome's 4th segment (`MAJOR.MINOR.PATCH.<build>`) so Chrome and Brave always recognize new builds as an upgrade over the base SemVer release.
-
 ## [Unreleased]
 
 ## [1.8.1] - 2026-12-15
 
 ### Added
-- **Single-source Semantic Versioning & automatic CI bumping**: Centralized the base SemVer version in `package.json` (`src/utils/extensionVersion.ts`), added `npm run version:bump` (`patch` / `minor` / `major`), and configured GitHub Actions to auto-increment Chrome's 4th Manifest V3 version segment on every release build.
+- **Single-source Semantic Versioning & automatic CI patch bumping**: Centralized the 3-segment SemVer version (`MAJOR.MINOR.PATCH`) in `package.json` (`src/utils/extensionVersion.ts`), added `npm run version:bump` (`patch` / `minor` / `major`), and configured GitHub Actions to automatically increment the `PATCH` version whenever the current version tag already exists.
 - **Synced Duplicate Scanner main folder**: Automatically syncs the Duplicate Scanner in extension Settings with your selected Main Direct Folder for instant 1-click scanning (`Scan "<Folder>"`), plus an optional **Other Folder…** action that scans elsewhere without overwriting the main folder.
 - **Duplicate Scanner search & pagination**: Added live filtering by filename, account, folder, or SHA-256 prefix, plus 30-group pagination (`Show 30 more` / `Show all`) for smooth scrolling across hundreds of duplicate groups.
 - **Repository documentation**: Added a full English `README.md` and adopted Keep a Changelog (`CHANGELOG.md`).
