@@ -14,6 +14,7 @@ import {
   buildZipBundleFilename,
   calculateSelectionStats,
   clampDockCoordinates,
+  classifyProfileReviewKeyEvent,
   classifySavedReviewKeyEvent,
   computeDownloadStats,
   computeFileProgressPercent,
@@ -1456,7 +1457,34 @@ test('pickModalNextPostButtonIndex selects outer modal Next Post button and igno
   );
 });
 
-test('shouldPreserveFloatingDock keeps Saved dock alive while Controlled Cleanup Mode is active', () => {
+test('classifyProfileReviewKeyEvent maps Y to stash_next (no unsave), N to skip_next, Escape to exit, and enforces guardrails', () => {
+  const base = {
+    key: 'y',
+    hasModifier: false,
+    isRepeat: false,
+    isEditableTarget: false,
+    reviewActive: true,
+    busy: false,
+    batchRunning: false,
+    hasOpenPostDialog: true,
+  };
+  assert.equal(classifyProfileReviewKeyEvent(base), 'stash_next');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'Y' }), 'stash_next');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'n' }), 'skip_next');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'N' }), 'skip_next');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'Escape' }), 'exit');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'Escape', hasOpenPostDialog: false, busy: true }), 'exit');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, hasModifier: true }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, isRepeat: true }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, isEditableTarget: true }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, busy: true }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, batchRunning: true }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, hasOpenPostDialog: false }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, reviewActive: false }), 'ignore');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'x' }), 'ignore');
+});
+
+test('shouldPreserveFloatingDock keeps Saved and Profile docks alive while Review Mode is active', () => {
   assert.equal(
     shouldPreserveFloatingDock({
       existingMode: 'saved',
@@ -1469,13 +1497,37 @@ test('shouldPreserveFloatingDock keeps Saved dock alive while Controlled Cleanup
     }),
     true
   );
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'profile',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: false,
+      profileReviewModeActive: true,
+      hasOpenPostDialog: false,
+      pathname: '/rusty.acorns/reel/DgPk1kVE6KP/',
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreserveFloatingDock({
+      existingMode: 'profile',
+      nextMode: null,
+      savedBatchRunning: false,
+      profileBatchRunning: false,
+      profileReviewModeActive: false,
+      hasOpenPostDialog: false,
+      pathname: '/explore/',
+    }),
+    false
+  );
 });
 
-test('extension generator emits Controlled Cleanup Mode (Y/N), Keep Collections guard, Direct Folder picker, dynamic version, and valid JS', () => {
+test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mode, Keep Collections guard, Direct Folder picker, dynamic version, and valid JS', () => {
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.8.1');
+  assert.equal(EXTENSION_BASE_VERSION, '1.9.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1703,6 +1755,14 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Keep Collections 
   assert.ok(contentJs.includes('savedReviewModeActive'));
   assert.ok(contentJs.includes("reviewBanner.dataset.rustyReviewBanner = '1'"));
   assert.ok(contentJs.includes('keptCollectionSuffix'));
+  // v1.9.0 Profile Review Mode (Y = Stash + Next, N = Skip, Esc = Exit)
+  assert.ok(contentJs.includes('profileReviewModeActive'));
+  assert.ok(contentJs.includes('classifyProfileReviewKeyEvent'));
+  assert.ok(contentJs.includes("profileReviewBanner.dataset.rustyProfileReviewBanner = '1'"));
+  assert.ok(contentJs.includes('reviewProfileHint'));
+  assert.ok(contentJs.includes('reviewProfileStatsLine'));
+  assert.ok(contentJs.includes('reviewProfileOpeningFirst'));
+  assert.ok(contentJs.includes('reviewProfileExited'));
 
   for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
@@ -1832,10 +1892,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.8.1'), '1.8.1');
-  assert.equal(normalizeSemverTriplet('v1.8.1'), '1.8.1');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.8.1');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.8.1');
+  assert.equal(normalizeSemverTriplet('1.9.0'), '1.9.0');
+  assert.equal(normalizeSemverTriplet('v1.9.0'), '1.9.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.9.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.9.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');

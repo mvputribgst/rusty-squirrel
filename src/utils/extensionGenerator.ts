@@ -1525,6 +1525,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let savedReviewBusy = false;
   let savedReviewCleanupFn = null;
   let profileBatchRunning = false;
+  let profileReviewModeActive = false;
+  let profileReviewBusy = false;
+  let profileReviewCleanupFn = null;
   let sessionRestUnsaveDead = false;
   let activeConfig = ${defaultConfigJson};
   let activeLang = '${lang}';
@@ -1927,6 +1930,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       reviewExited: 'Mode Pilah selesai (Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}).',
       reviewKeyYBtn: 'Y · Stash & Next',
       reviewKeyNBtn: 'N · Lewati',
+      reviewProfileBtnTitle: 'Mode Pilah profil: tekan Y = Stash + Next · N = Lewati (Next)',
+      reviewProfileHint: 'Mode Pilah Profil · [Y] Stash + Next · [N] Lewati · [Esc] Keluar',
+      reviewProfileStatsLine: 'Dipungut: {stashed} · Dilewati: {skipped}',
+      reviewProfileOpeningFirst: 'Mode Pilah aktif — membuka postingan pertama @{user}...',
+      reviewProfileReady: 'Mode Pilah siap! Tekan Y (Stash + Next) atau N (Lewati).',
+      reviewProfileNoPostOpen: 'Buka salah satu postingan profil dulu, lalu tekan Y atau N.',
+      reviewProfileStashFailed: 'Mode Pilah [Y]: Gagal Stash. Coba Y lagi atau tekan N untuk lewati.',
+      reviewProfileExited: 'Mode Pilah profil selesai (Dipungut: {stashed} · Dilewati: {skipped}).',
     },
     en: {
       stashBtn: 'Stash',
@@ -2056,6 +2067,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       reviewExited: 'Review Mode exited (Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}).',
       reviewKeyYBtn: 'Y · Stash & Next',
       reviewKeyNBtn: 'N · Skip',
+      reviewProfileBtnTitle: 'Profile Review Mode: press Y = Stash + Next · N = Skip (Next)',
+      reviewProfileHint: 'Profile Review · [Y] Stash + Next · [N] Skip · [Esc] Exit',
+      reviewProfileStatsLine: 'Stashed: {stashed} · Skipped: {skipped}',
+      reviewProfileOpeningFirst: 'Review Mode active — opening first post from @{user}...',
+      reviewProfileReady: 'Review Mode ready! Press Y (Stash + Next) or N (Skip).',
+      reviewProfileNoPostOpen: 'Open any profile post first, then press Y or N.',
+      reviewProfileStashFailed: 'Review [Y]: Stash failed. Press Y to retry or N to skip.',
+      reviewProfileExited: 'Profile Review exited (Stashed: {stashed} · Skipped: {skipped}).',
     },
   };
 
@@ -2086,7 +2105,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       (activeLang !== prevLang || nextMode !== prevMode) &&
       existingDock &&
       !savedBatchRunning &&
-      !profileBatchRunning
+      !profileBatchRunning &&
+      !savedReviewModeActive &&
+      !profileReviewModeActive
     ) {
       existingDock.remove();
       syncFloatingMediaDock();
@@ -4043,6 +4064,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return 'ignore';
   }
 
+  function classifyProfileReviewKeyEvent(input) {
+    const action = classifySavedReviewKeyEvent(input);
+    return action === 'stash_unsave_next' ? 'stash_next' : action;
+  }
+
   function pickModalNextPostButtonIndex(candidates, dialogRect, viewportWidth) {
     if (!Array.isArray(candidates) || candidates.length === 0) return -1;
     const nextLabelRe = /^(next|berikutnya|selanjutnya|next post|postingan berikutnya)$/i;
@@ -5406,15 +5432,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     isProfileRunning,
     hasDialog,
     pathname,
-    isReviewActive
+    isSavedReviewActive,
+    isProfileReviewActive
   ) {
     if (existingMode === 'saved') {
-      if (isSavedRunning || isReviewActive) return true;
+      if (isSavedRunning || isSavedReviewActive) return true;
       if (hasDialog && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(pathname || '')) return true;
       return false;
     }
     if (existingMode === 'profile') {
-      if (isProfileRunning) return true;
+      if (isProfileRunning || isProfileReviewActive) return true;
       if (hasDialog && /^\\/(?:[^/]+\\/)?(?:p|reel)\\//.test(pathname || '')) return true;
       return false;
     }
@@ -5458,7 +5485,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         profileBatchRunning,
         Boolean(findActivePostDialog()),
         path,
-        savedReviewModeActive
+        savedReviewModeActive,
+        profileReviewModeActive
       )
     ) {
       return;
@@ -5466,6 +5494,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (!nextMode) {
       if (typeof savedReviewCleanupFn === 'function') savedReviewCleanupFn();
+      if (typeof profileReviewCleanupFn === 'function') profileReviewCleanupFn();
       if (existing) existing.remove();
       return;
     }
@@ -5482,6 +5511,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     if (typeof savedReviewCleanupFn === 'function') savedReviewCleanupFn();
+    if (typeof profileReviewCleanupFn === 'function') profileReviewCleanupFn();
     if (existing) existing.remove();
 
     const dock = document.createElement('div');
@@ -6911,6 +6941,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
 
       const startBtn = makeDockBtn(t('downloadProfile'), true, t('profileHoardTitle', { user: profileUser }));
+      const reviewBtn = makeDockBtn(t('reviewBtn'), false, t('reviewProfileBtnTitle'));
       const stopBtn = makeDockBtn(t('stop'), false);
       stopBtn.style.display = 'none';
 
@@ -7144,6 +7175,302 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       }
 
+      // Profile Review Mode (Mode Pilah Profil: Y = Stash + Next, N = Skip -> Next, Esc = Exit)
+      const profileReviewBanner = document.createElement('div');
+      profileReviewBanner.dataset.rustyProfileReviewBanner = '1';
+      profileReviewBanner.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);box-sizing:border-box;';
+      const profileReviewHintRow = document.createElement('div');
+      profileReviewHintRow.style.cssText =
+        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;';
+      const profileReviewBottomRow = document.createElement('div');
+      profileReviewBottomRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+      const profileReviewStatsEl = document.createElement('span');
+      profileReviewStatsEl.style.cssText =
+        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;';
+      const profileReviewQuickBtns = document.createElement('div');
+      profileReviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+
+      const profileReviewKeyYBtn = document.createElement('button');
+      profileReviewKeyYBtn.type = 'button';
+      profileReviewKeyYBtn.textContent = t('reviewKeyYBtn');
+      profileReviewKeyYBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
+
+      const profileReviewKeyNBtn = document.createElement('button');
+      profileReviewKeyNBtn.type = 'button';
+      profileReviewKeyNBtn.textContent = t('reviewKeyNBtn');
+      profileReviewKeyNBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      profileReviewQuickBtns.appendChild(profileReviewKeyYBtn);
+      profileReviewQuickBtns.appendChild(profileReviewKeyNBtn);
+      profileReviewBottomRow.appendChild(profileReviewStatsEl);
+      profileReviewBottomRow.appendChild(profileReviewQuickBtns);
+      profileReviewBanner.appendChild(profileReviewHintRow);
+      profileReviewBanner.appendChild(profileReviewBottomRow);
+
+      let profileReviewDirectTarget = null;
+      let profileReviewStats = { stashed: 0, skipped: 0 };
+
+      const renderProfileReviewBanner = () => {
+        profileReviewHintRow.textContent = t('reviewProfileHint');
+        profileReviewStatsEl.textContent = t('reviewProfileStatsLine', {
+          stashed: profileReviewStats.stashed,
+          skipped: profileReviewStats.skipped,
+        });
+        profileReviewKeyYBtn.disabled = profileReviewBusy;
+        profileReviewKeyNBtn.disabled = profileReviewBusy;
+        profileReviewKeyYBtn.style.opacity = profileReviewBusy ? '0.6' : '1';
+        profileReviewKeyNBtn.style.opacity = profileReviewBusy ? '0.6' : '1';
+      };
+
+      const handleProfileReviewKeyY = async () => {
+        if (!profileReviewModeActive || profileReviewBusy || profileBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setProfileStatus(t('reviewProfileNoPostOpen'));
+          return;
+        }
+        const postInfo = extractPostInfoFromArticle(dialog);
+        const sc = postInfo?.shortcode || '';
+        const cat = postInfo?.category === 'reel' ? 'reel' : 'post';
+        if (!sc) {
+          setProfileStatus(t('reviewProfileNoPostOpen'));
+          return;
+        }
+
+        profileReviewBusy = true;
+        setAcornBusy(true);
+        renderProfileReviewBanner();
+        setProfileStatus(t('reviewStashing'));
+
+        try {
+          const mediaId = shortcodeToMediaId(sc);
+          const items = mediaId ? await fetchMediaInfoById(mediaId, cat) : [];
+          if (!items || items.length === 0) {
+            setProfileStatus(t('reviewProfileStashFailed'));
+            return;
+          }
+
+          const effectiveMode = activeConfig.downloadMode || 'browser';
+          const parentId = String(items[0]?.parentMediaId || mediaId || sc);
+
+          const dlRes = profileReviewDirectTarget
+            ? await writeDirectTargetItems(profileReviewDirectTarget, items, 'profile')
+            : await new Promise((resolve) => {
+                chrome.runtime.sendMessage(
+                  {
+                    type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+                    items,
+                    options: {
+                      verifyCompletion: false,
+                      source: 'profile',
+                      downloadMode: effectiveMode === 'zip_bundle' ? 'zip_bundle' : 'browser',
+                      forceZip: effectiveMode === 'zip_bundle',
+                    },
+                  },
+                  (response) => {
+                    if (chrome.runtime.lastError) {
+                      resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    } else {
+                      resolve(response);
+                    }
+                  }
+                );
+              });
+
+          const filesOk = dlRes?.ok ? dlRes.succeededCount || 0 : 0;
+          const completedIds = Array.isArray(dlRes?.completedParentIds) ? dlRes.completedParentIds : [];
+          const postCompleted = Boolean(
+            dlRes?.ok && (completedIds.includes(parentId) || filesOk >= items.length)
+          );
+
+          if (!postCompleted) {
+            setProfileStatus(t('reviewProfileStashFailed'));
+            return;
+          }
+
+          profileReviewStats.stashed++;
+          const normKey = normalizeShortcodeKey(sc);
+          if (normKey) {
+            downloadedShortcodes.add(normKey);
+            if (typeof refreshAllPostButtons === 'function') refreshAllPostButtons();
+          }
+
+          renderProfileReviewBanner();
+          setProfileStatus(t('reviewAdvancing'));
+          const activeDlgAfter = findActivePostDialog() || dialog;
+          const adv = await advanceToNextPostModal(activeDlgAfter, sc);
+          if (!adv.moved && adv.reason === 'last_post') {
+            setProfileStatus(t('reviewLastPost'));
+          } else {
+            setProfileStatus(t('reviewProfileReady'));
+          }
+        } catch (err) {
+          setProfileStatus(t('errorOccurred', { error: err?.message || t('failed') }));
+        } finally {
+          profileReviewBusy = false;
+          setAcornBusy(false);
+          if (profileReviewModeActive) renderProfileReviewBanner();
+        }
+      };
+
+      const handleProfileReviewKeyN = async () => {
+        if (!profileReviewModeActive || profileReviewBusy || profileBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setProfileStatus(t('reviewProfileNoPostOpen'));
+          return;
+        }
+        const postInfo = extractPostInfoFromArticle(dialog);
+        const sc = postInfo?.shortcode || '';
+
+        profileReviewBusy = true;
+        renderProfileReviewBanner();
+        setProfileStatus(t('reviewSkippedPost'));
+        try {
+          profileReviewStats.skipped++;
+          renderProfileReviewBanner();
+          const adv = await advanceToNextPostModal(dialog, sc);
+          if (!adv.moved && adv.reason === 'last_post') {
+            setProfileStatus(t('reviewLastPost'));
+          } else {
+            setProfileStatus(t('reviewProfileReady'));
+          }
+        } finally {
+          profileReviewBusy = false;
+          if (profileReviewModeActive) renderProfileReviewBanner();
+        }
+      };
+
+      const onProfileReviewKeyDown = (e) => {
+        const targetEl = e.target;
+        const tag = String(targetEl?.tagName || '').toUpperCase();
+        const isEditableTarget = Boolean(
+          tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            targetEl?.isContentEditable ||
+            targetEl?.closest?.('[contenteditable="true"]')
+        );
+        const action = classifyProfileReviewKeyEvent({
+          key: e.key,
+          hasModifier: Boolean(e.ctrlKey || e.metaKey || e.altKey),
+          isRepeat: Boolean(e.repeat),
+          isEditableTarget,
+          reviewActive: profileReviewModeActive,
+          busy: profileReviewBusy,
+          batchRunning: profileBatchRunning,
+          hasOpenPostDialog: Boolean(findActivePostDialog()),
+        });
+        if (action === 'ignore') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (action === 'exit') {
+          exitProfileReviewMode(true);
+        } else if (action === 'stash_next') {
+          void handleProfileReviewKeyY();
+        } else if (action === 'skip_next') {
+          void handleProfileReviewKeyN();
+        }
+      };
+
+      const exitProfileReviewMode = (announce = true) => {
+        const wasActive = profileReviewModeActive;
+        profileReviewModeActive = false;
+        profileReviewBusy = false;
+        profileReviewDirectTarget = null;
+        window.removeEventListener('keydown', onProfileReviewKeyDown, true);
+        if (profileReviewCleanupFn === cleanupProfileReviewSession) {
+          profileReviewCleanupFn = null;
+        }
+        profileReviewBanner.style.display = 'none';
+        const rSpan = reviewBtn.querySelector('span');
+        if (rSpan) rSpan.textContent = t('reviewBtn');
+        reviewBtn.style.background = 'rgba(255,255,255,0.12)';
+        reviewBtn.style.borderColor = 'rgba(255,255,255,0.18)';
+        reviewBtn.style.color = '#f8fafc';
+        setAcornBusy(false);
+        if (wasActive && announce) {
+          setProfileStatus(
+            t('reviewProfileExited', {
+              stashed: profileReviewStats.stashed,
+              skipped: profileReviewStats.skipped,
+            })
+          );
+        }
+      };
+
+      const cleanupProfileReviewSession = () => exitProfileReviewMode(false);
+
+      const enterProfileReviewMode = async () => {
+        if (profileBatchRunning) return;
+        const effectiveMode = activeConfig.downloadMode || 'browser';
+        profileReviewDirectTarget = null;
+        if (effectiveMode === 'direct_folder') {
+          const pick = await acquireDirectTarget(false);
+          if (pick.ok) {
+            profileReviewDirectTarget = pick;
+            if (folderBtn) folderBtn.textContent = \`📁 \${pick.folderName}\`;
+          } else {
+            setProfileStatus(describeDirectFolderFailure(pick));
+            return;
+          }
+        }
+
+        profileReviewStats = { stashed: 0, skipped: 0 };
+        profileReviewModeActive = true;
+        profileReviewBusy = false;
+        profileReviewCleanupFn = cleanupProfileReviewSession;
+        window.addEventListener('keydown', onProfileReviewKeyDown, true);
+
+        const rSpan = reviewBtn.querySelector('span');
+        if (rSpan) rSpan.textContent = t('reviewStopBtn');
+        reviewBtn.style.background = 'rgba(225,48,108,0.28)';
+        reviewBtn.style.borderColor = 'rgba(244,114,182,0.55)';
+        reviewBtn.style.color = '#fbcfe8';
+        profileReviewBanner.style.display = 'flex';
+        renderProfileReviewBanner();
+
+        if (!findActivePostDialog()) {
+          const firstPostLink = Array.from(
+            document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"], a[href*="/p/"], a[href*="/reel/"]')
+          ).find((a) => {
+            if (a.closest(\`#\${DOCK_ID}\`)) return false;
+            const r = a.getBoundingClientRect();
+            return r.width >= 60 && r.height >= 60;
+          });
+          if (firstPostLink) {
+            setProfileStatus(t('reviewProfileOpeningFirst', { user: profileUser }));
+            triggerSingleReactClick(firstPostLink);
+            const openDeadline = Date.now() + 3500;
+            while (Date.now() < openDeadline && profileReviewModeActive) {
+              if (findActivePostDialog()) break;
+              await sleep(120);
+            }
+          }
+        }
+
+        if (!profileReviewModeActive) return;
+        if (findActivePostDialog()) {
+          setProfileStatus(t('reviewProfileReady'));
+        } else {
+          setProfileStatus(t('reviewProfileNoPostOpen'));
+        }
+      };
+
+      reviewBtn.addEventListener('click', () => {
+        if (profileReviewModeActive) {
+          exitProfileReviewMode(true);
+        } else {
+          void enterProfileReviewMode();
+        }
+      });
+      profileReviewKeyYBtn.addEventListener('click', () => void handleProfileReviewKeyY());
+      profileReviewKeyNBtn.addEventListener('click', () => void handleProfileReviewKeyN());
+
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
         addDiagLog('USER', 'Stop requested by user');
@@ -7151,6 +7478,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
 
       startBtn.addEventListener('click', async () => {
+        if (profileReviewModeActive) exitProfileReviewMode(false);
         const maxPosts = Math.max(0, parseInt(limitInput.value || '0', 10) || 0);
         const skipVideoOnly = Boolean(skipVideoCheck.checked);
         const effectiveMode = activeConfig.downloadMode || 'browser';
@@ -7452,10 +7780,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
 
       actionCluster.appendChild(startBtn);
+      actionCluster.appendChild(reviewBtn);
       actionCluster.appendChild(stopBtn);
       optionsDrawer.appendChild(limitLabel);
       optionsDrawer.appendChild(skipVideoLabel);
       if (folderBtn) optionsDrawer.appendChild(folderBtn);
+      expandedWrap.appendChild(profileReviewBanner);
       expandedWrap.appendChild(summaryBar);
       expandedWrap.appendChild(profileFileProgressWrap);
       expandedWrap.appendChild(statusRow);
@@ -11473,7 +11803,7 @@ init().then(() => loadLocalRecords());
 ## Stash vs Hoard
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
 - **Hoard** (bulk archive): Collect many posts at once from Profiles, Saved Posts, or all Story/Highlight slides (default limit: **30** posts, \`0\` = all).
-- **Controlled Cleanup (Review Mode on Saved)**: Click **Review** on the \`Rusty · Saved\` dock, then press **Y** (Stash + Auto-unsave + Next post), **N** (Skip -> Next post), or **Esc** to exit.
+- **Controlled Cleanup & Profile Review Mode**: Click **Review** on either the \`Rusty · Saved\` or \`Rusty · Profile\` dock, then press **Y** (Stash + Next post — plus Auto-unsave on Saved), **N** (Skip -> Next post), or **Esc** to exit.
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Verified Features
@@ -11511,7 +11841,7 @@ chmod +x build-wasm.sh
 ## Kamus si Rusty: Stash vs Hoard
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
 - **Hoard** (*mengumpulkan / mengoleksi* — massal): Mengunduh banyak konten sekaligus dari Profil, Saved, atau seluruh slide Story/Highlight (batas default **30** post, \`0\` = semua).
-- **Mode Pilah Terkontrol (Saved)**: Klik **Pilah** di dock \`Rusty · Saved\`, lalu tekan **Y** (Stash + Unsave otomatis + Next post), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
+- **Mode Pilah (Saved & Profil)**: Klik **Pilah** di dock \`Rusty · Saved\` atau \`Rusty · Profile\`, lalu tekan **Y** (Stash + Next post — plus Unsave otomatis di Saved), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
 - **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
 
 ## Fitur Terverifikasi

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-15
+
+### Added
+- **Profile Review Mode (`Review` / `Pilah`) on Profile pages**: Added keyboard-driven post-by-post review directly on the `Rusty · Profile` floating dock (`/<username>/`, `/<username>/reels/`, and `/<username>/tagged/`)—automatically opens the first post if no modal is open, then lets you press **`Y`** (Stash + advance to next post, without unsave), **`N`** (Skip -> next post), or **`Esc`** to exit cleanly, with live Stashed/Skipped counters, quick clickable action buttons, and full Direct Folder / `.zip` / Standard download support.
+
 ## [1.8.1] - 2026-12-15
 
 ### Added

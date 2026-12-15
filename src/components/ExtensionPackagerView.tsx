@@ -79,8 +79,8 @@ export function ExtensionPackagerView({
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, Saved Controlled Cleanup Mode (Y = Stash + Unsave + Next, N = Skip), Keep Collections guard, compact 4-mode docks (Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Direct Folder & .zip modes, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), Mode Pilah Terkontrol di Saved (Y = Stash + Unsave + Next, N = Lewati), pelindung item Collection, dock 4 mode ringkas (ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
+                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, keyboard Review Mode on Saved & Profile pages (Y = Stash + Next, N = Skip), Keep Collections guard, compact 4-mode docks (Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Direct Folder & .zip modes, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), Mode Pilah keyboard di halaman Saved & Profil (Y = Stash + Next, N = Lewati), pelindung item Collection, dock 4 mode ringkas (ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>

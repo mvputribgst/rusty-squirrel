@@ -2,7 +2,7 @@ import pkg from '../../package.json';
 
 export type SemverBumpLevel = 'patch' | 'minor' | 'major';
 
-const FALLBACK_BASE_VERSION = '1.8.1';
+const FALLBACK_BASE_VERSION = '1.9.0';
 const MAX_CHROME_VERSION_PART = 65535;
 
 /**

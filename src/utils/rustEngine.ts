@@ -751,6 +751,7 @@ export interface DockPreservationParams {
   savedBatchRunning: boolean;
   savedReviewModeActive?: boolean;
   profileBatchRunning?: boolean;
+  profileReviewModeActive?: boolean;
   hasOpenPostDialog: boolean;
   pathname: string;
 }
@@ -769,7 +770,7 @@ export function shouldPreserveFloatingDock(params: DockPreservationParams): bool
     return false;
   }
   if (params.existingMode === 'profile') {
-    if (params.profileBatchRunning) return true;
+    if (params.profileBatchRunning || params.profileReviewModeActive) return true;
     if (params.hasOpenPostDialog && /^\/(?:[^/]+\/)?(?:p|reel)\//.test(params.pathname || '')) {
       return true;
     }
@@ -1514,6 +1515,8 @@ export interface SavedReviewKeyInput {
 
 export type SavedReviewKeyAction = 'stash_unsave_next' | 'skip_next' | 'exit' | 'ignore';
 
+export type ProfileReviewKeyAction = 'stash_next' | 'skip_next' | 'exit' | 'ignore';
+
 /**
  * Mirrors content.js::classifySavedReviewKeyEvent.
  * Guarded keyboard dispatcher for Controlled Cleanup Mode on /saved/:
@@ -1535,6 +1538,19 @@ export function classifySavedReviewKeyEvent(input: SavedReviewKeyInput): SavedRe
   if (normalizedKey === 'y') return 'stash_unsave_next';
   if (normalizedKey === 'n') return 'skip_next';
   return 'ignore';
+}
+
+/**
+ * Mirrors content.js::classifyProfileReviewKeyEvent.
+ * Guarded keyboard dispatcher for Profile Review Mode on /<username>/ (Posts, Reels, Tagged):
+ * - `Y`: Stash -> Next post (never unsaves)
+ * - `N`: Skip immediately -> Next post
+ * - `Escape`: Exit Profile Review Mode cleanly
+ */
+export function classifyProfileReviewKeyEvent(input: SavedReviewKeyInput): ProfileReviewKeyAction {
+  const action = classifySavedReviewKeyEvent(input);
+  if (action === 'stash_unsave_next') return 'stash_next';
+  return action;
 }
 
 export interface ModalNextButtonCandidate {

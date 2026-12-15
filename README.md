@@ -29,9 +29,9 @@ Rusty Squirrel uses two clear actions across Instagram:
   ```
   Items archived from **Saved** automatically route into their true Instagram category (`Posts` or `Reels`) instead of creating a redundant `saved` folder.
 - **Unified Floating Docks & Acorn Mode**: Compact, draggable floating docks tailored to **Saved** (top-center default), **Profile**, **Reel**, and **Story/Highlight** pages—with collapsible advanced options, live per-file byte/percentage progress, and one-click collapse into a tiny **Acorn** icon.
-- **Controlled Cleanup Mode (`Review`) on Saved**:
-  - Open any post on `/saved/` and enable **Review** mode on the dock to triage with your keyboard:
-    - **`Y`** — Stash post -> auto-unsave (if enabled) -> advance to next post
+- **Review Mode (`Review` / `Pilah`) on Saved & Profile Pages**:
+  - Open any `/saved/` page or Instagram profile (`/<username>/`, `/reels/`, `/tagged/`) and click **Review** on the floating dock to triage posts with your keyboard (automatically opens the first post if no modal is open):
+    - **`Y`** — Stash post -> advance to next post (also auto-unsaves on `/saved/` when enabled)
     - **`N`** — Skip immediately -> advance to next post
     - **`Esc`** — Exit Review mode
 - **Smart Saved & Batch Controls**:
