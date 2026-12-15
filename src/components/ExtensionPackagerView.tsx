@@ -79,8 +79,8 @@ export function ExtensionPackagerView({
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
               {isEn
-                ? 'Manifest V3 bundle with Stash & Hoard (default 30) controls, keyboard Review Mode on Saved & Profile pages (Y = Stash + Next, N = Skip), Keep Collections guard, compact 4-mode docks (Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Direct Folder & .zip modes, and the Rust/WASM crate.'
-                : 'Bundel Manifest V3 lengkap dengan kontrol Stash & Hoard (default 30), Mode Pilah keyboard di halaman Saved & Profil (Y = Stash + Next, N = Lewati), pelindung item Collection, dock 4 mode ringkas (ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
+                ? 'Manifest V3 bundle with Stash, Hoard (default 30), and Forage keyboard triage on Saved & Profile pages (Y = Stash + Next, N = Skip), Keep Collections guard, compact 4-mode docks (Acorn mini icon), clean RustySquirrel/<username>/Posts|Reels|Stories|Highlights folders, Direct Folder & .zip modes, and the Rust/WASM crate.'
+                : 'Bundel Manifest V3 lengkap dengan kontrol Stash, Hoard (default 30), dan Mode Forage (memilah satu per satu) di halaman Saved & Profil (Y = Stash + Next, N = Lewati), pelindung item Collection, dock 4 mode ringkas (ikon kecil buah ek), folder rapi RustySquirrel/<username>/Posts|Reels|Stories|Highlights, mode Folder Langsung & .zip, serta crate Rust/WASM.'}
             </p>
           </div>
         </div>
@@ -143,16 +143,16 @@ export function ExtensionPackagerView({
         <div className="liquid-glass rounded-3xl p-5 space-y-2">
           <BookmarkCheck className="w-5 h-5 text-[#E1306C]" />
           <h2 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-            {isEn ? 'Saved Hoard, Review (Y/N) & Collection Guard' : 'Hoard Saved, Mode Pilah (Y/N) & Pelindung Koleksi'}
+            {isEn ? 'Hoard, Forage (Y/N) & Collection Guard' : 'Hoard, Mode Forage (Y/N) & Pelindung Koleksi'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {isEn ? (
               <>
-                On <code className="font-mono text-[11px]">/saved/</code>, bulk <strong>Hoard</strong> (default <strong>30</strong>) or triage post-by-post in <strong>Review</strong> mode (press <strong>Y</strong> to Stash + Auto-unsave + Next, <strong>N</strong> to Skip), with an option to keep Collection items saved.
+                On <code className="font-mono text-[11px]">/saved/</code> and profiles, bulk <strong>Hoard</strong> (default <strong>30</strong>) or sift post-by-post in <strong>Forage</strong> mode (press <strong>Y</strong> to Stash + Next, <strong>N</strong> to Skip), with auto-unsave and a Keep collections guard on Saved.
               </>
             ) : (
               <>
-                Di <code className="font-mono text-[11px]">/saved/</code>, jalankan <strong>Hoard</strong> (default <strong>30</strong>) atau mode <strong>Pilah</strong> terkontrol (tekan <strong>Y</strong> = Stash + Unsave + Next, <strong>N</strong> = Lewati), lengkap dengan opsi mempertahankan item yang masuk Collection.
+                Di <code className="font-mono text-[11px]">/saved/</code> dan halaman profil, jalankan <strong>Hoard</strong> (default <strong>30</strong>) atau <strong>Forage</strong> untuk memilah satu per satu (tekan <strong>Y</strong> = Stash + Next, <strong>N</strong> = Lewati), lengkap dengan auto-unsave dan pelindung Collection di Saved.
               </>
             )}
           </p>

@@ -6,14 +6,15 @@ Everything runs **100% locally** inside your browser using your existing Instagr
 
 ---
 
-## Stash vs. Hoard
+## Stash, Hoard & Forage
 
-Rusty Squirrel uses two clear actions across Instagram:
+Rusty Squirrel uses three squirrel-inspired actions across Instagram:
 
 | Action | Purpose | Where it appears |
 | --- | --- | --- |
 | **Stash** | Save a single item in original quality (1 post/carousel, 1 Reel, or 1 active Story/Highlight slide) | Inline post button, modal post view, Story & Reel floating docks |
 | **Hoard** | Bulk archive multiple items at once (default limit: `30` posts, `0` = all) | Profile dock, Saved Posts dock, Story/Highlight dock, and extension popup |
+| **Forage** | Sift posts one by one with keyboard shortcuts (`Y` = Stash + Next, `H` = Next slide, `N` = Skip, `Esc` = Exit) | Saved Posts dock & Profile dock |
 
 ---
 
@@ -29,11 +30,12 @@ Rusty Squirrel uses two clear actions across Instagram:
   ```
   Items archived from **Saved** automatically route into their true Instagram category (`Posts` or `Reels`) instead of creating a redundant `saved` folder.
 - **Unified Floating Docks & Acorn Mode**: Compact, draggable floating docks tailored to **Saved** (top-center default), **Profile**, **Reel**, and **Story/Highlight** pages—with collapsible advanced options, live per-file byte/percentage progress, and one-click collapse into a tiny **Acorn** icon.
-- **Review Mode (`Review` / `Pilah`) on Saved & Profile Pages**:
-  - Open any `/saved/` page or Instagram profile (`/<username>/`, `/reels/`, `/tagged/`) and click **Review** on the floating dock to triage posts with your keyboard (automatically opens the first post if no modal is open):
+- **Forage Mode on Saved & Profile Pages**:
+  - Open any `/saved/` page or Instagram profile (`/<username>/`, `/reels/`, `/tagged/`) and click **Forage** on the floating dock to sift posts with your keyboard (automatically opens the first post if no modal is open):
     - **`Y`** — Stash post -> advance to next post (also auto-unsaves on `/saved/` when enabled)
+    - **`H`** — View next slide inside the current carousel post (never advances to the next post)
     - **`N`** — Skip immediately -> advance to next post
-    - **`Esc`** — Exit Review mode
+    - **`Esc`** — Exit Forage mode
 - **Smart Saved & Batch Controls**:
   - **Verified Auto-Unsave**: Only unsaves a post after every slide in the post finishes writing cleanly.
   - **Keep Collection Items Saved**: Optionally downloads posts belonging to Instagram Collections while cancelling the 2-click collection unsave confirmation so your curated collections stay intact.

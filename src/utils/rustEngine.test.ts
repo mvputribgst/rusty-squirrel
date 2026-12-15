@@ -45,6 +45,7 @@ import {
   normalizeShortcodeKey,
   partitionVideoOnlyPostGroups,
   pickModalNextPostButtonIndex,
+  pickModalNextSlideButtonIndex,
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
   resolveActiveSlideIndexFromRatios,
@@ -1428,6 +1429,17 @@ test('classifySavedReviewKeyEvent handles Y, N, Escape and ignores unsafe/busy/e
   assert.equal(classifySavedReviewKeyEvent({ ...base, hasOpenPostDialog: false }), 'ignore');
   assert.equal(classifySavedReviewKeyEvent({ ...base, reviewActive: false }), 'ignore');
   assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'a' }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'h' }), 'next_slide');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'H' }), 'next_slide');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'h', hasOpenPostDialog: false }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'h', isEditableTarget: true }), 'ignore');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, key: 'h', busy: true }), 'ignore');
+  // Last-post lock: Y/N must NEVER re-stash or skip once reachedEnd is true, while H still views slides and Escape still exits
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reachedEnd: true, key: 'y' }), 'end_reached');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reachedEnd: true, key: 'N' }), 'end_reached');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reachedEnd: true, key: 'h' }), 'next_slide');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reachedEnd: true, hasOpenPostDialog: false, key: 'y' }), 'end_reached');
+  assert.equal(classifySavedReviewKeyEvent({ ...base, reachedEnd: true, key: 'Escape' }), 'exit');
 });
 
 test('pickModalNextPostButtonIndex selects outer modal Next Post button and ignores Carousel Next Slide & Previous', () => {
@@ -1457,7 +1469,51 @@ test('pickModalNextPostButtonIndex selects outer modal Next Post button and igno
   );
 });
 
-test('classifyProfileReviewKeyEvent maps Y to stash_next (no unsave), N to skip_next, Escape to exit, and enforces guardrails', () => {
+test('pickModalNextSlideButtonIndex picks inner Carousel Next Slide and never clicks outer Modal Next Post', () => {
+  const wideDialog = { left: 220, right: 1220, width: 1000 };
+  const viewportWidth = 1440;
+  // Wide split modal with both outer Next Post (x=1390) and inner Carousel Next Slide (x=760)
+  assert.equal(
+    pickModalNextSlideButtonIndex(
+      [
+        { label: 'Go back', centerX: 250, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+        { label: 'Next', centerX: 760, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+        { label: 'Next', centerX: 1390, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+      ],
+      wideDialog,
+      viewportWidth
+    ),
+    1
+  );
+  // Final slide of carousel or single post (only outer Next Post + Carousel Previous remain) -> must return -1
+  assert.equal(
+    pickModalNextSlideButtonIndex(
+      [
+        { label: 'Kembali', centerX: 250, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+        { label: 'Berikutnya', centerX: 1390, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+        { label: 'Next', centerX: 1200, centerY: 450, isOutsidePostCard: false, insideMediaFrame: false },
+      ],
+      wideDialog,
+      viewportWidth
+    ),
+    -1
+  );
+  // Indonesian label inside narrow single-column modal
+  const narrowDialog = { left: 470, right: 970, width: 500 };
+  assert.equal(
+    pickModalNextSlideButtonIndex(
+      [
+        { label: 'Berikutnya', centerX: 945, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+        { label: 'Berikutnya', centerX: 1020, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+      ],
+      narrowDialog,
+      viewportWidth
+    ),
+    0
+  );
+});
+
+test('classifyProfileReviewKeyEvent maps Y to stash_next (no unsave), H to next_slide, N to skip_next, Escape to exit, and enforces guardrails', () => {
   const base = {
     key: 'y',
     hasModifier: false,
@@ -1470,6 +1526,8 @@ test('classifyProfileReviewKeyEvent maps Y to stash_next (no unsave), N to skip_
   };
   assert.equal(classifyProfileReviewKeyEvent(base), 'stash_next');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'Y' }), 'stash_next');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'h' }), 'next_slide');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'H' }), 'next_slide');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'n' }), 'skip_next');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'N' }), 'skip_next');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'Escape' }), 'exit');
@@ -1482,6 +1540,11 @@ test('classifyProfileReviewKeyEvent maps Y to stash_next (no unsave), N to skip_
   assert.equal(classifyProfileReviewKeyEvent({ ...base, hasOpenPostDialog: false }), 'ignore');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, reviewActive: false }), 'ignore');
   assert.equal(classifyProfileReviewKeyEvent({ ...base, key: 'x' }), 'ignore');
+  // Last-post lock on Profile Forage Mode
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, reachedEnd: true, key: 'y' }), 'end_reached');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, reachedEnd: true, key: 'n' }), 'end_reached');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, reachedEnd: true, key: 'h' }), 'next_slide');
+  assert.equal(classifyProfileReviewKeyEvent({ ...base, reachedEnd: true, key: 'Escape' }), 'exit');
 });
 
 test('shouldPreserveFloatingDock keeps Saved and Profile docks alive while Review Mode is active', () => {
@@ -1527,7 +1590,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.9.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.10.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1755,14 +1818,33 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   assert.ok(contentJs.includes('savedReviewModeActive'));
   assert.ok(contentJs.includes("reviewBanner.dataset.rustyReviewBanner = '1'"));
   assert.ok(contentJs.includes('keptCollectionSuffix'));
-  // v1.9.0 Profile Review Mode (Y = Stash + Next, N = Skip, Esc = Exit)
+  // v1.9.0+ Profile & Saved Forage Mode (Y = Stash + Next, N = Skip, Esc = Exit)
   assert.ok(contentJs.includes('profileReviewModeActive'));
   assert.ok(contentJs.includes('classifyProfileReviewKeyEvent'));
   assert.ok(contentJs.includes("profileReviewBanner.dataset.rustyProfileReviewBanner = '1'"));
+  assert.ok(contentJs.includes("reviewBtn: 'Forage'"));
+  assert.ok(contentJs.includes("reviewStopBtn: 'Stop Forage'"));
   assert.ok(contentJs.includes('reviewProfileHint'));
   assert.ok(contentJs.includes('reviewProfileStatsLine'));
   assert.ok(contentJs.includes('reviewProfileOpeningFirst'));
   assert.ok(contentJs.includes('reviewProfileExited'));
+  // v1.9.2 Last-post Stash lock + high-visibility amber warning banner & bottom-center toast
+  assert.ok(contentJs.includes('showForageEndToast'));
+  assert.ok(contentJs.includes('removeForageEndToast'));
+  assert.ok(contentJs.includes('reviewLastPostWarning'));
+  assert.ok(contentJs.includes('reviewLastPostToast'));
+  assert.ok(contentJs.includes('markSavedReviewEndReached'));
+  assert.ok(contentJs.includes('markProfileReviewEndReached'));
+  assert.ok(contentJs.includes("action === 'end_reached'"));
+  // v1.10.0 H shortcut for Carousel Next Slide in Saved & Profile Forage Mode
+  assert.ok(contentJs.includes('pickModalNextSlideButtonIndex'));
+  assert.ok(contentJs.includes('findModalNextSlideButton'));
+  assert.ok(contentJs.includes('advanceToNextSlideInModal'));
+  assert.ok(contentJs.includes('isInsideCarouselMediaFrame'));
+  assert.ok(contentJs.includes("reviewKeyHBtn: 'H · Slide'"));
+  assert.ok(contentJs.includes("action === 'next_slide'"));
+  assert.ok(contentJs.includes('handleReviewKeyH'));
+  assert.ok(contentJs.includes('handleProfileReviewKeyH'));
 
   for (const jsFile of enFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
@@ -1892,10 +1974,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.9.0'), '1.9.0');
-  assert.equal(normalizeSemverTriplet('v1.9.0'), '1.9.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.9.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.9.0');
+  assert.equal(normalizeSemverTriplet('1.10.0'), '1.10.0');
+  assert.equal(normalizeSemverTriplet('v1.10.0'), '1.10.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.10.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.10.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');

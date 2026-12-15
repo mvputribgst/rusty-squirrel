@@ -222,15 +222,15 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'saved',
       label: 'Postingan Tersimpan',
-      shortDesc: 'Dock Rusty · Saved: Hoard, Pilah (Y/N) & jaga koleksi',
+      shortDesc: 'Dock Rusty · Saved: Hoard, Forage (Y/H/N) & jaga koleksi',
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
-      headline: 'Hoard massal, Mode Pilah (Y/N), & pelindung item Collection',
+      headline: 'Hoard massal, Mode Forage (Y/H/N), & pelindung item Collection',
       summary:
-        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved tampil ringkas di tengah atas layar dengan tombol Hoard (default 30 + auto-unsave) dan Mode Pilah terkontrol (tekan Y = Stash + Unsave + Next, N = Lewati), plus opsi Pertahankan koleksi agar item dalam Collection tidak ikut ter-unsave.',
+        'Buka halaman Saved -> All Posts atau koleksi tersimpan. Dock Rusty · Saved tampil ringkas di tengah atas layar dengan tombol Hoard (default 30 + auto-unsave) dan Mode Forage untuk memilah satu per satu (Y = Stash + Unsave + Next, H = Slide berikutnya, N = Lewati), plus opsi Pertahankan koleksi agar item dalam Collection tidak ikut ter-unsave.',
       whereItAppears: 'Tengah atas layar di /<username>/saved/all-posts/ dan koleksi /saved/<nama>/<id>/',
       howToUse: [
-        'Klik Hoard untuk mengunduh massal (default 30 post + auto-unsave), atau klik Pilah untuk pembersihan satu per satu dengan keyboard.',
-        'Saat Mode Pilah aktif pada modal postingan, tekan Y untuk Stash + Unsave otomatis + Next, tekan N untuk Lewati (Next), atau Esc untuk keluar.',
+        'Klik Hoard untuk mengunduh massal (default 30 post + auto-unsave), atau klik Forage untuk memilah satu per satu dengan keyboard.',
+        'Saat Mode Forage aktif pada modal postingan, tekan Y untuk Stash + Unsave otomatis + Next, H untuk melihat slide carousel berikutnya, N untuk Lewati (Next), atau Esc untuk keluar.',
         'Buka tombol Opsi (sliders) untuk mengaktifkan Pertahankan koleksi agar item di dalam Collection tetap diunduh tetapi tidak di-unsave.',
       ],
       localNote:
@@ -314,15 +314,15 @@ const SURFACE_TABS_BY_LANG: Record<AppLanguage, SurfaceTabMeta[]> = {
     {
       id: 'saved',
       label: 'Saved Posts',
-      shortDesc: 'Rusty · Saved: Hoard, Review (Y/N) & keep collections',
+      shortDesc: 'Rusty · Saved: Hoard, Forage (Y/H/N) & keep collections',
       urlBar: 'https://www.instagram.com/oakhollow.vault/saved/all-posts/',
-      headline: 'Bulk Hoard, Review Mode (Y/N), & Collection unsave guard',
+      headline: 'Bulk Hoard, Forage Mode (Y/H/N), & Collection unsave guard',
       summary:
-        'Open Saved -> All Posts or any collection. The compact top-center Rusty · Saved dock offers bulk Hoard (default 30 + auto-unsave), controlled Review Mode (press Y = Stash + Auto-unsave + Next, N = Skip), and a Keep collections option that keeps Collection items saved.',
+        'Open Saved -> All Posts or any collection. The compact top-center Rusty · Saved dock offers bulk Hoard (default 30 + auto-unsave), keyboard Forage Mode (Y = Stash + Auto-unsave + Next, H = Next slide, N = Skip), and a Keep collections option that keeps Collection items saved.',
       whereItAppears: 'Top-center on /<username>/saved/all-posts/ and /saved/<collection>/<id>/',
       howToUse: [
-        'Click Hoard for bulk archiving (30 posts + auto-unsave ready), or click Review for keyboard-controlled post-by-post cleanup.',
-        'In Review Mode with a post open, press Y to Stash + Auto-unsave + advance Next, press N to Skip (Next), or Esc to exit.',
+        'Click Hoard for bulk archiving (30 posts + auto-unsave ready), or click Forage to sift posts one by one with your keyboard.',
+        'In Forage Mode with a post open, press Y to Stash + Auto-unsave + advance Next, H to view the next carousel slide, N to Skip (Next), or Esc to exit.',
         'Toggle Options (sliders) to enable Keep collections so posts saved inside an Instagram Collection are downloaded without being unsaved.',
       ],
       localNote:
@@ -382,20 +382,40 @@ const REEL_SLIDES_BY_LANG: Record<
 
 const SAVED_GRID_BY_LANG: Record<
   AppLanguage,
-  { id: string; image: string; label: string; inCollection?: boolean }[]
+  { id: string; image: string; label: string; inCollection?: boolean; slides?: string[] }[]
 > = {
   id: [
-    { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Biji Ek Tuntorp' },
+    {
+      id: 'sv-1',
+      image: SQUIRREL_POST_IMG,
+      label: 'Biji Ek Tuntorp',
+      slides: [SQUIRREL_POST_IMG, SQUIRREL_HIGHLIGHT_IMG, SQUIRREL_STORY_IMG],
+    },
     { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Ek Keila', inCollection: true },
-    { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Daun Gugur' },
+    {
+      id: 'sv-3',
+      image: SQUIRREL_REEL_AUTUMN_IMG,
+      label: 'Daun Gugur',
+      slides: [SQUIRREL_REEL_AUTUMN_IMG, SQUIRREL_POST_IMG],
+    },
     { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Sarang Oak', inCollection: true },
     { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Tupai Merah' },
     { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
   ],
   en: [
-    { id: 'sv-1', image: SQUIRREL_POST_IMG, label: 'Tuntorp Acorns' },
+    {
+      id: 'sv-1',
+      image: SQUIRREL_POST_IMG,
+      label: 'Tuntorp Acorns',
+      slides: [SQUIRREL_POST_IMG, SQUIRREL_HIGHLIGHT_IMG, SQUIRREL_STORY_IMG],
+    },
     { id: 'sv-2', image: SQUIRREL_HIGHLIGHT_IMG, label: 'Keila Acorn', inCollection: true },
-    { id: 'sv-3', image: SQUIRREL_REEL_AUTUMN_IMG, label: 'Autumn Leaves' },
+    {
+      id: 'sv-3',
+      image: SQUIRREL_REEL_AUTUMN_IMG,
+      label: 'Autumn Leaves',
+      slides: [SQUIRREL_REEL_AUTUMN_IMG, SQUIRREL_POST_IMG],
+    },
     { id: 'sv-4', image: SQUIRREL_PRIVATE_IMG, label: 'Oak Hollow', inCollection: true },
     { id: 'sv-5', image: SQUIRREL_STORY_IMG, label: 'Red Squirrel' },
     { id: 'sv-6', image: SQUIRREL_REEL_HAZELNUT_IMG, label: 'Hazelnut' },
@@ -424,7 +444,9 @@ export function ExtensionGuideView({
   const [savedSkipVideos, setSavedSkipVideos] = useState<boolean>(false);
   const [savedOptionsOpen, setSavedOptionsOpen] = useState<boolean>(false);
   const [savedReviewActive, setSavedReviewActive] = useState<boolean>(false);
+  const [savedReviewReachedEnd, setSavedReviewReachedEnd] = useState<boolean>(false);
   const [savedReviewIndex, setSavedReviewIndex] = useState<number>(0);
+  const [savedReviewSlideIdx, setSavedReviewSlideIdx] = useState<number>(0);
   const [savedReviewStats, setSavedReviewStats] = useState<{
     stashed: number;
     unsaved: number;
@@ -578,6 +600,14 @@ export function ExtensionGuideView({
   };
 
   const handleReviewSimAction = (decision: 'y' | 'n') => {
+    if (savedReviewReachedEnd) {
+      setSavedStatus(
+        isEn
+          ? '⚠️ Reached the last post — Stash locked to prevent duplicates. Press Esc to exit.'
+          : '⚠️ Postingan terakhir tercapai — Stash dikunci agar tidak dobel. Tekan Esc untuk keluar.'
+      );
+      return;
+    }
     const currentItem = savedGridItems[savedReviewIndex];
     if (!currentItem) return;
     if (decision === 'y') {
@@ -615,9 +645,34 @@ export function ExtensionGuideView({
     }
     if (savedReviewIndex < savedGridItems.length - 1) {
       setSavedReviewIndex((idx) => idx + 1);
+      setSavedReviewSlideIdx(0);
+    } else {
+      setSavedReviewReachedEnd(true);
+      setSavedStatus(
+        isEn
+          ? '⚠️ Reached the last post! Stash is locked to prevent duplicates. Press Esc to exit.'
+          : '⚠️ Postingan terakhir tercapai! Stash dikunci agar tidak dobel. Tekan Esc untuk keluar.'
+      );
+    }
+  };
+
+  const handleReviewSimNextSlide = () => {
+    const currentItem = savedGridItems[savedReviewIndex];
+    if (!currentItem) return;
+    const totalSlides = currentItem.slides?.length ?? 1;
+    if (savedReviewSlideIdx < totalSlides - 1) {
+      const nextIdx = savedReviewSlideIdx + 1;
+      setSavedReviewSlideIdx(nextIdx);
+      setSavedStatus(
+        isEn
+          ? `[H] Viewing slide ${nextIdx + 1}/${totalSlides} of "${currentItem.label}"`
+          : `[H] Melihat slide ${nextIdx + 1}/${totalSlides} dari "${currentItem.label}"`
+      );
     } else {
       setSavedStatus(
-        isEn ? 'Review complete! Reached the last post.' : 'Mode Pilah selesai! Sudah di postingan terakhir.'
+        isEn
+          ? '[H] No next slide (last slide or single post).'
+          : '[H] Tidak ada slide berikutnya (slide terakhir / bukan carousel).'
       );
     }
   };
@@ -633,6 +688,11 @@ export function ExtensionGuideView({
       if (key === 'escape') {
         event.preventDefault();
         setSavedReviewActive(false);
+        setSavedReviewReachedEnd(false);
+        setSavedReviewSlideIdx(0);
+      } else if (key === 'h') {
+        event.preventDefault();
+        handleReviewSimNextSlide();
       } else if (key === 'y') {
         event.preventDefault();
         handleReviewSimAction('y');
@@ -644,7 +704,7 @@ export function ExtensionGuideView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSurface, savedReviewActive, savedReviewIndex, savedAutoUnsave, savedSkipCollection, language]);
+  }, [activeSurface, savedReviewActive, savedReviewIndex, savedReviewSlideIdx, savedReviewReachedEnd, savedAutoUnsave, savedSkipCollection, language]);
 
   return (
     <div className="space-y-12 pb-16">
@@ -750,7 +810,7 @@ export function ExtensionGuideView({
         </div>
       </section>
 
-      {/* Section 1.5: Kamus si Rusty — Stash vs Hoard */}
+      {/* Section 1.5: Kamus si Rusty — Stash, Hoard & Forage */}
       <section
         id="kamus-rusty"
         data-testid="kamus-rusty-section"
@@ -759,20 +819,20 @@ export function ExtensionGuideView({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
           <div className="space-y-1">
             <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
-              {isEn ? "Rusty's Glossary: Stash vs Hoard" : 'Kamus si Rusty: Stash vs Hoard'}
+              {isEn ? "Rusty's Glossary: Stash, Hoard & Forage" : 'Kamus si Rusty: Stash, Hoard & Forage'}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
               {isEn
-                ? 'Two clear buttons across Instagram—no redundant "HD" suffixes because Rusty always downloads the highest native resolution automatically.'
-                : 'Dua istilah ringkas di seluruh tombol Instagram—tanpa embel-embel "HD" karena Rusty otomatis selalu mengambil kualitas asli tertinggi.'}
+                ? 'Three clear squirrel-inspired actions across Instagram—no redundant "HD" suffixes because Rusty always downloads the highest native resolution automatically.'
+                : 'Tiga istilah ringkas ala tupai di seluruh tombol Instagram—tanpa embel-embel "HD" karena Rusty otomatis selalu mengambil kualitas asli tertinggi.'}
             </p>
           </div>
           <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            {isEn ? 'Stash · Hoard · Clean Folders' : 'Memungut · Mengumpulkan · Folder Rapi'}
+            {isEn ? 'Stash · Hoard · Forage' : 'Memungut · Mengumpulkan · Memilah'}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-3">
               <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
@@ -795,13 +855,29 @@ export function ExtensionGuideView({
                 Hoard
               </h3>
               <span className="text-xs font-medium text-[#E1306C]">
-                {isEn ? 'Bulk Archive · Default 30' : 'Mengumpulkan · Massal (Default 30)'}
+                {isEn ? 'Bulk Archive · Default 30' : 'Mengumpulkan · Massal'}
               </span>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               {isEn
                 ? 'Use Hoard to collect many posts at once from a Profile, Saved Posts, or all slides of a Story/Highlight. Bulk Hoard defaults to 30 posts (set 0 for all), and Auto-unsave is ready by default exclusively on Saved pages.'
                 : 'Dipakai untuk mengumpulkan / mengoleksi banyak konten sekaligus dari halaman Profil, Saved, atau seluruh slide Story/Highlight. Batas default Hoard siap di 30 post (0 = semua), dan Auto-unsave aktif bawaan khusus di halaman Saved.'}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                Forage
+              </h3>
+              <span className="text-xs font-medium text-[#E1306C]">
+                {isEn ? 'Sift One-by-One · Y / H / N' : 'Memilah · Satu per Satu'}
+              </span>
+            </div>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {isEn
+                ? 'Use Forage on Saved or Profile pages to inspect posts one by one with your keyboard: press Y to Stash and advance Next (plus Auto-unsave on Saved), H to view the next carousel slide, N to skip straight to the next post, or Esc to exit cleanly.'
+                : 'Dipakai di halaman Saved maupun Profil untuk memilah postingan satu per satu pakai keyboard: tekan Y untuk Stash lalu lanjut ke post berikutnya (plus Auto-unsave di Saved), H untuk lihat slide carousel berikut, N untuk lewati, atau Esc untuk keluar.'}
             </p>
           </div>
         </div>
@@ -1266,21 +1342,25 @@ export function ExtensionGuideView({
                             onClick={() => {
                               if (savedReviewActive) {
                                 setSavedReviewActive(false);
+                                setSavedReviewReachedEnd(false);
+                                setSavedReviewSlideIdx(0);
                               } else {
                                 setSavedReviewStats({ stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 });
                                 setSavedReviewIndex(0);
+                                setSavedReviewSlideIdx(0);
+                                setSavedReviewReachedEnd(false);
                                 setSavedReviewActive(true);
                                 setSavedStatus(
                                   isEn
-                                    ? 'Review Mode ready! Press Y (Stash + Unsave + Next) or N (Skip).'
-                                    : 'Mode Pilah siap! Tekan Y (Stash + Unsave + Next) atau N (Lewati).'
+                                    ? 'Forage Mode ready! Press Y (Stash + Unsave + Next), H (Next slide), or N (Skip).'
+                                    : 'Mode Forage siap! Tekan Y (Stash + Unsave + Next), H (Slide berikut), atau N (Lewati).'
                                 );
                               }
                             }}
                             title={
                               isEn
-                                ? 'Controlled cleanup mode: Y = Stash + Unsave + Next · N = Skip'
-                                : 'Mode pembersihan terkontrol: Y = Stash + Unsave + Next · N = Lewati'
+                                ? 'Forage — sift posts one by one: Y = Stash + Unsave + Next · H = Next slide · N = Skip'
+                                : 'Forage — memilah satu per satu: Y = Stash + Unsave + Next · H = Slide berikut · N = Lewati'
                             }
                             className={`h-7 px-2.5 rounded-full text-xs font-semibold inline-flex items-center whitespace-nowrap border transition-colors cursor-pointer ${
                               savedReviewActive
@@ -1288,13 +1368,7 @@ export function ExtensionGuideView({
                                 : 'bg-white/10 hover:bg-white/15 border-white/20 text-slate-100'
                             }`}
                           >
-                            {savedReviewActive
-                              ? isEn
-                                ? 'Stop Review'
-                                : 'Stop Pilah'
-                              : isEn
-                                ? 'Review'
-                                : 'Pilah'}
+                            {savedReviewActive ? 'Stop Forage' : 'Forage'}
                           </button>
                           <button
                             type="button"
@@ -1379,20 +1453,32 @@ export function ExtensionGuideView({
                         </div>
                       )}
 
-                      {/* Active Controlled Cleanup Banner (Y / N / Esc) */}
+                      {/* Active Forage Banner (Y / H / N / Esc) + High-Visibility End Warning */}
                       {savedReviewActive && (
                         <div
                           data-testid="sim-saved-review-banner"
-                          className="rounded-xl bg-[#E1306C]/15 border border-pink-400/35 px-2.5 py-2 space-y-1.5"
+                          className={`rounded-xl px-2.5 py-2 space-y-1.5 transition-all ${
+                            savedReviewReachedEnd
+                              ? 'bg-amber-500/20 border-2 border-amber-400 shadow-[0_0_0_2px_rgba(251,191,36,0.22)]'
+                              : 'bg-[#E1306C]/15 border border-pink-400/35'
+                          }`}
                         >
-                          <div className="text-[11px] font-semibold text-pink-200 leading-snug">
-                            {savedAutoUnsave
+                          <div
+                            className={`text-[11px] font-bold leading-snug ${
+                              savedReviewReachedEnd ? 'text-amber-200' : 'text-pink-200'
+                            }`}
+                          >
+                            {savedReviewReachedEnd
                               ? isEn
-                                ? 'Review Mode · [Y] Stash + Unsave + Next · [N] Skip · [Esc] Exit'
-                                : 'Mode Pilah · [Y] Stash + Unsave + Next · [N] Lewati · [Esc] Keluar'
-                              : isEn
-                                ? 'Review Mode · [Y] Stash + Next (unsave off) · [N] Skip · [Esc] Exit'
-                                : 'Mode Pilah · [Y] Stash + Next (unsave nonaktif) · [N] Lewati · [Esc] Keluar'}
+                                ? '⚠️ Reached the last post! Stash is locked to prevent duplicates.'
+                                : '⚠️ Postingan terakhir tercapai! Stash dikunci agar tidak dobel.'
+                              : savedAutoUnsave
+                                ? isEn
+                                  ? 'Forage Mode · [Y] Stash + Unsave + Next · [H] Next Slide · [N] Skip · [Esc] Exit'
+                                  : 'Mode Forage · [Y] Stash + Unsave + Next · [H] Slide Berikut · [N] Lewati · [Esc] Keluar'
+                                : isEn
+                                  ? 'Forage Mode · [Y] Stash + Next (unsave off) · [H] Next Slide · [N] Skip · [Esc] Exit'
+                                  : 'Mode Forage · [Y] Stash + Next (unsave nonaktif) · [H] Slide Berikut · [N] Lewati · [Esc] Keluar'}
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-[10.5px] font-mono text-slate-200 tabular-nums">
@@ -1406,20 +1492,44 @@ export function ExtensionGuideView({
                                 : ''}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleReviewSimAction('y')}
-                                className="ig-primary-btn h-6 px-2.5 rounded-full text-white text-[10.5px] font-semibold cursor-pointer"
-                              >
-                                {isEn ? 'Y · Stash & Next' : 'Y · Stash & Next'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleReviewSimAction('n')}
-                                className="h-6 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/20 text-slate-100 text-[10.5px] font-semibold cursor-pointer"
-                              >
-                                {isEn ? 'N · Skip' : 'N · Lewati'}
-                              </button>
+                              {savedReviewReachedEnd ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSavedReviewActive(false);
+                                    setSavedReviewReachedEnd(false);
+                                    setSavedReviewSlideIdx(0);
+                                  }}
+                                  className="h-6 px-3 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-extrabold cursor-pointer"
+                                >
+                                  {isEn ? 'Esc · Exit' : 'Esc · Keluar'}
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReviewSimAction('y')}
+                                    className="ig-primary-btn h-6 px-2.5 rounded-full text-white text-[10.5px] font-semibold cursor-pointer"
+                                  >
+                                    {isEn ? 'Y · Stash & Next' : 'Y · Stash & Next'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="sim-saved-next-slide-btn"
+                                    onClick={handleReviewSimNextSlide}
+                                    className="h-6 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/20 text-slate-100 text-[10.5px] font-semibold cursor-pointer"
+                                  >
+                                    H · Slide
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReviewSimAction('n')}
+                                    className="h-6 px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/20 text-slate-100 text-[10.5px] font-semibold cursor-pointer"
+                                  >
+                                    {isEn ? 'N · Skip' : 'N · Lewati'}
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1477,7 +1587,9 @@ ${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in co
                           setUnsavedIds([]);
                           setSavedCompletedCount(0);
                           setSavedReviewActive(false);
+                          setSavedReviewReachedEnd(false);
                           setSavedReviewIndex(0);
+                          setSavedReviewSlideIdx(0);
                           setSavedReviewStats({ stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 });
                           setSavedStatus('');
                         }}
@@ -1491,6 +1603,11 @@ ${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in co
                       {savedGridItems.map((item, idx) => {
                         const isUnsaved = unsavedIds.includes(item.id);
                         const isReviewCurrent = savedReviewActive && savedReviewIndex === idx;
+                        const totalSlides = item.slides?.length ?? 1;
+                        const activeImg =
+                          isReviewCurrent && item.slides
+                            ? item.slides[Math.min(savedReviewSlideIdx, totalSlides - 1)]
+                            : item.image;
                         return (
                           <div
                             key={item.id}
@@ -1501,13 +1618,23 @@ ${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in co
                             } ${isUnsaved ? 'opacity-35' : 'opacity-100'}`}
                           >
                             <img
-                              src={item.image}
+                              src={activeImg}
                               alt={item.label}
                               className="w-full h-full object-cover"
                             />
                             {item.inCollection && !isUnsaved && (
                               <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-amber-200 text-[9px] font-semibold">
                                 {isEn ? 'Collection' : 'Koleksi'}
+                              </span>
+                            )}
+                            {totalSlides > 1 && !isUnsaved && (
+                              <span
+                                data-testid={isReviewCurrent ? 'sim-saved-active-slide-badge' : undefined}
+                                className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-white text-[9px] font-mono font-semibold"
+                              >
+                                {isReviewCurrent
+                                  ? `${Math.min(savedReviewSlideIdx + 1, totalSlides)}/${totalSlides}`
+                                  : `1/${totalSlides}`}
                               </span>
                             )}
                             <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/80 to-transparent text-[10px] text-white font-medium truncate">
@@ -1551,8 +1678,8 @@ ${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in co
                   </div>
                   <div className="px-3.5 py-1.5 border-b border-white/10 bg-black/40 text-[10px] text-slate-400">
                     {isEn
-                      ? 'Stash = single save · Hoard = bulk archive'
-                      : 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal)'}
+                      ? 'Stash = single save · Hoard = bulk archive · Forage = sift one by one'
+                      : 'Stash = memungut · Hoard = mengumpulkan · Forage = memilah satu per satu'}
                   </div>
 
                   <div className="p-3.5 space-y-2.5">

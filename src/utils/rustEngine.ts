@@ -1511,18 +1511,32 @@ export interface SavedReviewKeyInput {
   isEditableTarget: boolean;
   hasModifier: boolean;
   isRepeat: boolean;
+  reachedEnd?: boolean;
 }
 
-export type SavedReviewKeyAction = 'stash_unsave_next' | 'skip_next' | 'exit' | 'ignore';
+export type SavedReviewKeyAction =
+  | 'stash_unsave_next'
+  | 'skip_next'
+  | 'next_slide'
+  | 'end_reached'
+  | 'exit'
+  | 'ignore';
 
-export type ProfileReviewKeyAction = 'stash_next' | 'skip_next' | 'exit' | 'ignore';
+export type ProfileReviewKeyAction =
+  | 'stash_next'
+  | 'skip_next'
+  | 'next_slide'
+  | 'end_reached'
+  | 'exit'
+  | 'ignore';
 
 /**
  * Mirrors content.js::classifySavedReviewKeyEvent.
- * Guarded keyboard dispatcher for Controlled Cleanup Mode on /saved/:
- * - `Y`: Stash -> Auto-unsave (if enabled) -> Next post
- * - `N`: Skip immediately -> Next post
- * - `Escape`: Exit Controlled Cleanup Mode cleanly
+ * Guarded keyboard dispatcher for Forage Mode on /saved/:
+ * - `Y`: Stash -> Auto-unsave (if enabled) -> Next post (locked to `end_reached` after last post)
+ * - `H`: View next slide inside the current carousel post (never advances to next post)
+ * - `N`: Skip immediately -> Next post (locked to `end_reached` after last post)
+ * - `Escape`: Exit Forage Mode cleanly
  */
 export function classifySavedReviewKeyEvent(input: SavedReviewKeyInput): SavedReviewKeyAction {
   if (!input.reviewActive || input.batchRunning || input.hasModifier || input.isRepeat) {
@@ -1532,9 +1546,16 @@ export function classifySavedReviewKeyEvent(input: SavedReviewKeyInput): SavedRe
   if (normalizedKey === 'escape') {
     return 'exit';
   }
-  if (input.isEditableTarget || input.busy || !input.hasOpenPostDialog) {
+  if (input.isEditableTarget || input.busy) {
     return 'ignore';
   }
+  if (input.reachedEnd && (normalizedKey === 'y' || normalizedKey === 'n')) {
+    return 'end_reached';
+  }
+  if (!input.hasOpenPostDialog) {
+    return 'ignore';
+  }
+  if (normalizedKey === 'h') return 'next_slide';
   if (normalizedKey === 'y') return 'stash_unsave_next';
   if (normalizedKey === 'n') return 'skip_next';
   return 'ignore';
@@ -1542,10 +1563,11 @@ export function classifySavedReviewKeyEvent(input: SavedReviewKeyInput): SavedRe
 
 /**
  * Mirrors content.js::classifyProfileReviewKeyEvent.
- * Guarded keyboard dispatcher for Profile Review Mode on /<username>/ (Posts, Reels, Tagged):
- * - `Y`: Stash -> Next post (never unsaves)
- * - `N`: Skip immediately -> Next post
- * - `Escape`: Exit Profile Review Mode cleanly
+ * Guarded keyboard dispatcher for Profile Forage Mode on /<username>/ (Posts, Reels, Tagged):
+ * - `Y`: Stash -> Next post (never unsaves; locked to `end_reached` after last post)
+ * - `H`: View next slide inside the current carousel post (never advances to next post)
+ * - `N`: Skip immediately -> Next post (locked to `end_reached` after last post)
+ * - `Escape`: Exit Profile Forage Mode cleanly
  */
 export function classifyProfileReviewKeyEvent(input: SavedReviewKeyInput): ProfileReviewKeyAction {
   const action = classifySavedReviewKeyEvent(input);
@@ -1593,6 +1615,54 @@ export function pickModalNextPostButtonIndex(
     }
 
     const score = (c.isOutsidePostCard ? 10000 : 0) + (nearViewportRight ? 5000 : 0) + c.centerX;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  return bestIdx;
+}
+
+/**
+ * Mirrors content.js::pickModalNextSlideButtonIndex.
+ * Picks ONLY the inner Carousel "Next slide" button inside the active post modal's media pane,
+ * strictly ignoring outer Modal "Next post" arrows and "Previous / Go back" controls.
+ * Returns -1 when the post is a single item or already on its final slide.
+ */
+export function pickModalNextSlideButtonIndex(
+  candidates: ModalNextButtonCandidate[],
+  dialogRect: { left: number; right: number; width: number },
+  viewportWidth: number
+): number {
+  if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+  const nextSlideLabelRe =
+    /^(next|berikutnya|selanjutnya|next slide|slide berikutnya|go forward|forward|maju)$/i;
+  const prevOrPostRe =
+    /(previous|prev|sebelumnya|go back|back|kembali|next post|postingan berikutnya)/i;
+
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+  const isWideSplitModal = dialogRect.width >= 680;
+  const outerRightThreshold = Math.max(dialogRect.right - 64, viewportWidth - 140);
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const cleanLabel = String(c.label || '').trim();
+    if (!nextSlideLabelRe.test(cleanLabel) || prevOrPostRe.test(cleanLabel)) continue;
+    if (c.isOutsidePostCard) continue;
+
+    const nearViewportRight = c.centerX >= outerRightThreshold;
+    if (!c.insideMediaFrame) {
+      if (nearViewportRight) continue;
+      if (isWideSplitModal && c.centerX >= dialogRect.left + dialogRect.width * 0.78) {
+        continue;
+      }
+    } else if (isWideSplitModal && nearViewportRight) {
+      continue;
+    }
+
+    const score = (c.insideMediaFrame ? 10000 : 0) + c.centerX;
     if (score > bestScore) {
       bestScore = score;
       bestIdx = i;

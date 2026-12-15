@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-15
+
+### Added
+- **`H` shortcut for Carousel Next Slide in Forage Mode**: Press **`H`** (or click **`H · Slide`**) while sifting posts in Saved or Profile Forage Mode to flip to the next slide inside the current carousel post without advancing to the next post. Automatically ignores the outer modal Next Post arrow so single-item posts or final slides never jump ahead accidentally.
+
+## [1.9.2] - 2026-12-15
+
+### Fixed
+- **Forage Mode last-post duplicate guard & high-visibility warning**: Once Forage Mode reaches the last post on Saved or Profile pages (including when Instagram's Next arrow no longer advances), pressing **`Y`** or **`N`** is now strictly locked so the final post can never be stashed twice. The dock banner turns into a high-contrast amber warning with a 1-click **`Esc · Exit`** button, paired with a prominent floating bottom-center warning toast that pulses if `Y`/`N` is pressed again.
+
+## [1.9.1] - 2026-12-15
+
+### Changed
+- Renamed keyboard post-by-post Review mode to **Forage** (`Forage` / `Stop Forage`) in both English and Bahasa Indonesia to complete Rusty Squirrel's action triplet (**Stash**, **Hoard**, **Forage**), with Indonesian descriptions explaining **Forage** as *memilah* across floating docks, tooltips, popup/settings glossaries, companion web guide, and documentation.
+
 ## [1.9.0] - 2026-12-15
 
 ### Added

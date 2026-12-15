@@ -1908,36 +1908,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       skipCollectionUnsave: 'Pertahankan koleksi',
       skipCollectionUnsaveTitle: 'Jangan unsave item yang tersimpan di Collection (yang butuh klik 2x untuk unsave)',
       keptCollectionSuffix: ' · {kept} item di collection tetap disimpan',
-      reviewBtn: 'Pilah',
-      reviewStopBtn: 'Stop Pilah',
-      reviewBtnTitle: 'Mode pembersihan terkontrol: tekan Y = Stash + Unsave + Next · N = Lewati (Next)',
-      reviewHintWithUnsave: 'Mode Pilah · [Y] Stash + Unsave + Next · [N] Lewati · [Esc] Keluar',
-      reviewHintStashOnly: 'Mode Pilah · [Y] Stash + Next (unsave nonaktif) · [N] Lewati · [Esc] Keluar',
+      reviewBtn: 'Forage',
+      reviewStopBtn: 'Stop Forage',
+      reviewBtnTitle: 'Forage — memilah satu per satu: tekan Y = Stash + Unsave + Next · H = Slide berikut · N = Lewati',
+      reviewHintWithUnsave: 'Mode Forage · [Y] Stash + Unsave + Next · [H] Slide Berikut · [N] Lewati · [Esc] Keluar',
+      reviewHintStashOnly: 'Mode Forage · [Y] Stash + Next (unsave nonaktif) · [H] Slide Berikut · [N] Lewati · [Esc] Keluar',
       reviewStatsLine: 'Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}',
       reviewStatsCollectionPart: ' · Koleksi dijaga: {kept}',
-      reviewOpeningFirst: 'Mode Pilah aktif — membuka postingan pertama...',
-      reviewReady: 'Mode Pilah siap! Tekan Y (Stash + Unsave + Next) atau N (Lewati).',
-      reviewReadyNoUnsave: 'Mode Pilah siap! Tekan Y (Stash + Next) atau N (Lewati).',
-      reviewNoPostOpen: 'Buka salah satu postingan tersimpan dulu, lalu tekan Y atau N.',
-      reviewStashing: 'Mode Pilah [Y]: Rusty sedang memungut media asli...',
-      reviewUnsaving: 'Mode Pilah [Y]: Berhasil di-stash, meng-unsave...',
+      reviewOpeningFirst: 'Mode Forage aktif — membuka postingan pertama...',
+      reviewReady: 'Mode Forage siap! Tekan Y (Stash + Unsave + Next), H (Slide berikut), atau N (Lewati).',
+      reviewReadyNoUnsave: 'Mode Forage siap! Tekan Y (Stash + Next), H (Slide berikut), atau N (Lewati).',
+      reviewNoPostOpen: 'Buka salah satu postingan tersimpan dulu, lalu tekan Y, H, atau N.',
+      reviewStashing: 'Forage [Y]: Rusty sedang memungut media asli...',
+      reviewUnsaving: 'Forage [Y]: Berhasil di-stash, meng-unsave...',
       reviewAdvancing: 'Membuka postingan berikutnya...',
-      reviewSkippedPost: 'Mode Pilah [N]: Dilewati -> membuka postingan berikutnya...',
-      reviewKeptCollection: 'Mode Pilah [Y]: Berhasil di-stash (tersimpan di Collection -> tidak di-unsave) -> lanjut...',
-      reviewStashFailed: 'Mode Pilah [Y]: Gagal Stash — tidak di-unsave. Coba Y lagi atau tekan N untuk lewati.',
-      reviewUnsaveFailed: 'Mode Pilah [Y]: Berhasil di-stash, tapi unsave gagal — cek modal sebelum lanjut.',
-      reviewLastPost: 'Mode Pilah selesai! Sudah di postingan terakhir.',
-      reviewExited: 'Mode Pilah selesai (Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}).',
+      reviewSkippedPost: 'Forage [N]: Dilewati -> membuka postingan berikutnya...',
+      reviewKeptCollection: 'Forage [Y]: Berhasil di-stash (tersimpan di Collection -> tidak di-unsave) -> lanjut...',
+      reviewStashFailed: 'Forage [Y]: Gagal Stash — tidak di-unsave. Coba Y lagi atau tekan N untuk lewati.',
+      reviewUnsaveFailed: 'Forage [Y]: Berhasil di-stash, tapi unsave gagal — cek modal sebelum lanjut.',
+      reviewLastPost: 'Mode Forage selesai! Sudah di postingan terakhir.',
+      reviewExited: 'Mode Forage selesai (Dipungut: {stashed} · Unsave: {unsaved} · Dilewati: {skipped}).',
       reviewKeyYBtn: 'Y · Stash & Next',
+      reviewKeyHBtn: 'H · Slide',
       reviewKeyNBtn: 'N · Lewati',
-      reviewProfileBtnTitle: 'Mode Pilah profil: tekan Y = Stash + Next · N = Lewati (Next)',
-      reviewProfileHint: 'Mode Pilah Profil · [Y] Stash + Next · [N] Lewati · [Esc] Keluar',
+      reviewNextSlide: 'Forage [H]: Membuka slide berikutnya...',
+      reviewNoNextSlide: 'Forage [H]: Tidak ada slide berikutnya (slide terakhir / bukan carousel).',
+      reviewProfileBtnTitle: 'Forage — memilah profil satu per satu: tekan Y = Stash + Next · H = Slide berikut · N = Lewati',
+      reviewProfileHint: 'Mode Forage Profil · [Y] Stash + Next · [H] Slide Berikut · [N] Lewati · [Esc] Keluar',
       reviewProfileStatsLine: 'Dipungut: {stashed} · Dilewati: {skipped}',
-      reviewProfileOpeningFirst: 'Mode Pilah aktif — membuka postingan pertama @{user}...',
-      reviewProfileReady: 'Mode Pilah siap! Tekan Y (Stash + Next) atau N (Lewati).',
-      reviewProfileNoPostOpen: 'Buka salah satu postingan profil dulu, lalu tekan Y atau N.',
-      reviewProfileStashFailed: 'Mode Pilah [Y]: Gagal Stash. Coba Y lagi atau tekan N untuk lewati.',
-      reviewProfileExited: 'Mode Pilah profil selesai (Dipungut: {stashed} · Dilewati: {skipped}).',
+      reviewProfileOpeningFirst: 'Mode Forage aktif — membuka postingan pertama @{user}...',
+      reviewProfileReady: 'Mode Forage siap! Tekan Y (Stash + Next), H (Slide berikut), atau N (Lewati).',
+      reviewProfileNoPostOpen: 'Buka salah satu postingan profil dulu, lalu tekan Y, H, atau N.',
+      reviewProfileStashFailed: 'Forage [Y]: Gagal Stash. Coba Y lagi atau tekan N untuk lewati.',
+      reviewProfileExited: 'Mode Forage profil selesai (Dipungut: {stashed} · Dilewati: {skipped}).',
+      reviewLastPostWarning: '⚠️ Postingan terakhir tercapai! Stash dikunci agar tidak dobel.',
+      reviewLastPostToast: 'Postingan terakhir tercapai — Stash dikunci agar tidak dobel. Tekan Esc untuk keluar.',
+      reviewEndExitBtn: 'Esc · Keluar',
     },
     en: {
       stashBtn: 'Stash',
@@ -2045,36 +2051,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       skipCollectionUnsave: 'Keep collections',
       skipCollectionUnsaveTitle: 'Do not unsave items saved inside a Collection (2-click confirm dialog)',
       keptCollectionSuffix: ' · {kept} collection item(s) kept saved',
-      reviewBtn: 'Review',
-      reviewStopBtn: 'Stop Review',
-      reviewBtnTitle: 'Controlled cleanup mode: press Y = Stash + Unsave + Next · N = Skip (Next)',
-      reviewHintWithUnsave: 'Review Mode · [Y] Stash + Unsave + Next · [N] Skip · [Esc] Exit',
-      reviewHintStashOnly: 'Review Mode · [Y] Stash + Next (unsave off) · [N] Skip · [Esc] Exit',
+      reviewBtn: 'Forage',
+      reviewStopBtn: 'Stop Forage',
+      reviewBtnTitle: 'Forage — sift posts one by one: press Y = Stash + Unsave + Next · H = Next slide · N = Skip',
+      reviewHintWithUnsave: 'Forage Mode · [Y] Stash + Unsave + Next · [H] Next Slide · [N] Skip · [Esc] Exit',
+      reviewHintStashOnly: 'Forage Mode · [Y] Stash + Next (unsave off) · [H] Next Slide · [N] Skip · [Esc] Exit',
       reviewStatsLine: 'Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}',
       reviewStatsCollectionPart: ' · Collections kept: {kept}',
-      reviewOpeningFirst: 'Review Mode active — opening first saved post...',
-      reviewReady: 'Review Mode ready! Press Y (Stash + Unsave + Next) or N (Skip).',
-      reviewReadyNoUnsave: 'Review Mode ready! Press Y (Stash + Next) or N (Skip).',
-      reviewNoPostOpen: 'Open any saved post first, then press Y or N.',
-      reviewStashing: 'Review [Y]: Rusty is stashing native media...',
-      reviewUnsaving: 'Review [Y]: Stashed, unsaving post...',
+      reviewOpeningFirst: 'Forage Mode active — opening first saved post...',
+      reviewReady: 'Forage Mode ready! Press Y (Stash + Unsave + Next), H (Next slide), or N (Skip).',
+      reviewReadyNoUnsave: 'Forage Mode ready! Press Y (Stash + Next), H (Next slide), or N (Skip).',
+      reviewNoPostOpen: 'Open any saved post first, then press Y, H, or N.',
+      reviewStashing: 'Forage [Y]: Rusty is stashing native media...',
+      reviewUnsaving: 'Forage [Y]: Stashed, unsaving post...',
       reviewAdvancing: 'Opening next post...',
-      reviewSkippedPost: 'Review [N]: Skipped -> moving to next post...',
-      reviewKeptCollection: 'Review [Y]: Stashed (in Collection -> kept saved) -> next...',
-      reviewStashFailed: 'Review [Y]: Stash failed — left saved. Press Y to retry or N to skip.',
-      reviewUnsaveFailed: 'Review [Y]: Stashed, but unsave failed — check post before continuing.',
-      reviewLastPost: 'Review Mode finished! Reached the last post.',
-      reviewExited: 'Review Mode exited (Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}).',
+      reviewSkippedPost: 'Forage [N]: Skipped -> moving to next post...',
+      reviewKeptCollection: 'Forage [Y]: Stashed (in Collection -> kept saved) -> next...',
+      reviewStashFailed: 'Forage [Y]: Stash failed — left saved. Press Y to retry or N to skip.',
+      reviewUnsaveFailed: 'Forage [Y]: Stashed, but unsave failed — check post before continuing.',
+      reviewLastPost: 'Forage Mode finished! Reached the last post.',
+      reviewExited: 'Forage Mode exited (Stashed: {stashed} · Unsaved: {unsaved} · Skipped: {skipped}).',
       reviewKeyYBtn: 'Y · Stash & Next',
+      reviewKeyHBtn: 'H · Slide',
       reviewKeyNBtn: 'N · Skip',
-      reviewProfileBtnTitle: 'Profile Review Mode: press Y = Stash + Next · N = Skip (Next)',
-      reviewProfileHint: 'Profile Review · [Y] Stash + Next · [N] Skip · [Esc] Exit',
+      reviewNextSlide: 'Forage [H]: Showing next slide...',
+      reviewNoNextSlide: 'Forage [H]: No next slide (last slide or single post).',
+      reviewProfileBtnTitle: 'Forage — sift profile posts one by one: press Y = Stash + Next · H = Next slide · N = Skip',
+      reviewProfileHint: 'Profile Forage · [Y] Stash + Next · [H] Next Slide · [N] Skip · [Esc] Exit',
       reviewProfileStatsLine: 'Stashed: {stashed} · Skipped: {skipped}',
-      reviewProfileOpeningFirst: 'Review Mode active — opening first post from @{user}...',
-      reviewProfileReady: 'Review Mode ready! Press Y (Stash + Next) or N (Skip).',
-      reviewProfileNoPostOpen: 'Open any profile post first, then press Y or N.',
-      reviewProfileStashFailed: 'Review [Y]: Stash failed. Press Y to retry or N to skip.',
-      reviewProfileExited: 'Profile Review exited (Stashed: {stashed} · Skipped: {skipped}).',
+      reviewProfileOpeningFirst: 'Forage Mode active — opening first post from @{user}...',
+      reviewProfileReady: 'Forage Mode ready! Press Y (Stash + Next), H (Next slide), or N (Skip).',
+      reviewProfileNoPostOpen: 'Open any profile post first, then press Y, H, or N.',
+      reviewProfileStashFailed: 'Forage [Y]: Stash failed. Press Y to retry or N to skip.',
+      reviewProfileExited: 'Profile Forage exited (Stashed: {stashed} · Skipped: {skipped}).',
+      reviewLastPostWarning: '⚠️ Reached the last post! Stash is locked to prevent duplicates.',
+      reviewLastPostToast: 'Reached the last post — Stash locked to prevent duplicates. Press Esc to exit.',
+      reviewEndExitBtn: 'Esc · Exit',
     },
   };
 
@@ -4058,7 +4070,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const normalizedKey = String(input.key || '').trim().toLowerCase();
     if (normalizedKey === 'escape') return 'exit';
-    if (input.isEditableTarget || input.busy || !input.hasOpenPostDialog) return 'ignore';
+    if (input.isEditableTarget || input.busy) return 'ignore';
+    if (input.reachedEnd && (normalizedKey === 'y' || normalizedKey === 'n')) return 'end_reached';
+    if (!input.hasOpenPostDialog) return 'ignore';
+    if (normalizedKey === 'h') return 'next_slide';
     if (normalizedKey === 'y') return 'stash_unsave_next';
     if (normalizedKey === 'n') return 'skip_next';
     return 'ignore';
@@ -4093,6 +4108,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return bestIdx;
   }
 
+  function pickModalNextSlideButtonIndex(candidates, dialogRect, viewportWidth) {
+    if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+    const nextSlideLabelRe =
+      /^(next|berikutnya|selanjutnya|next slide|slide berikutnya|go forward|forward|maju)$/i;
+    const prevOrPostRe =
+      /(previous|prev|sebelumnya|go back|back|kembali|next post|postingan berikutnya)/i;
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+    const isWideSplitModal = dialogRect.width >= 680;
+    const outerRightThreshold = Math.max(dialogRect.right - 64, viewportWidth - 140);
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const cleanLabel = String(c.label || '').trim();
+      if (!nextSlideLabelRe.test(cleanLabel) || prevOrPostRe.test(cleanLabel)) continue;
+      if (c.isOutsidePostCard) continue;
+      const nearViewportRight = c.centerX >= outerRightThreshold;
+      if (!c.insideMediaFrame) {
+        if (nearViewportRight) continue;
+        if (isWideSplitModal && c.centerX >= dialogRect.left + dialogRect.width * 0.78) continue;
+      } else if (isWideSplitModal && nearViewportRight) {
+        continue;
+      }
+      const score = (c.insideMediaFrame ? 10000 : 0) + c.centerX;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function isInsideCarouselMediaFrame(el, postCard) {
+    if (!el || !postCard || !postCard.contains(el)) return false;
+    if (el.closest('ul')) return true;
+    const closestMediaWrap = el.closest('div[role="presentation"]');
+    if (
+      closestMediaWrap &&
+      closestMediaWrap.querySelector('img, video') &&
+      !closestMediaWrap.querySelector('section')
+    ) {
+      return true;
+    }
+    let node = el.parentElement;
+    for (let depth = 0; depth < 4 && node && node !== postCard && node !== document.body; depth++) {
+      const hasMedia = Boolean(node.querySelector('ul, img, video'));
+      const hasSidebar = Boolean(node.querySelector('section, form'));
+      if (hasMedia && !hasSidebar) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
   function findModalNextPostButton(dialog) {
     if (!dialog) return null;
     const dialogRect = dialog.getBoundingClientRect();
@@ -4118,15 +4186,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!label) continue;
       const r = el.getBoundingClientRect();
       const isOutsidePostCard = !postCard.contains(el);
-      const inCarouselUl = Boolean(el.closest('ul'));
-      const closestMediaWrap = el.closest('div[role="presentation"]');
-      const insideMediaFrame =
-        inCarouselUl ||
-        Boolean(
-          closestMediaWrap &&
-            closestMediaWrap.querySelector('img, video') &&
-            !closestMediaWrap.querySelector('section')
-        );
+      const insideMediaFrame = !isOutsidePostCard && isInsideCarouselMediaFrame(el, postCard);
       candidates.push({
         label,
         centerX: r.left + r.width / 2,
@@ -4139,6 +4199,56 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     const bestIdx = pickModalNextPostButtonIndex(candidates, dialogRect, window.innerWidth);
     return bestIdx >= 0 ? elements[bestIdx] : null;
+  }
+
+  function findModalNextSlideButton(dialog) {
+    if (!dialog) return null;
+    const dialogRect = dialog.getBoundingClientRect();
+    const postCard = dialog.querySelector('article') || dialog;
+    const modalNextPostBtn = findModalNextPostButton(dialog);
+    const controls = Array.from(postCard.querySelectorAll('button, [role="button"]')).filter((el) => {
+      if (el === modalNextPostBtn) return false;
+      if (el.closest(\`#\${DOCK_ID}\`) || el.closest('form') || el.closest('header') || el.closest('section')) {
+        return false;
+      }
+      if (el.dataset?.rustySquirrelBtn === '1') return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 14 || r.height < 14 || r.width > 120 || r.height > 120) return false;
+      return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+    });
+
+    const candidates = [];
+    const elements = [];
+    for (const el of controls) {
+      const svg = el.querySelector('svg');
+      const label = String(
+        el.getAttribute('aria-label') ||
+          el.getAttribute('title') ||
+          (svg ? getSvgAccessibleLabel(svg) : '') ||
+          ''
+      ).trim();
+      if (!label) continue;
+      const r = el.getBoundingClientRect();
+      const insideMediaFrame = isInsideCarouselMediaFrame(el, postCard);
+      candidates.push({
+        label,
+        centerX: r.left + r.width / 2,
+        centerY: r.top + r.height / 2,
+        isOutsidePostCard: false,
+        insideMediaFrame,
+      });
+      elements.push(el);
+    }
+
+    const bestIdx = pickModalNextSlideButtonIndex(candidates, dialogRect, window.innerWidth);
+    return bestIdx >= 0 ? elements[bestIdx] : null;
+  }
+
+  function advanceToNextSlideInModal(dialog) {
+    const slideBtn = findModalNextSlideButton(dialog);
+    if (!slideBtn) return { moved: false, reason: 'no_next_slide' };
+    triggerSingleReactClick(slideBtn);
+    return { moved: true };
   }
 
   async function advanceToNextPostModal(dialog, prevShortcode) {
@@ -4161,7 +4271,83 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { moved: true, shortcode: curInfo.shortcode || '' };
       }
     }
-    return { moved: true, shortcode: '' };
+    const finalDialog = findActivePostDialog();
+    const finalInfo = finalDialog ? extractPostInfoFromArticle(finalDialog) : { shortcode: '' };
+    const stayedSame =
+      window.location.href === prevHref &&
+      (!finalInfo.shortcode || !prevShortcode || finalInfo.shortcode === prevShortcode);
+    if (stayedSame) {
+      return { moved: false, reason: 'last_post' };
+    }
+    return { moved: true, shortcode: finalInfo.shortcode || '' };
+  }
+
+  const FORAGE_END_TOAST_ID = 'rusty-squirrel-forage-end-toast';
+  let forageEndToastPulseTimer = null;
+
+  function removeForageEndToast() {
+    if (forageEndToastPulseTimer) {
+      clearTimeout(forageEndToastPulseTimer);
+      forageEndToastPulseTimer = null;
+    }
+    const existing = document.getElementById(FORAGE_END_TOAST_ID);
+    if (existing) existing.remove();
+  }
+
+  function showForageEndToast(message, exitLabel, onExit, pulse = false) {
+    let toast = document.getElementById(FORAGE_END_TOAST_ID);
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = FORAGE_END_TOAST_ID;
+      toast.dataset.rustyForageEndToast = '1';
+      toast.setAttribute('role', 'alert');
+      toast.style.cssText =
+        'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:2147483645;display:flex;align-items:center;gap:10px;padding:11px 15px;border-radius:14px;background:rgba(120,53,15,0.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:2px solid #fbbf24;box-shadow:0 16px 40px rgba(0,0,0,0.6),0 0 0 3px rgba(251,191,36,0.28);color:#fef3c7;font-family:system-ui,-apple-system,sans-serif;font-size:13px;font-weight:700;line-height:1.35;max-width:min(540px,calc(100vw - 24px));box-sizing:border-box;transition:transform 0.16s ease,box-shadow 0.16s ease,border-color 0.16s ease;';
+
+      const iconSpan = document.createElement('span');
+      iconSpan.textContent = '⚠️';
+      iconSpan.style.cssText = 'font-size:17px;line-height:1;flex-shrink:0;';
+
+      const textSpan = document.createElement('span');
+      textSpan.dataset.rustyForageToastText = '1';
+      textSpan.style.cssText = 'flex:1;min-width:0;';
+
+      const exitBtn = document.createElement('button');
+      exitBtn.type = 'button';
+      exitBtn.dataset.rustyForageToastExit = '1';
+      exitBtn.style.cssText =
+        'height:28px;padding:0 11px;border-radius:999px;border:none;background:#fbbf24;color:#111827;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;flex-shrink:0;';
+
+      toast.appendChild(iconSpan);
+      toast.appendChild(textSpan);
+      toast.appendChild(exitBtn);
+      document.body.appendChild(toast);
+    }
+
+    const textEl = toast.querySelector('[data-rusty-forage-toast-text="1"]');
+    if (textEl) textEl.textContent = message;
+    const exitEl = toast.querySelector('[data-rusty-forage-toast-exit="1"]');
+    if (exitEl) {
+      exitEl.textContent = exitLabel;
+      exitEl.onclick = () => {
+        if (typeof onExit === 'function') onExit();
+      };
+    }
+
+    if (pulse) {
+      toast.style.transform = 'translateX(-50%) scale(1.04)';
+      toast.style.borderColor = '#fef08a';
+      toast.style.boxShadow = '0 18px 44px rgba(0,0,0,0.68),0 0 0 5px rgba(251,191,36,0.5)';
+      if (forageEndToastPulseTimer) clearTimeout(forageEndToastPulseTimer);
+      forageEndToastPulseTimer = setTimeout(() => {
+        const el = document.getElementById(FORAGE_END_TOAST_ID);
+        if (el) {
+          el.style.transform = 'translateX(-50%)';
+          el.style.borderColor = '#fbbf24';
+          el.style.boxShadow = '0 16px 40px rgba(0,0,0,0.6),0 0 0 3px rgba(251,191,36,0.28)';
+        }
+      }, 260);
+    }
   }
 
   // 3-Layer Resilient Unsave:
@@ -6077,26 +6263,77 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       reviewKeyYBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
 
+      const reviewKeyHBtn = document.createElement('button');
+      reviewKeyHBtn.type = 'button';
+      reviewKeyHBtn.textContent = t('reviewKeyHBtn');
+      reviewKeyHBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
       const reviewKeyNBtn = document.createElement('button');
       reviewKeyNBtn.type = 'button';
       reviewKeyNBtn.textContent = t('reviewKeyNBtn');
       reviewKeyNBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
+      const reviewEndExitBtn = document.createElement('button');
+      reviewEndExitBtn.type = 'button';
+      reviewEndExitBtn.textContent = t('reviewEndExitBtn');
+      reviewEndExitBtn.style.cssText =
+        'display:none;height:24px;padding:0 10px;border-radius:999px;border:none;background:#fbbf24;color:#111827;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;';
+
       reviewQuickBtns.appendChild(reviewKeyYBtn);
+      reviewQuickBtns.appendChild(reviewKeyHBtn);
       reviewQuickBtns.appendChild(reviewKeyNBtn);
+      reviewQuickBtns.appendChild(reviewEndExitBtn);
       reviewBottomRow.appendChild(reviewStatsEl);
       reviewBottomRow.appendChild(reviewQuickBtns);
       reviewBanner.appendChild(reviewHintRow);
       reviewBanner.appendChild(reviewBottomRow);
 
       let reviewDirectTarget = null;
+      let reviewReachedEnd = false;
+      let reviewBannerPulseTimer = null;
       let reviewStats = { stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 };
 
+      const pulseSavedEndWarning = () => {
+        reviewBanner.style.boxShadow = '0 0 0 3px rgba(251,191,36,0.55)';
+        if (reviewBannerPulseTimer) clearTimeout(reviewBannerPulseTimer);
+        reviewBannerPulseTimer = setTimeout(() => {
+          if (reviewReachedEnd) {
+            reviewBanner.style.boxShadow = '0 0 0 2px rgba(251,191,36,0.25)';
+          }
+        }, 260);
+        showForageEndToast(t('reviewLastPostToast'), t('reviewEndExitBtn'), () => exitReviewMode(true), true);
+      };
+
+      const markSavedReviewEndReached = () => {
+        reviewReachedEnd = true;
+        renderReviewBanner();
+        reviewBtn.style.background = 'rgba(245,158,11,0.28)';
+        reviewBtn.style.borderColor = 'rgba(251,191,36,0.75)';
+        reviewBtn.style.color = '#fde68a';
+        setStatus(t('reviewLastPostWarning'), false);
+        showForageEndToast(t('reviewLastPostToast'), t('reviewEndExitBtn'), () => exitReviewMode(true), true);
+      };
+
       const renderReviewBanner = () => {
-        reviewHintRow.textContent = unsaveCheck.checked
-          ? t('reviewHintWithUnsave')
-          : t('reviewHintStashOnly');
+        if (reviewReachedEnd) {
+          reviewBanner.style.background = 'rgba(245,158,11,0.22)';
+          reviewBanner.style.border = '1.5px solid rgba(251,191,36,0.88)';
+          reviewBanner.style.boxShadow = '0 0 0 2px rgba(251,191,36,0.25)';
+          reviewHintRow.style.color = '#fde68a';
+          reviewHintRow.style.fontSize = '11.5px';
+          reviewHintRow.textContent = t('reviewLastPostWarning');
+        } else {
+          reviewBanner.style.background = 'rgba(225,48,108,0.12)';
+          reviewBanner.style.border = '1px solid rgba(244,114,182,0.34)';
+          reviewBanner.style.boxShadow = 'none';
+          reviewHintRow.style.color = '#fbcfe8';
+          reviewHintRow.style.fontSize = '11px';
+          reviewHintRow.textContent = unsaveCheck.checked
+            ? t('reviewHintWithUnsave')
+            : t('reviewHintStashOnly');
+        }
         const baseStats = t('reviewStatsLine', {
           stashed: reviewStats.stashed,
           unsaved: reviewStats.unsaved,
@@ -6107,9 +6344,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? t('reviewStatsCollectionPart', { kept: reviewStats.keptCollection })
             : '';
         reviewStatsEl.textContent = baseStats + colPart;
-        reviewKeyYBtn.disabled = savedReviewBusy;
-        reviewKeyNBtn.disabled = savedReviewBusy;
+        reviewKeyYBtn.disabled = savedReviewBusy || reviewReachedEnd;
+        reviewKeyHBtn.disabled = savedReviewBusy;
+        reviewKeyNBtn.disabled = savedReviewBusy || reviewReachedEnd;
+        reviewKeyYBtn.style.display = reviewReachedEnd ? 'none' : 'inline-flex';
+        reviewKeyHBtn.style.display = reviewReachedEnd ? 'none' : 'inline-flex';
+        reviewKeyNBtn.style.display = reviewReachedEnd ? 'none' : 'inline-flex';
+        reviewEndExitBtn.style.display = reviewReachedEnd ? 'inline-flex' : 'none';
         reviewKeyYBtn.style.opacity = savedReviewBusy ? '0.6' : '1';
+        reviewKeyHBtn.style.opacity = savedReviewBusy ? '0.6' : '1';
         reviewKeyNBtn.style.opacity = savedReviewBusy ? '0.6' : '1';
       };
 
@@ -6119,6 +6362,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const handleReviewKeyY = async () => {
         if (!savedReviewModeActive || savedReviewBusy || savedBatchRunning) return;
+        if (reviewReachedEnd) {
+          pulseSavedEndWarning();
+          return;
+        }
         const dialog = findActivePostDialog();
         if (!dialog) {
           setStatus(t('reviewNoPostOpen'), false);
@@ -6229,7 +6476,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const activeDlgAfter = findActivePostDialog() || dialog;
           const adv = await advanceToNextPostModal(activeDlgAfter, sc);
           if (!adv.moved && adv.reason === 'last_post') {
-            setStatus(t('reviewLastPost'), false);
+            markSavedReviewEndReached();
           } else {
             setStatus(shouldUnsave ? t('reviewReady') : t('reviewReadyNoUnsave'), false);
           }
@@ -6244,6 +6491,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const handleReviewKeyN = async () => {
         if (!savedReviewModeActive || savedReviewBusy || savedBatchRunning) return;
+        if (reviewReachedEnd) {
+          pulseSavedEndWarning();
+          return;
+        }
         const dialog = findActivePostDialog();
         if (!dialog) {
           setStatus(t('reviewNoPostOpen'), false);
@@ -6260,7 +6511,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           renderReviewBanner();
           const adv = await advanceToNextPostModal(dialog, sc);
           if (!adv.moved && adv.reason === 'last_post') {
-            setStatus(t('reviewLastPost'), false);
+            markSavedReviewEndReached();
           } else {
             setStatus(unsaveCheck.checked ? t('reviewReady') : t('reviewReadyNoUnsave'), false);
           }
@@ -6268,6 +6519,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           savedReviewBusy = false;
           if (savedReviewModeActive) renderReviewBanner();
         }
+      };
+
+      const handleReviewKeyH = () => {
+        if (!savedReviewModeActive || savedReviewBusy || savedBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setStatus(t('reviewNoPostOpen'), false);
+          return;
+        }
+        const res = advanceToNextSlideInModal(dialog);
+        setStatus(res.moved ? t('reviewNextSlide') : t('reviewNoNextSlide'), false);
       };
 
       const onReviewKeyDown = (e) => {
@@ -6289,12 +6551,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           busy: savedReviewBusy,
           batchRunning: savedBatchRunning,
           hasOpenPostDialog: Boolean(findActivePostDialog()),
+          reachedEnd: reviewReachedEnd,
         });
         if (action === 'ignore') return;
         e.preventDefault();
         e.stopPropagation();
         if (action === 'exit') {
           exitReviewMode(true);
+        } else if (action === 'end_reached') {
+          pulseSavedEndWarning();
+        } else if (action === 'next_slide') {
+          handleReviewKeyH();
         } else if (action === 'stash_unsave_next') {
           void handleReviewKeyY();
         } else if (action === 'skip_next') {
@@ -6306,7 +6573,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const wasActive = savedReviewModeActive;
         savedReviewModeActive = false;
         savedReviewBusy = false;
+        reviewReachedEnd = false;
         reviewDirectTarget = null;
+        if (reviewBannerPulseTimer) {
+          clearTimeout(reviewBannerPulseTimer);
+          reviewBannerPulseTimer = null;
+        }
+        removeForageEndToast();
         window.removeEventListener('keydown', onReviewKeyDown, true);
         if (savedReviewCleanupFn === cleanupReviewSession) {
           savedReviewCleanupFn = null;
@@ -6348,6 +6621,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         reviewStats = { stashed: 0, unsaved: 0, skipped: 0, keptCollection: 0 };
+        reviewReachedEnd = false;
+        removeForageEndToast();
         savedReviewModeActive = true;
         savedReviewBusy = false;
         savedReviewCleanupFn = cleanupReviewSession;
@@ -6396,7 +6671,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
       reviewKeyYBtn.addEventListener('click', () => void handleReviewKeyY());
+      reviewKeyHBtn.addEventListener('click', () => handleReviewKeyH());
       reviewKeyNBtn.addEventListener('click', () => void handleReviewKeyN());
+      reviewEndExitBtn.addEventListener('click', () => exitReviewMode(true));
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
@@ -7198,36 +7475,97 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       profileReviewKeyYBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;';
 
+      const profileReviewKeyHBtn = document.createElement('button');
+      profileReviewKeyHBtn.type = 'button';
+      profileReviewKeyHBtn.textContent = t('reviewKeyHBtn');
+      profileReviewKeyHBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
       const profileReviewKeyNBtn = document.createElement('button');
       profileReviewKeyNBtn.type = 'button';
       profileReviewKeyNBtn.textContent = t('reviewKeyNBtn');
       profileReviewKeyNBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.1);color:#f8fafc;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
 
+      const profileReviewEndExitBtn = document.createElement('button');
+      profileReviewEndExitBtn.type = 'button';
+      profileReviewEndExitBtn.textContent = t('reviewEndExitBtn');
+      profileReviewEndExitBtn.style.cssText =
+        'display:none;height:24px;padding:0 10px;border-radius:999px;border:none;background:#fbbf24;color:#111827;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;';
+
       profileReviewQuickBtns.appendChild(profileReviewKeyYBtn);
+      profileReviewQuickBtns.appendChild(profileReviewKeyHBtn);
       profileReviewQuickBtns.appendChild(profileReviewKeyNBtn);
+      profileReviewQuickBtns.appendChild(profileReviewEndExitBtn);
       profileReviewBottomRow.appendChild(profileReviewStatsEl);
       profileReviewBottomRow.appendChild(profileReviewQuickBtns);
       profileReviewBanner.appendChild(profileReviewHintRow);
       profileReviewBanner.appendChild(profileReviewBottomRow);
 
       let profileReviewDirectTarget = null;
+      let profileReviewReachedEnd = false;
+      let profileBannerPulseTimer = null;
       let profileReviewStats = { stashed: 0, skipped: 0 };
 
+      const pulseProfileEndWarning = () => {
+        profileReviewBanner.style.boxShadow = '0 0 0 3px rgba(251,191,36,0.55)';
+        if (profileBannerPulseTimer) clearTimeout(profileBannerPulseTimer);
+        profileBannerPulseTimer = setTimeout(() => {
+          if (profileReviewReachedEnd) {
+            profileReviewBanner.style.boxShadow = '0 0 0 2px rgba(251,191,36,0.25)';
+          }
+        }, 260);
+        showForageEndToast(t('reviewLastPostToast'), t('reviewEndExitBtn'), () => exitProfileReviewMode(true), true);
+      };
+
+      const markProfileReviewEndReached = () => {
+        profileReviewReachedEnd = true;
+        renderProfileReviewBanner();
+        reviewBtn.style.background = 'rgba(245,158,11,0.28)';
+        reviewBtn.style.borderColor = 'rgba(251,191,36,0.75)';
+        reviewBtn.style.color = '#fde68a';
+        setProfileStatus(t('reviewLastPostWarning'));
+        showForageEndToast(t('reviewLastPostToast'), t('reviewEndExitBtn'), () => exitProfileReviewMode(true), true);
+      };
+
       const renderProfileReviewBanner = () => {
-        profileReviewHintRow.textContent = t('reviewProfileHint');
+        if (profileReviewReachedEnd) {
+          profileReviewBanner.style.background = 'rgba(245,158,11,0.22)';
+          profileReviewBanner.style.border = '1.5px solid rgba(251,191,36,0.88)';
+          profileReviewBanner.style.boxShadow = '0 0 0 2px rgba(251,191,36,0.25)';
+          profileReviewHintRow.style.color = '#fde68a';
+          profileReviewHintRow.style.fontSize = '11.5px';
+          profileReviewHintRow.textContent = t('reviewLastPostWarning');
+        } else {
+          profileReviewBanner.style.background = 'rgba(225,48,108,0.12)';
+          profileReviewBanner.style.border = '1px solid rgba(244,114,182,0.34)';
+          profileReviewBanner.style.boxShadow = 'none';
+          profileReviewHintRow.style.color = '#fbcfe8';
+          profileReviewHintRow.style.fontSize = '11px';
+          profileReviewHintRow.textContent = t('reviewProfileHint');
+        }
         profileReviewStatsEl.textContent = t('reviewProfileStatsLine', {
           stashed: profileReviewStats.stashed,
           skipped: profileReviewStats.skipped,
         });
-        profileReviewKeyYBtn.disabled = profileReviewBusy;
-        profileReviewKeyNBtn.disabled = profileReviewBusy;
+        profileReviewKeyYBtn.disabled = profileReviewBusy || profileReviewReachedEnd;
+        profileReviewKeyHBtn.disabled = profileReviewBusy;
+        profileReviewKeyNBtn.disabled = profileReviewBusy || profileReviewReachedEnd;
+        profileReviewKeyYBtn.style.display = profileReviewReachedEnd ? 'none' : 'inline-flex';
+        profileReviewKeyHBtn.style.display = profileReviewReachedEnd ? 'none' : 'inline-flex';
+        profileReviewKeyNBtn.style.display = profileReviewReachedEnd ? 'none' : 'inline-flex';
+        profileReviewEndExitBtn.style.display = profileReviewReachedEnd ? 'inline-flex' : 'none';
         profileReviewKeyYBtn.style.opacity = profileReviewBusy ? '0.6' : '1';
+        profileReviewKeyHBtn.style.opacity = profileReviewBusy ? '0.6' : '1';
         profileReviewKeyNBtn.style.opacity = profileReviewBusy ? '0.6' : '1';
       };
 
       const handleProfileReviewKeyY = async () => {
         if (!profileReviewModeActive || profileReviewBusy || profileBatchRunning) return;
+        if (profileReviewReachedEnd) {
+          pulseProfileEndWarning();
+          return;
+        }
         const dialog = findActivePostDialog();
         if (!dialog) {
           setProfileStatus(t('reviewProfileNoPostOpen'));
@@ -7304,7 +7642,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const activeDlgAfter = findActivePostDialog() || dialog;
           const adv = await advanceToNextPostModal(activeDlgAfter, sc);
           if (!adv.moved && adv.reason === 'last_post') {
-            setProfileStatus(t('reviewLastPost'));
+            markProfileReviewEndReached();
           } else {
             setProfileStatus(t('reviewProfileReady'));
           }
@@ -7319,6 +7657,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const handleProfileReviewKeyN = async () => {
         if (!profileReviewModeActive || profileReviewBusy || profileBatchRunning) return;
+        if (profileReviewReachedEnd) {
+          pulseProfileEndWarning();
+          return;
+        }
         const dialog = findActivePostDialog();
         if (!dialog) {
           setProfileStatus(t('reviewProfileNoPostOpen'));
@@ -7335,7 +7677,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           renderProfileReviewBanner();
           const adv = await advanceToNextPostModal(dialog, sc);
           if (!adv.moved && adv.reason === 'last_post') {
-            setProfileStatus(t('reviewLastPost'));
+            markProfileReviewEndReached();
           } else {
             setProfileStatus(t('reviewProfileReady'));
           }
@@ -7343,6 +7685,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           profileReviewBusy = false;
           if (profileReviewModeActive) renderProfileReviewBanner();
         }
+      };
+
+      const handleProfileReviewKeyH = () => {
+        if (!profileReviewModeActive || profileReviewBusy || profileBatchRunning) return;
+        const dialog = findActivePostDialog();
+        if (!dialog) {
+          setProfileStatus(t('reviewProfileNoPostOpen'));
+          return;
+        }
+        const res = advanceToNextSlideInModal(dialog);
+        setProfileStatus(res.moved ? t('reviewNextSlide') : t('reviewNoNextSlide'));
       };
 
       const onProfileReviewKeyDown = (e) => {
@@ -7364,12 +7717,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           busy: profileReviewBusy,
           batchRunning: profileBatchRunning,
           hasOpenPostDialog: Boolean(findActivePostDialog()),
+          reachedEnd: profileReviewReachedEnd,
         });
         if (action === 'ignore') return;
         e.preventDefault();
         e.stopPropagation();
         if (action === 'exit') {
           exitProfileReviewMode(true);
+        } else if (action === 'end_reached') {
+          pulseProfileEndWarning();
+        } else if (action === 'next_slide') {
+          handleProfileReviewKeyH();
         } else if (action === 'stash_next') {
           void handleProfileReviewKeyY();
         } else if (action === 'skip_next') {
@@ -7381,7 +7739,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const wasActive = profileReviewModeActive;
         profileReviewModeActive = false;
         profileReviewBusy = false;
+        profileReviewReachedEnd = false;
         profileReviewDirectTarget = null;
+        if (profileBannerPulseTimer) {
+          clearTimeout(profileBannerPulseTimer);
+          profileBannerPulseTimer = null;
+        }
+        removeForageEndToast();
         window.removeEventListener('keydown', onProfileReviewKeyDown, true);
         if (profileReviewCleanupFn === cleanupProfileReviewSession) {
           profileReviewCleanupFn = null;
@@ -7421,6 +7785,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         profileReviewStats = { stashed: 0, skipped: 0 };
+        profileReviewReachedEnd = false;
+        removeForageEndToast();
         profileReviewModeActive = true;
         profileReviewBusy = false;
         profileReviewCleanupFn = cleanupProfileReviewSession;
@@ -7469,7 +7835,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       });
       profileReviewKeyYBtn.addEventListener('click', () => void handleProfileReviewKeyY());
+      profileReviewKeyHBtn.addEventListener('click', () => handleProfileReviewKeyH());
       profileReviewKeyNBtn.addEventListener('click', () => void handleProfileReviewKeyN());
+      profileReviewEndExitBtn.addEventListener('click', () => exitProfileReviewMode(true));
 
       stopBtn.addEventListener('click', () => {
         stopScrollRequested = true;
@@ -8082,7 +8450,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         <button id="themeToggle" type="button" class="icon-btn" aria-label="${isEn ? 'Toggle theme' : 'Ubah tema'}">${isEn ? 'Theme' : 'Tema'}</button>
       </div>
     </header>
-    <div id="brandHint" class="brand-hint">${isEn ? 'Stash = single save · Hoard = bulk archive · Folders stay sorted by username & Instagram type' : 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Folder rapi per username & kategori'}</div>
+    <div id="brandHint" class="brand-hint">${isEn ? 'Stash = single save · Hoard = bulk archive · Forage = sift one by one' : 'Stash = memungut · Hoard = mengumpulkan · Forage = memilah satu per satu'}</div>
     <main class="content">
       <div class="toolbar">
         <button id="scanBtn" type="button" class="btn-primary">${isEn ? 'Scan This Page' : 'Pindai Halaman Ini'}</button>
@@ -8306,7 +8674,7 @@ const mediaGrid = document.getElementById('mediaGrid');
 
 const POPUP_I18N = {
   id: {
-    brandHint: 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Folder rapi per username & kategori',
+    brandHint: 'Stash = memungut · Hoard = mengumpulkan · Forage = memilah satu per satu',
     options: 'Pengaturan',
     optionsTitle: 'Buka halaman pengaturan ekstensi',
     theme: 'Tema',
@@ -8349,7 +8717,7 @@ const POPUP_I18N = {
     doneDirect: 'Selesai! Rusty mengumpulkan {count} file langsung ke folder "{folder}".',
   },
   en: {
-    brandHint: 'Stash = single save · Hoard = bulk archive · Folders stay sorted by username & Instagram type',
+    brandHint: 'Stash = single save · Hoard = bulk archive · Forage = sift one by one',
     options: 'Settings',
     optionsTitle: 'Open extension settings',
     theme: 'Theme',
@@ -8943,7 +9311,7 @@ themeToggle.addEventListener('click', async () => {
         </div>
         <button id="themeBtn" type="button" class="btn-secondary" data-i18n="toggleTheme">Ubah Tema</button>
       </header>
-      <p class="brand-glossary" data-i18n="brandGlossary">Stash = memungut (unduh satuan) · Hoard = mengumpulkan (unduh massal) · Folder tetap rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights</p>
+      <p class="brand-glossary" data-i18n="brandGlossary">Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Forage = memilah satu per satu · Folder rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights</p>
 
       <form id="settingsForm" class="card-stack">
         <section class="glass-card">
@@ -9953,7 +10321,7 @@ const OPTIONS_I18N = {
     pageTitle: 'Pengaturan — Rusty Squirrel',
     title: 'Pengaturan Rusty Squirrel',
     subtitle: 'Atur bahasa, folder simpan otomatis, format nama file, dan opsi default Hoard secara 100% lokal di browser Anda.',
-    brandGlossary: 'Stash = memungut (unduh satuan) · Hoard = mengumpulkan (unduh massal) · Folder tetap rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights',
+    brandGlossary: 'Stash = memungut (satuan) · Hoard = mengumpulkan (massal) · Forage = memilah satu per satu · Folder rapi: RustySquirrel / username / Posts, Reels, Stories, Highlights',
     toggleTheme: 'Ubah Tema',
     langSection: 'Bahasa & Tampilan',
     languageLabel: 'Bahasa Antarmuka (Popup, Pengaturan & Dock)',
@@ -10057,7 +10425,7 @@ const OPTIONS_I18N = {
     pageTitle: 'Settings — Rusty Squirrel',
     title: 'Rusty Squirrel Settings',
     subtitle: 'Configure language, auto-save folders, filename templates, and Hoard defaults 100% locally in your browser.',
-    brandGlossary: 'Stash = single download · Hoard = bulk archive · Folders stay sorted: RustySquirrel / username / Posts, Reels, Stories, Highlights',
+    brandGlossary: 'Stash = single save · Hoard = bulk archive · Forage = sift one by one · Folders stay sorted: RustySquirrel / username / Posts, Reels, Stories, Highlights',
     toggleTheme: 'Toggle Theme',
     langSection: 'Language & Appearance',
     languageLabel: 'Interface Language (Popup, Settings & Docks)',
@@ -11800,10 +12168,10 @@ init().then(() => loadLocalRecords());
   const readmeMd = isEn
     ? `# Rusty Squirrel v${extensionVersion} — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
-## Stash vs Hoard
+## Stash, Hoard & Forage
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
 - **Hoard** (bulk archive): Collect many posts at once from Profiles, Saved Posts, or all Story/Highlight slides (default limit: **30** posts, \`0\` = all).
-- **Controlled Cleanup & Profile Review Mode**: Click **Review** on either the \`Rusty · Saved\` or \`Rusty · Profile\` dock, then press **Y** (Stash + Next post — plus Auto-unsave on Saved), **N** (Skip -> Next post), or **Esc** to exit.
+- **Forage** (sift one by one on Saved & Profile): Click **Forage** on either the \`Rusty · Saved\` or \`Rusty · Profile\` dock, then press **Y** (Stash + Next post — plus Auto-unsave on Saved), **N** (Skip -> Next post), or **Esc** to exit.
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Verified Features
@@ -11838,10 +12206,10 @@ chmod +x build-wasm.sh
 `
     : `# Rusty Squirrel v${extensionVersion} — Ekstensi Chrome & Brave untuk Stash & Hoard Media Instagram Lokal
 
-## Kamus si Rusty: Stash vs Hoard
+## Kamus si Rusty: Stash, Hoard & Forage
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
 - **Hoard** (*mengumpulkan / mengoleksi* — massal): Mengunduh banyak konten sekaligus dari Profil, Saved, atau seluruh slide Story/Highlight (batas default **30** post, \`0\` = semua).
-- **Mode Pilah (Saved & Profil)**: Klik **Pilah** di dock \`Rusty · Saved\` atau \`Rusty · Profile\`, lalu tekan **Y** (Stash + Next post — plus Unsave otomatis di Saved), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
+- **Forage** (*memilah* — satu per satu di Saved & Profil): Klik **Forage** di dock \`Rusty · Saved\` atau \`Rusty · Profile\`, lalu tekan **Y** (Stash + Next post — plus Unsave otomatis di Saved), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
 - **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
 
 ## Fitur Terverifikasi
