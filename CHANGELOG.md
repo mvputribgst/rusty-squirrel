@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-16
+
+### Fixed
+- **Facebook (`web.facebook.com` & all `*.facebook.com` subdomains) activation & injection**:
+  - Expanded `optional_host_permissions` and dynamic content script matching from `www.facebook.com`/`m.facebook.com` to **`https://*.facebook.com/*`**, fixing cases where desktop Facebook redirects to **`web.facebook.com`** (or regional subdomains) and preventing stale registered script patterns on extension updates.
+  - Added support for additional Facebook Story & Reel routes (`/stories/?bucket_id=...`, `/stories.php`, `/share/r/<id>`, `/watch/reels/<id>`) and widened `fb_hook.js` passive GraphQL detection.
+  - Triggered immediate injection into already-open Facebook & WhatsApp Web tabs on `chrome.permissions.onAdded` and `chrome.runtime.onInstalled` (plus `RUSTY_SQUIRREL_PING_DOCK` dock refresh).
+  - Added a 1-click **Enable on Facebook / WhatsApp Web** & **Refresh Dock** status card directly inside the extension popup when viewing Facebook or WhatsApp Web tabs.
+
 ## [1.11.1] - 2026-12-16
 
 ### Fixed

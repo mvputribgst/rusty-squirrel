@@ -3,10 +3,7 @@ import { sanitizeFolderSegment, sanitizePathSegment, type FolderSettings } from 
 export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook';
 
 export const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'] as const;
-export const FB_HOST_ORIGINS = [
-  'https://www.facebook.com/*',
-  'https://m.facebook.com/*',
-] as const;
+export const FB_HOST_ORIGINS = ['https://*.facebook.com/*'] as const;
 
 export interface PlatformMediaPathInput {
   platform?: SupportedPlatform;
@@ -229,7 +226,8 @@ export function pickActiveWaStatusMediaCandidate(
 
 /**
  * Mirrors fb_content.js::parseFacebookMediaUrl.
- * Matches Facebook Story and Reel routes on www.facebook.com and m.facebook.com.
+ * Matches Facebook Story and Reel routes across facebook.com and all subdomains
+ * (www.facebook.com, web.facebook.com, m.facebook.com, regional subdomains).
  */
 export function parseFacebookMediaUrl(rawUrl: string): FacebookRouteTarget | null {
   let parsed: URL;
@@ -239,39 +237,57 @@ export function parseFacebookMediaUrl(rawUrl: string): FacebookRouteTarget | nul
     return null;
   }
   const host = parsed.hostname.toLowerCase();
-  if (host !== 'www.facebook.com' && host !== 'm.facebook.com' && host !== 'web.facebook.com') {
+  if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) {
     return null;
   }
 
   const pathname = parsed.pathname.replace(/\/+$/, '');
   const parts = pathname.split('/').filter(Boolean);
+  const first = (parts[0] || '').toLowerCase();
 
-  // /stories/<bucketId>/<storyId> or /stories/<bucketId>
-  if (parts[0]?.toLowerCase() === 'stories' && parts.length >= 2) {
-    const bucketId = decodeURIComponent(parts[1] || '');
+  // /stories/<bucketId>/<storyId>, /stories/<bucketId>, /stories/?bucket_id=..., or /stories.php
+  if (first === 'stories' || first === 'stories.php') {
+    const bucketId = decodeURIComponent(parts[1] || parsed.searchParams.get('bucket_id') || '');
     const storyId = decodeURIComponent(parts[2] || parsed.searchParams.get('story_fbid') || '');
-    return {
-      mode: 'story',
-      bucketId,
-      storyId,
-      reelId: '',
-    };
+    if (parts.length >= 2 || bucketId || storyId) {
+      return {
+        mode: 'story',
+        bucketId,
+        storyId,
+        reelId: '',
+      };
+    }
   }
 
-  // /reel/<reelId> or /reels/<reelId> or /reels (feed)
-  if (parts[0]?.toLowerCase() === 'reel' && parts[1]) {
+  // /reel/<reelId>
+  if (first === 'reel' && parts[1]) {
     const id = decodeURIComponent(parts[1]);
     if (/^[A-Za-z0-9_-]{4,}$/.test(id)) {
       return { mode: 'reel', bucketId: '', storyId: '', reelId: id };
     }
   }
-  if (parts[0]?.toLowerCase() === 'reels') {
+
+  // /reels/<reelId> or /reels (feed)
+  if (first === 'reels') {
     const second = parts[1] ? decodeURIComponent(parts[1]) : '';
-    const reelId = second && !['create', 'audio', 'saved'].includes(second.toLowerCase()) ? second : '';
     if (second && ['create', 'audio', 'saved'].includes(second.toLowerCase())) {
       return null;
     }
-    return { mode: 'reel', bucketId: '', storyId: '', reelId };
+    return { mode: 'reel', bucketId: '', storyId: '', reelId: second };
+  }
+
+  // /share/r/<id> (Facebook shared Reel shortlink)
+  if (first === 'share' && parts[1]?.toLowerCase() === 'r' && parts[2]) {
+    const id = decodeURIComponent(parts[2]);
+    if (/^[A-Za-z0-9_-]{4,}$/.test(id)) {
+      return { mode: 'reel', bucketId: '', storyId: '', reelId: id };
+    }
+  }
+
+  // /watch/reels or /watch/reels/<id>
+  if (first === 'watch' && parts[1]?.toLowerCase() === 'reels') {
+    const id = parts[2] ? decodeURIComponent(parts[2]) : '';
+    return { mode: 'reel', bucketId: '', storyId: '', reelId: id };
   }
 
   return null;

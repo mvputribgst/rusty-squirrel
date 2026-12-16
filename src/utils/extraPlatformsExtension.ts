@@ -1131,6 +1131,16 @@ export function generateExtraPlatformScripts(params: {
   const observer = new MutationObserver(scheduleSync);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   setInterval(syncDockVisibility, 1200);
+  try {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg?.type === 'RUSTY_SQUIRREL_PING_DOCK') {
+        syncDockVisibility();
+        sendResponse({ ok: true, platform: 'whatsapp', dockVisible: Boolean(document.getElementById(DOCK_ID)) });
+      }
+    });
+  } catch {
+    // Ignore if extension context unavailable
+  }
 })();
 `;
 
@@ -1305,10 +1315,13 @@ export function generateExtraPlatformScripts(params: {
       if (!rawText || typeof rawText !== 'string' || rawText.length > MAX_PAYLOAD_CHARS) return;
       if (
         !rawText.includes('progressive_url') &&
+        !rawText.includes('videoDeliveryResponseFragment') &&
         !rawText.includes('browser_native_') &&
         !rawText.includes('playable_url') &&
         !rawText.includes('StoryPhoto') &&
-        !rawText.includes('story_bucket_owner')
+        !rawText.includes('story_bucket_owner') &&
+        !rawText.includes('full_width_image') &&
+        !rawText.includes('short_form_video_context')
       ) {
         return;
       }
@@ -1364,7 +1377,7 @@ export function generateExtraPlatformScripts(params: {
         reqUrl = '';
       }
       const promise = origFetch(...args);
-      if (/\\/(?:api\\/graphql|stories|reel)/i.test(reqUrl)) {
+      if (/\\/(?:api\\/graphql|stories|reel|share\\/r|watch)/i.test(reqUrl)) {
         promise
           .then((res) => {
             try {
@@ -1394,7 +1407,7 @@ export function generateExtraPlatformScripts(params: {
       return origOpen.call(this, method, url, ...rest);
     };
     XMLHttpRequest.prototype.send = function (...args) {
-      if (/\\/(?:api\\/graphql|stories|reel)/i.test(this.__rustyFbUrl || '')) {
+      if (/\\/(?:api\\/graphql|stories|reel|share\\/r|watch)/i.test(this.__rustyFbUrl || '')) {
         this.addEventListener('load', () => {
           try {
             if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string' && this.responseText.length > 100) {
@@ -1614,25 +1627,31 @@ export function generateExtraPlatformScripts(params: {
       return null;
     }
     const host = parsed.hostname.toLowerCase();
-    if (host !== 'www.facebook.com' && host !== 'm.facebook.com' && host !== 'web.facebook.com') {
+    if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) {
       return null;
     }
     const parts = parsed.pathname.replace(/\\/+$/, '').split('/').filter(Boolean);
-    if (parts[0]?.toLowerCase() === 'stories' && parts.length >= 2) {
-      return {
-        mode: 'story',
-        bucketId: decodeURIComponent(parts[1] || ''),
-        storyId: decodeURIComponent(parts[2] || parsed.searchParams.get('story_fbid') || ''),
-        reelId: '',
-      };
+    const first = (parts[0] || '').toLowerCase();
+    if (first === 'stories' || first === 'stories.php') {
+      const bucketId = decodeURIComponent(parts[1] || parsed.searchParams.get('bucket_id') || '');
+      const storyId = decodeURIComponent(parts[2] || parsed.searchParams.get('story_fbid') || '');
+      if (parts.length >= 2 || bucketId || storyId) {
+        return { mode: 'story', bucketId, storyId, reelId: '' };
+      }
     }
-    if (parts[0]?.toLowerCase() === 'reel' && parts[1] && /^[A-Za-z0-9_-]{4,}$/.test(parts[1])) {
+    if (first === 'reel' && parts[1] && /^[A-Za-z0-9_-]{4,}$/.test(parts[1])) {
       return { mode: 'reel', bucketId: '', storyId: '', reelId: decodeURIComponent(parts[1]) };
     }
-    if (parts[0]?.toLowerCase() === 'reels') {
+    if (first === 'reels') {
       const second = parts[1] ? decodeURIComponent(parts[1]) : '';
       if (second && ['create', 'audio', 'saved'].includes(second.toLowerCase())) return null;
       return { mode: 'reel', bucketId: '', storyId: '', reelId: second };
+    }
+    if (first === 'share' && parts[1]?.toLowerCase() === 'r' && parts[2] && /^[A-Za-z0-9_-]{4,}$/.test(parts[2])) {
+      return { mode: 'reel', bucketId: '', storyId: '', reelId: decodeURIComponent(parts[2]) };
+    }
+    if (first === 'watch' && parts[1]?.toLowerCase() === 'reels') {
+      return { mode: 'reel', bucketId: '', storyId: '', reelId: parts[2] ? decodeURIComponent(parts[2]) : '' };
     }
     return null;
   }
@@ -2279,6 +2298,23 @@ export function generateExtraPlatformScripts(params: {
     syncRouteDock();
   }, 850);
   window.addEventListener('popstate', syncRouteDock);
+  try {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg?.type === 'RUSTY_SQUIRREL_PING_DOCK') {
+        window.postMessage({ type: 'RUSTY_FB_RESCAN_SCRIPTS' }, '*');
+        syncRouteDock();
+        const route = parseFacebookMediaUrl(window.location.href);
+        sendResponse({
+          ok: true,
+          platform: 'facebook',
+          mode: route?.mode || '',
+          dockVisible: Boolean(document.getElementById(DOCK_ID)),
+        });
+      }
+    });
+  } catch {
+    // Ignore if extension context unavailable
+  }
 })();
 `;
 

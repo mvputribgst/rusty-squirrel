@@ -180,7 +180,7 @@ test('pickActiveWaStatusMediaCandidate ignores avatars/small icons and prefers a
   );
 });
 
-test('parseFacebookMediaUrl matches Stories and Reels routes and rejects non-media or unrelated hosts', () => {
+test('parseFacebookMediaUrl matches Stories and Reels routes across all facebook.com subdomains and rejects non-media or unrelated hosts', () => {
   assert.deepEqual(
     parseFacebookMediaUrl('https://www.facebook.com/stories/1000123456789/UzpfSVNDOjE5ODc2NTQzMjE=/'),
     {
@@ -190,11 +190,41 @@ test('parseFacebookMediaUrl matches Stories and Reels routes and rejects non-med
       reelId: '',
     }
   );
+  assert.deepEqual(
+    parseFacebookMediaUrl('https://web.facebook.com/stories/1000123456789/UzpfSVNDOjE5ODc2NTQzMjE=/'),
+    {
+      mode: 'story',
+      bucketId: '1000123456789',
+      storyId: 'UzpfSVNDOjE5ODc2NTQzMjE=',
+      reelId: '',
+    }
+  );
+  assert.deepEqual(
+    parseFacebookMediaUrl('https://web.facebook.com/stories/?bucket_id=1000999&story_fbid=abc123'),
+    {
+      mode: 'story',
+      bucketId: '1000999',
+      storyId: 'abc123',
+      reelId: '',
+    }
+  );
   assert.deepEqual(parseFacebookMediaUrl('https://m.facebook.com/reel/884422119900/'), {
     mode: 'reel',
     bucketId: '',
     storyId: '',
     reelId: '884422119900',
+  });
+  assert.deepEqual(parseFacebookMediaUrl('https://facebook.com/share/r/1AbCdEfGh9/'), {
+    mode: 'reel',
+    bucketId: '',
+    storyId: '',
+    reelId: '1AbCdEfGh9',
+  });
+  assert.deepEqual(parseFacebookMediaUrl('https://id-id.facebook.com/watch/reels/5544332211/'), {
+    mode: 'reel',
+    bucketId: '',
+    storyId: '',
+    reelId: '5544332211',
   });
   assert.deepEqual(parseFacebookMediaUrl('https://www.facebook.com/reels/'), {
     mode: 'reel',
@@ -205,6 +235,7 @@ test('parseFacebookMediaUrl matches Stories and Reels routes and rejects non-med
   assert.equal(parseFacebookMediaUrl('https://www.facebook.com/reels/create/'), null);
   assert.equal(parseFacebookMediaUrl('https://www.facebook.com/reels/audio/12345/'), null);
   assert.equal(parseFacebookMediaUrl('https://www.facebook.com/friends/'), null);
+  assert.equal(parseFacebookMediaUrl('https://evilfacebook.com/reel/884422119900/'), null);
   assert.equal(parseFacebookMediaUrl('https://www.instagram.com/reels/'), null);
 });
 
@@ -310,12 +341,13 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
 
   assert.ok(manifest.permissions.includes('scripting'));
   assert.deepEqual(manifest.optional_host_permissions, [...WA_HOST_ORIGINS, ...FB_HOST_ORIGINS]);
+  assert.ok(manifest.optional_host_permissions.includes('https://*.facebook.com/*'));
   assert.ok(
     !manifest.host_permissions.includes('https://web.whatsapp.com/*'),
     'WhatsApp Web must stay opt-in via optional_host_permissions'
   );
   assert.ok(
-    !manifest.host_permissions.includes('https://www.facebook.com/*'),
+    !manifest.host_permissions.includes('https://*.facebook.com/*'),
     'Facebook must stay opt-in via optional_host_permissions'
   );
 
@@ -326,6 +358,7 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
     'fb_content.js',
     'background.js',
     'options.js',
+    'popup.js',
   ]) {
     const entry = files.find((f) => f.path === scriptName);
     assert.ok(entry, `Expected generated file ${scriptName}`);
@@ -350,9 +383,11 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(waContent.includes('wa_video_buffering'));
   assert.ok(waContent.includes('wa_tainted_canvas'));
   assert.ok(waContent.includes('fallbackFromDirect'));
+  assert.ok(waContent.includes('RUSTY_SQUIRREL_PING_DOCK'));
 
   const fbHook = files.find((f) => f.path === 'fb_hook.js')!.content;
   assert.ok(fbHook.includes('MAX_PAYLOAD_CHARS'));
+  assert.ok(fbHook.includes('videoDeliveryResponseFragment'));
 
   const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
   assert.ok(fbContent.includes('sendRuntimeMessageSafe'));
@@ -360,10 +395,13 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(fbContent.includes('formatFbError'));
   assert.ok(fbContent.includes('verifyCompletion: true'));
   assert.ok(fbContent.includes('fallbackFromDirect'));
+  assert.ok(fbContent.includes('RUSTY_SQUIRREL_PING_DOCK'));
 
   const bgJs = files.find((f) => f.path === 'background.js')!.content;
   assert.ok(bgJs.includes('syncExtraPlatformScripts'));
   assert.ok(bgJs.includes('extraPlatformSyncChain'));
+  assert.ok(bgJs.includes('sameMatchesList'));
+  assert.ok(bgJs.includes('isTabMatchingExtraPlatform'));
   assert.ok(bgJs.includes('appendExtraDiagLog'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_LOG_PLATFORM_EVENT'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS'));
@@ -373,6 +411,15 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(bgJs.includes('fallbackFromDirect'));
   assert.ok(bgJs.includes("if (platform === 'whatsapp') folders.push('WhatsApp');"));
   assert.ok(bgJs.includes("else if (platform === 'facebook') folders.push('Facebook');"));
+
+  const popupHtml = files.find((f) => f.path === 'popup.html')!.content;
+  assert.ok(popupHtml.includes('id="extraPlatformCard"'));
+  assert.ok(popupHtml.includes('id="extraPlatformActionBtn"'));
+
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
+  assert.ok(popupJs.includes('detectExtraPlatformTab'));
+  assert.ok(popupJs.includes('https://*.facebook.com/*'));
+  assert.ok(popupJs.includes('RUSTY_SQUIRREL_PING_DOCK'));
 
   const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
   assert.ok(optionsHtml.includes('id="extraPlatformsCard"'));

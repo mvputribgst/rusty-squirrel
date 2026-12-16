@@ -67,8 +67,7 @@ export function generateExtensionFiles(
       ],
       optional_host_permissions: [
         'https://web.whatsapp.com/*',
-        'https://www.facebook.com/*',
-        'https://m.facebook.com/*',
+        'https://*.facebook.com/*',
       ],
       action: {
         default_popup: 'popup.html',
@@ -465,10 +464,22 @@ echo "Selesai! Artefak WASM siap di folder ../wasm/"
 
 const DEFAULT_CONFIG = ${defaultConfigJson};
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
-const FB_HOST_ORIGINS = ['https://www.facebook.com/*', 'https://m.facebook.com/*'];
+const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
 const BG_DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
 const MAX_BG_DIAG_LOGS = 1500;
 let extraPlatformSyncChain = Promise.resolve();
+
+function isTabMatchingExtraPlatform(tabUrl, platform) {
+  try {
+    const parsed = new URL(String(tabUrl || ''));
+    const host = parsed.hostname.toLowerCase();
+    if (platform === 'whatsapp') return host === 'web.whatsapp.com';
+    if (platform === 'facebook') return host === 'facebook.com' || host.endsWith('.facebook.com');
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 async function appendExtraDiagLog(platform, level, code, detail) {
   try {
@@ -496,13 +507,31 @@ async function hasOriginsPermission(origins) {
   }
 }
 
-async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile) {
+async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, platform) {
   if (!chrome.tabs?.query || !chrome.scripting?.executeScript) return 0;
   let injected = 0;
   try {
-    const tabs = await chrome.tabs.query({ url: origins });
-    for (const tab of tabs || []) {
-      if (typeof tab?.id !== 'number') continue;
+    const tabMap = new Map();
+    try {
+      const queried = await chrome.tabs.query({ url: origins });
+      for (const tab of queried || []) {
+        if (typeof tab?.id === 'number') tabMap.set(tab.id, tab);
+      }
+    } catch {
+      // Fall through to general tabs scan
+    }
+    try {
+      const allTabs = await chrome.tabs.query({});
+      for (const tab of allTabs || []) {
+        if (typeof tab?.id === 'number' && !tabMap.has(tab.id) && isTabMatchingExtraPlatform(tab.url, platform)) {
+          tabMap.set(tab.id, tab);
+        }
+      }
+    } catch {
+      // Ignore fallback scan errors
+    }
+
+    for (const tab of tabMap.values()) {
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },
@@ -519,6 +548,7 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile) {
           world: 'ISOLATED',
         });
         injected++;
+        chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_PING_DOCK' }).catch?.(() => {});
       } catch {
         // Ignore restricted or unloaded tabs
       }
@@ -527,6 +557,13 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile) {
     // Ignore tabs query errors
   }
   return injected;
+}
+
+function sameMatchesList(scriptEntry, desiredMatches) {
+  const current = Array.isArray(scriptEntry?.matches) ? [...scriptEntry.matches].sort() : [];
+  const target = Array.isArray(desiredMatches) ? [...desiredMatches].sort() : [];
+  if (current.length !== target.length) return false;
+  return current.every((item, idx) => item === target[idx]);
 }
 
 async function syncExtraPlatformScriptsInternal(options = {}) {
@@ -547,61 +584,56 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
 
   try {
     const existing = await chrome.scripting.getRegisteredContentScripts({ ids: managedIds });
-    const existingIds = new Set((existing || []).map((s) => s.id));
+    const existingMap = new Map((existing || []).map((s) => [s.id, s]));
     const toUnregister = [];
     const toRegister = [];
 
-    if (waGranted) {
-      if (!existingIds.has('rusty-wa-hook')) {
-        toRegister.push({
-          id: 'rusty-wa-hook',
-          matches: WA_HOST_ORIGINS,
-          js: ['wa_hook.js'],
-          runAt: 'document_start',
-          world: 'MAIN',
-          persistAcrossSessions: true,
-        });
+    const ensureScript = (enabled, def) => {
+      const current = existingMap.get(def.id);
+      if (enabled) {
+        if (!current) {
+          toRegister.push(def);
+        } else if (!sameMatchesList(current, def.matches)) {
+          toUnregister.push(def.id);
+          toRegister.push(def);
+        }
+      } else if (current) {
+        toUnregister.push(def.id);
       }
-      if (!existingIds.has('rusty-wa-content')) {
-        toRegister.push({
-          id: 'rusty-wa-content',
-          matches: WA_HOST_ORIGINS,
-          js: ['wa_content.js'],
-          runAt: 'document_idle',
-          world: 'ISOLATED',
-          persistAcrossSessions: true,
-        });
-      }
-    } else {
-      if (existingIds.has('rusty-wa-hook')) toUnregister.push('rusty-wa-hook');
-      if (existingIds.has('rusty-wa-content')) toUnregister.push('rusty-wa-content');
-    }
+    };
 
-    if (fbGranted) {
-      if (!existingIds.has('rusty-fb-hook')) {
-        toRegister.push({
-          id: 'rusty-fb-hook',
-          matches: FB_HOST_ORIGINS,
-          js: ['fb_hook.js'],
-          runAt: 'document_start',
-          world: 'MAIN',
-          persistAcrossSessions: true,
-        });
-      }
-      if (!existingIds.has('rusty-fb-content')) {
-        toRegister.push({
-          id: 'rusty-fb-content',
-          matches: FB_HOST_ORIGINS,
-          js: ['fb_content.js'],
-          runAt: 'document_idle',
-          world: 'ISOLATED',
-          persistAcrossSessions: true,
-        });
-      }
-    } else {
-      if (existingIds.has('rusty-fb-hook')) toUnregister.push('rusty-fb-hook');
-      if (existingIds.has('rusty-fb-content')) toUnregister.push('rusty-fb-content');
-    }
+    ensureScript(waGranted, {
+      id: 'rusty-wa-hook',
+      matches: WA_HOST_ORIGINS,
+      js: ['wa_hook.js'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      persistAcrossSessions: true,
+    });
+    ensureScript(waGranted, {
+      id: 'rusty-wa-content',
+      matches: WA_HOST_ORIGINS,
+      js: ['wa_content.js'],
+      runAt: 'document_idle',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    });
+    ensureScript(fbGranted, {
+      id: 'rusty-fb-hook',
+      matches: FB_HOST_ORIGINS,
+      js: ['fb_hook.js'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      persistAcrossSessions: true,
+    });
+    ensureScript(fbGranted, {
+      id: 'rusty-fb-content',
+      matches: FB_HOST_ORIGINS,
+      js: ['fb_content.js'],
+      runAt: 'document_idle',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    });
 
     if (toUnregister.length > 0) {
       await chrome.scripting.unregisterContentScripts({ ids: toUnregister });
@@ -616,14 +648,16 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
         injectedTabs += await injectScriptsIntoMatchingTabs(
           WA_HOST_ORIGINS,
           'wa_hook.js',
-          'wa_content.js'
+          'wa_content.js',
+          'whatsapp'
         );
       }
       if (fbGranted && (!options.platform || options.platform === 'facebook')) {
         injectedTabs += await injectScriptsIntoMatchingTabs(
           FB_HOST_ORIGINS,
           'fb_hook.js',
-          'fb_content.js'
+          'fb_content.js',
+          'facebook'
         );
       }
     }
@@ -655,7 +689,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   } catch (err) {
     await appendExtraDiagLog('SYS', 'ERR', 'init_config', err?.message || 'config_init_failed');
   }
-  await syncExtraPlatformScripts();
+  await syncExtraPlatformScripts({ injectExistingTabs: true });
 });
 
 chrome.runtime.onStartup?.addListener(() => {
@@ -663,7 +697,7 @@ chrome.runtime.onStartup?.addListener(() => {
 });
 
 chrome.permissions?.onAdded?.addListener(() => {
-  syncExtraPlatformScripts().catch(() => {});
+  syncExtraPlatformScripts({ injectExistingTabs: true }).catch(() => {});
 });
 
 chrome.permissions?.onRemoved?.addListener(() => {
@@ -8854,6 +8888,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     </header>
     <div id="brandHint" class="brand-hint">${isEn ? 'Stash = single save · Hoard = bulk archive · Forage = sift one by one' : 'Stash = memungut · Hoard = mengumpulkan · Forage = memilah satu per satu'}</div>
     <main class="content">
+      <section id="extraPlatformCard" class="extra-card hidden">
+        <div class="extra-card-head">
+          <strong id="extraPlatformTitle">Facebook Stories &amp; Reels</strong>
+          <span id="extraPlatformBadge" class="extra-badge">Opt-in</span>
+        </div>
+        <p id="extraPlatformDesc" class="extra-card-desc"></p>
+        <div class="extra-card-actions">
+          <button id="extraPlatformActionBtn" type="button" class="btn-primary compact"></button>
+        </div>
+      </section>
       <div class="toolbar">
         <button id="scanBtn" type="button" class="btn-primary">${isEn ? 'Scan This Page' : 'Pindai Halaman Ini'}</button>
         <button id="autoScrollBtn" type="button" class="btn-secondary">${isEn ? 'Auto-Scroll Profile' : 'Auto-Scroll Profil'}</button>
@@ -9052,6 +9096,50 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   font-size: 11px;
   color: var(--muted);
 }
+.extra-card {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.extra-card.active {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.1);
+}
+.extra-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}
+.extra-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #d97706;
+}
+html.dark .extra-badge { color: #fbbf24; }
+.extra-card.active .extra-badge {
+  background: rgba(16, 185, 129, 0.2);
+  color: #059669;
+}
+html.dark .extra-card.active .extra-badge { color: #34d399; }
+.extra-card-desc {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.extra-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 `;
 
   const popupJs = `const scanBtn = document.getElementById('scanBtn');
@@ -9073,6 +9161,15 @@ const skipVideoLabelText = document.getElementById('skipVideoLabelText');
 const statusText = document.getElementById('statusText');
 const brandHint = document.getElementById('brandHint');
 const mediaGrid = document.getElementById('mediaGrid');
+const extraPlatformCard = document.getElementById('extraPlatformCard');
+const extraPlatformTitle = document.getElementById('extraPlatformTitle');
+const extraPlatformBadge = document.getElementById('extraPlatformBadge');
+const extraPlatformDesc = document.getElementById('extraPlatformDesc');
+const extraPlatformActionBtn = document.getElementById('extraPlatformActionBtn');
+
+const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
+const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
+let activeExtraPlatform = null; // 'facebook' | 'whatsapp' | null
 
 const POPUP_I18N = {
   id: {
@@ -9117,6 +9214,21 @@ const POPUP_I18N = {
     doneSimple: 'Selesai! Rusty berhasil mengumpulkan {count} file ke folder RustySquirrel.',
     doneZip: 'Selesai! Rusty mengemas {count} file ke {zips} arsip .zip.',
     doneDirect: 'Selesai! Rusty mengumpulkan {count} file langsung ke folder "{folder}".',
+    extraOffBadge: 'Belum aktif',
+    extraOnBadge: 'Aktif',
+    fbTitle: 'Facebook Stories & Reels',
+    fbNeedEnable: 'Izin Facebook bersifat opsional dan belum diaktifkan. Klik tombol di bawah untuk langsung mengaktifkan dock Rusty · FB Story & FB Reels di tab ini (termasuk web.facebook.com).',
+    fbEnableBtn: 'Aktifkan di Facebook',
+    fbActiveMedia: '✓ Rusty aktif di halaman Story/Reel ini. Gunakan dock mengambang Rusty · FB Story / FB Reels untuk 1-klik Stash.',
+    fbActiveBrowse: '✓ Rusty aktif di Facebook. Buka Story (/stories/...) atau Reel (/reel/...) mana saja agar dock Stash muncul.',
+    fbRefreshBtn: 'Segarkan Dock',
+    waTitle: 'WhatsApp Web Status',
+    waNeedEnable: 'Izin WhatsApp Web bersifat opsional dan belum diaktifkan. Klik tombol di bawah untuk mengaktifkan dock Rusty · WA Status di tab ini.',
+    waEnableBtn: 'Aktifkan di WhatsApp Web',
+    waActive: '✓ Rusty aktif di WhatsApp Web. Buka Status foto atau video mana saja untuk memunculkan dock Rusty · WA Status.',
+    extraEnabling: 'Mengaktifkan izin...',
+    extraDenied: 'Izin ditolak browser — fitur tetap nonaktif.',
+    extraRefreshed: '✓ Dock disegarkan pada tab aktif.',
   },
   en: {
     brandHint: 'Stash = single save · Hoard = bulk archive · Forage = sift one by one',
@@ -9160,6 +9272,21 @@ const POPUP_I18N = {
     doneSimple: 'Done! Rusty hoarded {count} files to your RustySquirrel folder.',
     doneZip: 'Done! Rusty bundled {count} files into {zips} .zip archive(s).',
     doneDirect: 'Done! Rusty hoarded {count} files directly into "{folder}".',
+    extraOffBadge: 'Off',
+    extraOnBadge: 'Active',
+    fbTitle: 'Facebook Stories & Reels',
+    fbNeedEnable: 'Facebook support is opt-in and not enabled yet. Click below to enable the Rusty · FB Story & FB Reels dock right on this tab (including web.facebook.com).',
+    fbEnableBtn: 'Enable on Facebook',
+    fbActiveMedia: '✓ Rusty is active on this Story/Reel. Use the floating Rusty · FB Story / FB Reels dock on the page for 1-click Stash.',
+    fbActiveBrowse: '✓ Rusty is active on Facebook. Open any Story (/stories/...) or Reel (/reel/...) to show the floating Stash dock.',
+    fbRefreshBtn: 'Refresh Dock',
+    waTitle: 'WhatsApp Web Status',
+    waNeedEnable: 'WhatsApp Web support is opt-in and not enabled yet. Click below to enable the Rusty · WA Status dock on this tab.',
+    waEnableBtn: 'Enable on WhatsApp Web',
+    waActive: '✓ Rusty is active on WhatsApp Web. Open any photo or video Status to show the Rusty · WA Status dock.',
+    extraEnabling: 'Requesting permission...',
+    extraDenied: 'Permission declined — feature remains off.',
+    extraRefreshed: '✓ Dock refreshed on this tab.',
   },
 };
 
@@ -9179,9 +9306,27 @@ function isSavedPageUrl(url) {
   return /instagram\\.com\\/[^/?#]+\\/saved(?:\\/|$)/i.test(String(url));
 }
 
+function detectExtraPlatformTab(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'web.whatsapp.com') return { platform: 'whatsapp', onMediaRoute: false };
+    if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
+      const p = parsed.pathname.toLowerCase();
+      const onMediaRoute = /^\\/(?:stories(?:\\.php)?\\b|reel\\/|reels(?:\\/|$)|share\\/r\\/|watch\\/reels)/.test(p);
+      return { platform: 'facebook', onMediaRoute };
+    }
+  } catch {
+    // Ignore non-URL tabs
+  }
+  return null;
+}
+
 async function syncPopupPageContext() {
+  let activeTab = null;
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    activeTab = tab || null;
     isOnSavedPage = Boolean(tab?.url && isSavedPageUrl(tab.url));
   } catch {
     isOnSavedPage = false;
@@ -9192,7 +9337,84 @@ async function syncPopupPageContext() {
   if (unsaveToggle) {
     unsaveToggle.checked = isOnSavedPage ? configuredDefaultAutoUnsave : false;
   }
+
+  const extra = detectExtraPlatformTab(activeTab?.url);
+  activeExtraPlatform = extra?.platform || null;
+  if (!extraPlatformCard || !extra) {
+    extraPlatformCard?.classList.add('hidden');
+    return;
+  }
+
+  const origins = extra.platform === 'facebook' ? FB_HOST_ORIGINS : WA_HOST_ORIGINS;
+  let granted = false;
+  try {
+    granted = Boolean(await chrome.permissions?.contains?.({ origins }));
+  } catch {
+    granted = false;
+  }
+
+  extraPlatformCard.classList.remove('hidden');
+  extraPlatformCard.classList.toggle('active', granted);
+  if (extraPlatformTitle) {
+    extraPlatformTitle.textContent = extra.platform === 'facebook' ? t('fbTitle') : t('waTitle');
+  }
+  if (extraPlatformBadge) {
+    extraPlatformBadge.textContent = granted ? t('extraOnBadge') : t('extraOffBadge');
+  }
+  if (extraPlatformDesc) {
+    if (extra.platform === 'facebook') {
+      extraPlatformDesc.textContent = !granted
+        ? t('fbNeedEnable')
+        : extra.onMediaRoute
+          ? t('fbActiveMedia')
+          : t('fbActiveBrowse');
+    } else {
+      extraPlatformDesc.textContent = !granted ? t('waNeedEnable') : t('waActive');
+    }
+  }
+  if (extraPlatformActionBtn) {
+    extraPlatformActionBtn.disabled = false;
+    extraPlatformActionBtn.dataset.mode = granted ? 'refresh' : 'enable';
+    extraPlatformActionBtn.textContent = granted
+      ? t('fbRefreshBtn')
+      : extra.platform === 'facebook'
+        ? t('fbEnableBtn')
+        : t('waEnableBtn');
+  }
 }
+
+extraPlatformActionBtn?.addEventListener('click', async () => {
+  if (!activeExtraPlatform || extraPlatformActionBtn.disabled) return;
+  const platform = activeExtraPlatform;
+  const origins = platform === 'facebook' ? FB_HOST_ORIGINS : WA_HOST_ORIGINS;
+  const mode = extraPlatformActionBtn.dataset.mode || 'enable';
+  extraPlatformActionBtn.disabled = true;
+  try {
+    if (mode === 'enable') {
+      extraPlatformActionBtn.textContent = t('extraEnabling');
+      const granted = await chrome.permissions.request({ origins });
+      if (!granted) {
+        setStatus(t('extraDenied'));
+        await syncPopupPageContext();
+        return;
+      }
+    }
+    await chrome.runtime.sendMessage({
+      type: 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS',
+      injectExistingTabs: true,
+      platform,
+    });
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id) {
+      chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_PING_DOCK' }).catch?.(() => {});
+    }
+    setStatus(t('extraRefreshed'));
+  } catch (err) {
+    setStatus(err?.message || t('extraDenied'));
+  } finally {
+    await syncPopupPageContext();
+  }
+});
 
 function t(key, vars = {}) {
   const dict = POPUP_I18N[activeLang] || POPUP_I18N.id;
@@ -11341,7 +11563,7 @@ resetDirectFolderBtn?.addEventListener('click', async () => {
 });
 
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
-const FB_HOST_ORIGINS = ['https://www.facebook.com/*', 'https://m.facebook.com/*'];
+const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
 const toggleWaStatusInput = document.getElementById('toggleWaStatus');
 const toggleFbMediaInput = document.getElementById('toggleFbMedia');
 const extraPlatformsStatus = document.getElementById('extraPlatformsStatus');
