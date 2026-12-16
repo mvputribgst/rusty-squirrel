@@ -7,10 +7,14 @@ import {
   FB_HOST_ORIGINS,
   WA_HOST_ORIGINS,
   buildMultiPlatformSavePath,
+  checkRecentStashCooldown,
   classifyPlatformStashError,
+  decodeFacebookStoryTokenIds,
+  extractFacebookAssetFingerprint,
   extractFacebookMediaRecordsFromPayload,
   mimeTypeToExtension,
   parseFacebookMediaUrl,
+  pickActiveFacebookStorySlide,
   pickActiveWaStatusMediaCandidate,
   pickBestFacebookMediaRecord,
   sanitizePlatformContactName,
@@ -352,6 +356,7 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   );
 
   for (const scriptName of [
+    'content.js',
     'wa_hook.js',
     'wa_content.js',
     'fb_hook.js',
@@ -367,6 +372,11 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
       `Syntax error in ${scriptName}`
     );
   }
+
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+  assert.ok(contentJs.includes('openUnifiedDirectFolderPicker'));
+  assert.ok(contentJs.includes('RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER'));
+  assert.ok(contentJs.includes('unified_folder_settings'));
 
   const waHook = files.find((f) => f.path === 'wa_hook.js')!.content;
   assert.ok(waHook.includes('MAX_IPC_BYTES'));
@@ -384,10 +394,13 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(waContent.includes('wa_tainted_canvas'));
   assert.ok(waContent.includes('fallbackFromDirect'));
   assert.ok(waContent.includes('RUSTY_SQUIRREL_PING_DOCK'));
+  assert.ok(waContent.includes('RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER'));
 
   const fbHook = files.find((f) => f.path === 'fb_hook.js')!.content;
   assert.ok(fbHook.includes('MAX_PAYLOAD_CHARS'));
   assert.ok(fbHook.includes('videoDeliveryResponseFragment'));
+  assert.ok(fbHook.includes('RUSTY_FB_PROBE_ACTIVE_STORY'));
+  assert.ok(fbHook.includes('RUSTY_FB_PROBE_ACTIVE_STORY_RES'));
 
   const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
   assert.ok(fbContent.includes('sendRuntimeMessageSafe'));
@@ -396,6 +409,14 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(fbContent.includes('verifyCompletion: true'));
   assert.ok(fbContent.includes('fallbackFromDirect'));
   assert.ok(fbContent.includes('RUSTY_SQUIRREL_PING_DOCK'));
+  assert.ok(fbContent.includes('DUPLICATE_COOLDOWN_MS = 10000'));
+  assert.ok(fbContent.includes('recentStashes'));
+  assert.ok(fbContent.includes('detectStoryProgressBarState'));
+  assert.ok(fbContent.includes('probeActiveStoryFromMainWorld'));
+  assert.ok(fbContent.includes('pickActiveFacebookStorySlide'));
+  assert.ok(fbContent.includes('fb_slide_not_synced'));
+  assert.ok(fbContent.includes('fb_duplicate_cooldown'));
+  assert.ok(fbContent.includes('RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER'));
 
   const bgJs = files.find((f) => f.path === 'background.js')!.content;
   assert.ok(bgJs.includes('syncExtraPlatformScripts'));
@@ -406,6 +427,7 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_LOG_PLATFORM_EVENT'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_SAVE_DATA_ITEM'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER'));
   assert.ok(bgJs.includes('saveDataUrlItem'));
   assert.ok(bgJs.includes('writable.abort?.()'));
   assert.ok(bgJs.includes('fallbackFromDirect'));
@@ -425,12 +447,15 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(optionsHtml.includes('id="extraPlatformsCard"'));
   assert.ok(optionsHtml.includes('id="toggleWaStatus"'));
   assert.ok(optionsHtml.includes('id="toggleFbMedia"'));
+  assert.ok(optionsHtml.includes('id="reconfirmDirectFolderBtn"'));
 
   const optionsJs = files.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('refreshExtraPlatformToggles'));
   assert.ok(optionsJs.includes('RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS'));
   assert.ok(optionsJs.includes('extraSyncFailed'));
   assert.ok(optionsJs.includes('setExtraPlatformsMessage'));
+  assert.ok(optionsJs.includes('reconfirmDirectFolderBtn'));
+  assert.ok(optionsJs.includes('focusDirectFolderFromHash'));
 });
 
 test('classifyPlatformStashError classifies WhatsApp, Facebook, network, and runtime errors cleanly in ID and EN', () => {
@@ -499,8 +524,169 @@ test('classifyPlatformStashError classifies WhatsApp, Facebook, network, and run
   assert.equal(diskErr.code, 'disk_or_download_error');
   assert.equal(diskErr.retryable, true);
 
+  const fbNotSynced = classifyPlatformStashError('fb_slide_not_synced', 'facebook', 'id');
+  assert.equal(fbNotSynced.code, 'fb_slide_not_synced');
+  assert.equal(fbNotSynced.retryable, true);
+
+  const fbCooldown = classifyPlatformStashError('fb_duplicate_cooldown', 'facebook', 'en');
+  assert.equal(fbCooldown.code, 'fb_duplicate_cooldown');
+  assert.equal(fbCooldown.retryable, true);
+
   const unknown = classifyPlatformStashError('Unexpected glitch xyz', 'facebook', 'en');
   assert.equal(unknown.code, 'unknown');
   assert.equal(unknown.retryable, true);
   assert.match(unknown.message, /Unexpected glitch xyz/);
+});
+
+test('decodeFacebookStoryTokenIds decodes base64 Relay Story tokens and extracts numeric IDs', () => {
+  const token = Buffer.from('S:_I1000123456789:1987654321').toString('base64');
+  const ids = decodeFacebookStoryTokenIds(token);
+  assert.ok(ids.includes(token));
+  assert.ok(ids.includes('1000123456789'));
+  assert.ok(ids.includes('1987654321'));
+
+  assert.deepEqual(decodeFacebookStoryTokenIds(''), []);
+  assert.ok(decodeFacebookStoryTokenIds('884422119900').includes('884422119900'));
+});
+
+test('extractFacebookAssetFingerprint strips volatile CDN query strings so identical Story media matches reliably', () => {
+  const fp1 = extractFacebookAssetFingerprint(
+    'https://scontent.xx.fbcdn.net/v/t39.30808-6/472189345_123456789_987654321_n.jpg?ccb=1-7&oe=67A12345&oh=00_AAA',
+    'story_1',
+    'photo'
+  );
+  const fp2 = extractFacebookAssetFingerprint(
+    'https://scontent-cgk1-1.xx.fbcdn.net/v/t39.30808-6/472189345_123456789_987654321_n.jpg?ccb=1-7&oe=67FFFFFF&oh=00_BBB',
+    'story_1',
+    'photo'
+  );
+  const fpOther = extractFacebookAssetFingerprint(
+    'https://scontent.xx.fbcdn.net/v/t39.30808-6/555555555_666666666_777777777_n.jpg?oe=67A12345',
+    'story_2',
+    'photo'
+  );
+  assert.equal(fp1, fp2);
+  assert.notEqual(fp1, fpOther);
+});
+
+test('pickActiveFacebookStorySlide distinguishes next slide of same person, switching to another person, and blocks stale wrong-person matches', () => {
+  const records = [
+    {
+      id: '111111111',
+      kind: 'video' as const,
+      url: 'https://video.xx.fbcdn.net/v/personA_slide1_hd.mp4',
+      hdUrl: 'https://video.xx.fbcdn.net/v/personA_slide1_hd.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Rina',
+      width: 1080,
+      height: 1920,
+      takenAt: '2026-12-16',
+      bucketId: 'bucket_rina',
+      slideIndex: 0,
+    },
+    {
+      id: '222222222',
+      kind: 'video' as const,
+      url: 'https://video.xx.fbcdn.net/v/personA_slide2_hd.mp4',
+      hdUrl: 'https://video.xx.fbcdn.net/v/personA_slide2_hd.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Rina',
+      width: 1080,
+      height: 1920,
+      takenAt: '2026-12-16',
+      bucketId: 'bucket_rina',
+      slideIndex: 1,
+    },
+    {
+      id: '333333333',
+      kind: 'video' as const,
+      url: 'https://video.xx.fbcdn.net/v/personB_slide1_hd.mp4',
+      hdUrl: 'https://video.xx.fbcdn.net/v/personB_slide1_hd.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Budi',
+      width: 1080,
+      height: 1920,
+      takenAt: '2026-12-16',
+      bucketId: 'bucket_budi',
+      slideIndex: 0,
+    },
+  ];
+
+  // 1. Same person (Rina): Slide 1 -> Slide 2 distinguished via slideIndex
+  const rinaSlide1 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlBucketId: 'bucket_rina',
+    activeAuthor: 'Rina',
+    activeSlideIndex: 0,
+  });
+  assert.equal(rinaSlide1?.id, '111111111');
+
+  const rinaSlide2 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlBucketId: 'bucket_rina',
+    activeAuthor: 'Rina',
+    activeSlideIndex: 1,
+  });
+  assert.equal(rinaSlide2?.id, '222222222');
+
+  // 2. Switched to Person B (Budi) -> picks Budi's Story, never Rina's
+  const budiSlide1 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlBucketId: 'bucket_budi',
+    activeAuthor: 'Budi',
+    activeSlideIndex: 0,
+  });
+  assert.equal(budiSlide1?.id, '333333333');
+
+  // 3. Switched to Person C (Andi) whose Story hasn't been indexed yet -> MUST return null instead of stale Rina/Budi!
+  const unindexedPersonC = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlBucketId: 'bucket_andi',
+    activeAuthor: 'Andi',
+    activeSlideIndex: 0,
+  });
+  assert.equal(unindexedPersonC, null);
+
+  // 4. React Fiber ID match wins even if URL stayed on bucket root
+  const fiberMatch = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    fiberIds: ['222222222'],
+    urlBucketId: 'bucket_rina',
+    activeAuthor: 'Rina',
+  });
+  assert.equal(fiberMatch?.id, '222222222');
+});
+
+test('checkRecentStashCooldown blocks duplicate Stash within 10 seconds and unlocks cleanly afterward', () => {
+  const recent = new Map<string, number>();
+  const t0 = 1_700_000_000_000;
+  recent.set('fb:video:asset:111_222', t0);
+
+  // Immediately after stash (0ms elapsed) -> blocked, 10s left
+  const at0 = checkRecentStashCooldown(recent, 'fb:video:asset:111_222', t0, 10_000);
+  assert.equal(at0.blocked, true);
+  assert.equal(at0.remainingSeconds, 10);
+
+  // 4.2s later -> blocked, 6s left
+  const at4s = checkRecentStashCooldown(recent, 'fb:video:asset:111_222', t0 + 4_200, 10_000);
+  assert.equal(at4s.blocked, true);
+  assert.equal(at4s.remainingSeconds, 6);
+
+  // 9.9s later -> still blocked, 1s left
+  const at99 = checkRecentStashCooldown(recent, 'fb:video:asset:111_222', t0 + 9_900, 10_000);
+  assert.equal(at99.blocked, true);
+  assert.equal(at99.remainingSeconds, 1);
+
+  // Different slide at same timestamp -> allowed immediately!
+  const otherSlide = checkRecentStashCooldown(recent, 'fb:video:asset:333_444', t0 + 500, 10_000);
+  assert.equal(otherSlide.blocked, false);
+  assert.equal(otherSlide.remainingSeconds, 0);
+
+  // Exact 10.0s later -> unlocked!
+  const at10s = checkRecentStashCooldown(recent, 'fb:video:asset:111_222', t0 + 10_000, 10_000);
+  assert.equal(at10s.blocked, false);
+  assert.equal(at10s.remainingSeconds, 0);
 });

@@ -50,6 +50,8 @@ export interface FacebookExtractedMediaRecord {
   height: number;
   takenAt: string;
   hasDashOnly?: boolean;
+  bucketId?: string;
+  slideIndex?: number;
 }
 
 /**
@@ -377,9 +379,13 @@ export function extractFacebookMediaRecordsFromPayload(
 ): FacebookExtractedMediaRecord[] {
   const results: FacebookExtractedMediaRecord[] = [];
   const seen = new Map<string, FacebookExtractedMediaRecord>();
-  const stack: Array<{ value: unknown; author: string; storyId: string }> = [
-    { value: payload, author: '', storyId: '' },
-  ];
+  const stack: Array<{
+    value: unknown;
+    author: string;
+    storyId: string;
+    bucketId: string;
+    slideIndex: number;
+  }> = [{ value: payload, author: '', storyId: '', bucketId: '', slideIndex: -1 }];
   let visited = 0;
 
   while (stack.length > 0 && visited < maxNodes) {
@@ -388,11 +394,26 @@ export function extractFacebookMediaRecordsFromPayload(
     visited++;
 
     if (Array.isArray(current.value)) {
+      const looksLikeSlideList =
+        current.value.length > 0 &&
+        current.value.some((el) => {
+          if (!el || typeof el !== 'object') return false;
+          const o = el as Record<string, unknown>;
+          const inner = (o.node && typeof o.node === 'object' ? o.node : o) as Record<string, unknown>;
+          return Boolean(
+            inner.__typename === 'Story' ||
+              inner.story_card_info ||
+              inner.attachments ||
+              inner.videoDeliveryResponseFragment
+          );
+        });
       for (let i = current.value.length - 1; i >= 0; i--) {
         stack.push({
           value: current.value[i],
           author: current.author,
           storyId: current.storyId,
+          bucketId: current.bucketId,
+          slideIndex: looksLikeSlideList ? i : current.slideIndex,
         });
       }
       continue;
@@ -401,8 +422,15 @@ export function extractFacebookMediaRecordsFromPayload(
     const obj = current.value as Record<string, unknown>;
     const author = extractAuthorNameFromNode(obj, current.author);
     const nodeId = String(obj.id || obj.video_id || obj.story_id || obj.legacy_id || '').trim();
+    const looksLikeBucket = Boolean(
+      obj.story_bucket_owner ||
+        obj.unified_stories ||
+        obj.__typename === 'StoryBucket' ||
+        obj.__typename === 'DirectMessageStoryBucket'
+    );
+    const activeBucketId = looksLikeBucket && nodeId ? nodeId : current.bucketId;
     const activeStoryId =
-      obj.__typename === 'Story' || obj.story_card_info || obj.unified_stories
+      obj.__typename === 'Story' || obj.story_card_info
         ? nodeId || current.storyId
         : current.storyId;
 
@@ -441,9 +469,18 @@ export function extractFacebookMediaRecordsFromPayload(
         height,
         takenAt,
         hasDashOnly: !bestUrl && hasDash,
+        bucketId: activeBucketId || undefined,
+        slideIndex: current.slideIndex >= 0 ? current.slideIndex : undefined,
       };
       const prev = seen.get(`video:${id}`);
-      if (!prev || (!prev.hdUrl && record.hdUrl) || (!prev.url && record.url) || (!prev.author && record.author)) {
+      if (
+        !prev ||
+        (!prev.hdUrl && record.hdUrl) ||
+        (!prev.url && record.url) ||
+        (!prev.author && record.author) ||
+        (!prev.bucketId && record.bucketId) ||
+        (prev.slideIndex === undefined && record.slideIndex !== undefined)
+      ) {
         seen.set(`video:${id}`, {
           ...(prev || record),
           ...record,
@@ -452,7 +489,12 @@ export function extractFacebookMediaRecordsFromPayload(
           sdUrl: record.sdUrl || prev?.sdUrl || '',
           url: record.hdUrl || prev?.hdUrl || record.sdUrl || prev?.sdUrl || '',
           quality: record.hdUrl || prev?.hdUrl ? 'hd' : 'sd',
-          hasDashOnly: Boolean(!(record.hdUrl || prev?.hdUrl || record.sdUrl || prev?.sdUrl) && (record.hasDashOnly || prev?.hasDashOnly)),
+          bucketId: record.bucketId || prev?.bucketId,
+          slideIndex: record.slideIndex !== undefined ? record.slideIndex : prev?.slideIndex,
+          hasDashOnly: Boolean(
+            !(record.hdUrl || prev?.hdUrl || record.sdUrl || prev?.sdUrl) &&
+              (record.hasDashOnly || prev?.hasDashOnly)
+          ),
         });
       }
       // Also index under storyId if distinct so /stories/<bucket>/<storyId> lookup hits immediately
@@ -495,6 +537,8 @@ export function extractFacebookMediaRecordsFromPayload(
         width: imgW,
         height: imgH,
         takenAt: '',
+        bucketId: activeBucketId || undefined,
+        slideIndex: current.slideIndex >= 0 ? current.slideIndex : undefined,
       };
       const prev = seen.get(`photo:${id}`);
       const prevArea = prev ? prev.width * prev.height : 0;
@@ -502,6 +546,8 @@ export function extractFacebookMediaRecordsFromPayload(
         seen.set(`photo:${id}`, {
           ...record,
           author: record.author || prev?.author || '',
+          bucketId: record.bucketId || prev?.bucketId,
+          slideIndex: record.slideIndex !== undefined ? record.slideIndex : prev?.slideIndex,
         });
       }
       if (activeStoryId && activeStoryId !== id) {
@@ -515,7 +561,13 @@ export function extractFacebookMediaRecordsFromPayload(
       const k = keys[i];
       const v = obj[k];
       if (v && typeof v === 'object') {
-        stack.push({ value: v, author, storyId: activeStoryId });
+        stack.push({
+          value: v,
+          author,
+          storyId: activeStoryId,
+          bucketId: activeBucketId,
+          slideIndex: current.slideIndex,
+        });
       }
     }
   }
@@ -565,6 +617,221 @@ export function pickBestFacebookMediaRecord(
   return best;
 }
 
+/**
+ * Extracts raw + base64-decoded candidate IDs from a Facebook Story URL token
+ * (e.g. "UzpfSVNDOjE5ODc2NTQzMjE=" -> ["UzpfSVNDOjE5ODc2NTQzMjE=", "1987654321"]).
+ */
+export function decodeFacebookStoryTokenIds(rawToken: string | null | undefined): string[] {
+  const token = String(rawToken || '').trim();
+  if (!token) return [];
+  const ids = new Set<string>([token]);
+
+  const rawNums = token.match(/\d{7,}/g) || [];
+  for (const n of rawNums) ids.add(n);
+
+  if (/^[A-Za-z0-9+/=_-]{8,}$/.test(token)) {
+    try {
+      const normalized = token.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const decoded =
+        typeof atob === 'function'
+          ? atob(padded)
+          : Buffer.from(padded, 'base64').toString('utf8');
+      if (decoded && /^[\x20-\x7e]+$/.test(decoded)) {
+        const decodedNums = decoded.match(/\d{7,}/g) || [];
+        for (const n of decodedNums) ids.add(n);
+        for (const seg of decoded.split(/[:|/_]+/)) {
+          const clean = seg.trim();
+          if (clean.length >= 6 && /^[A-Za-z0-9_-]+$/.test(clean)) {
+            ids.add(clean);
+          }
+        }
+      }
+    } catch {
+      // Non-base64 token; ignore cleanly
+    }
+  }
+
+  return Array.from(ids);
+}
+
+/**
+ * Computes a stable canonical fingerprint for a Facebook Story/Reel media item,
+ * stripping volatile CDN query parameters (?oe=, ?oh=, ?ccb=) so the exact same
+ * slide/video produces the exact same key for 10-second duplicate cooldown checks.
+ */
+export function extractFacebookAssetFingerprint(
+  url: string | null | undefined,
+  fallbackId = '',
+  kind: 'video' | 'photo' = 'video'
+): string {
+  const raw = String(url || '').trim();
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      const lastSeg = segs[segs.length - 1] || '';
+      // Facebook CDN asset filenames look like "472189345_123456789_987654321_n.jpg" or "...mp4"
+      const fbAssetMatch = lastSeg.match(/(\d{6,}_\d{6,}(?:_\d{6,})?)/);
+      if (fbAssetMatch?.[1]) {
+        return `fb:${kind}:asset:${fbAssetMatch[1]}`;
+      }
+      if (lastSeg && lastSeg.length >= 6) {
+        return `fb:${kind}:file:${lastSeg.toLowerCase()}`;
+      }
+      if (parsed.pathname && parsed.pathname !== '/') {
+        return `fb:${kind}:path:${parsed.pathname.toLowerCase()}`;
+      }
+    } catch {
+      // Fall through to fallbackId
+    }
+  }
+  const cleanId = String(fallbackId || '').trim();
+  return cleanId ? `fb:${kind}:id:${cleanId}` : '';
+}
+
+export interface ActiveFacebookStoryContext {
+  preferredKind?: 'video' | 'photo';
+  fiberIds?: string[];
+  urlStoryId?: string;
+  urlBucketId?: string;
+  activeAuthor?: string;
+  activeSlideIndex?: number;
+  visibleAssetUrl?: string;
+}
+
+/**
+ * Strictly resolves the active Facebook Story slide from indexed records using:
+ * 1. Exact React Fiber IDs (from the live centered <video>/<img> element)
+ * 2. Exact URL Story token / base64-decoded IDs
+ * 3. Ordered (bucketId, slideIndex) or (activeAuthor, slideIndex) match
+ * 4. Visible CDN asset token match (for photo upgrade)
+ * Rejects stale records from a different person/bucket instead of silently returning the wrong Story.
+ */
+export function pickActiveFacebookStorySlide(
+  records: FacebookExtractedMediaRecord[],
+  ctx: ActiveFacebookStoryContext
+): FacebookExtractedMediaRecord | null {
+  if (!Array.isArray(records) || records.length === 0) return null;
+
+  const fiberIdSet = new Set(
+    (ctx.fiberIds || []).map((x) => String(x || '').trim()).filter(Boolean)
+  );
+  const urlIdSet = new Set([
+    ...decodeFacebookStoryTokenIds(ctx.urlStoryId),
+  ]);
+  const cleanBucket = String(ctx.urlBucketId || '').trim();
+  const cleanAuthor = sanitizePlatformContactName(ctx.activeAuthor || '', '').toLowerCase();
+  const slideIdx =
+    typeof ctx.activeSlideIndex === 'number' && ctx.activeSlideIndex >= 0
+      ? ctx.activeSlideIndex
+      : -1;
+  const visibleFp = ctx.visibleAssetUrl
+    ? extractFacebookAssetFingerprint(ctx.visibleAssetUrl, '', ctx.preferredKind || 'photo')
+    : '';
+
+  const normalizeRecAuthor = (a: string) => sanitizePlatformContactName(a || '', '').toLowerCase();
+
+  let best: FacebookExtractedMediaRecord | null = null;
+  let bestScore = -Infinity;
+
+  for (const r of records) {
+    if (ctx.preferredKind && r.kind !== ctx.preferredKind) continue;
+
+    const recIds = decodeFacebookStoryTokenIds(r.id);
+    const matchesFiberId = recIds.some((id) => fiberIdSet.has(id));
+    const matchesUrlId = recIds.some((id) => urlIdSet.has(id));
+    const recFp = r.url ? extractFacebookAssetFingerprint(r.url, r.id, r.kind) : '';
+    const matchesVisibleAsset = Boolean(visibleFp && recFp && visibleFp === recFp);
+
+    const recBucket = String(r.bucketId || '').trim();
+    const recAuthor = normalizeRecAuthor(r.author);
+    const bucketMatches = Boolean(cleanBucket && recBucket && recBucket === cleanBucket);
+    const bucketConflicts = Boolean(cleanBucket && recBucket && recBucket !== cleanBucket);
+    const authorMatches = Boolean(
+      cleanAuthor &&
+        recAuthor &&
+        (recAuthor === cleanAuthor || recAuthor.includes(cleanAuthor) || cleanAuthor.includes(recAuthor))
+    );
+    const authorConflicts = Boolean(
+      cleanAuthor &&
+        recAuthor &&
+        !authorMatches &&
+        cleanAuthor !== 'facebook_user'
+    );
+    const slideMatches =
+      slideIdx >= 0 && typeof r.slideIndex === 'number' && r.slideIndex === slideIdx;
+    const slideConflicts =
+      slideIdx >= 0 && typeof r.slideIndex === 'number' && r.slideIndex !== slideIdx;
+
+    // Strict anti-stale & wrong-person guard:
+    // Never accept a record that belongs to a different person or bucket unless an exact fiber/visible match overrides.
+    if (!matchesFiberId && !matchesVisibleAsset) {
+      if (bucketConflicts || authorConflicts) continue;
+      if (slideConflicts && !matchesUrlId) continue;
+    }
+
+    let score = 0;
+    if (matchesFiberId) score += 500_000;
+    if (matchesVisibleAsset) score += 450_000;
+    if (matchesUrlId) score += 300_000;
+    if (bucketMatches && slideMatches) score += 220_000;
+    else if (authorMatches && slideMatches) score += 200_000;
+    else if (bucketMatches) score += 80_000;
+    else if (authorMatches) score += 60_000;
+    else if (slideMatches) score += 40_000;
+
+    // Must have at least ONE positive identity signal when multiple slides/people exist
+    if (score === 0 && (cleanAuthor || cleanBucket || slideIdx >= 0 || urlIdSet.size > 0 || fiberIdSet.size > 0)) {
+      continue;
+    }
+
+    if (r.url) score += 25_000;
+    if (r.quality === 'hd') score += 5_000;
+    if (r.quality === 'original') score += 4_000;
+    score += Math.min((r.width || 0) * (r.height || 0), 4_000_000) / 1000;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+
+  return best;
+}
+
+export interface StashCooldownResult {
+  blocked: boolean;
+  remainingSeconds: number;
+  elapsedMs: number;
+}
+
+/**
+ * Rejects duplicate Stash attempts for the exact same media fingerprint within `cooldownMs` (default 10s).
+ */
+export function checkRecentStashCooldown(
+  recentMap: Map<string, number>,
+  fingerprint: string,
+  nowMs: number,
+  cooldownMs = 10_000
+): StashCooldownResult {
+  const key = String(fingerprint || '').trim();
+  if (!key) return { blocked: false, remainingSeconds: 0, elapsedMs: Infinity };
+  const lastMs = recentMap.get(key);
+  if (typeof lastMs !== 'number' || !Number.isFinite(lastMs)) {
+    return { blocked: false, remainingSeconds: 0, elapsedMs: Infinity };
+  }
+  const elapsedMs = Math.max(0, nowMs - lastMs);
+  if (elapsedMs < cooldownMs) {
+    return {
+      blocked: true,
+      remainingSeconds: Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000)),
+      elapsedMs,
+    };
+  }
+  return { blocked: false, remainingSeconds: 0, elapsedMs };
+}
+
 export type PlatformStashErrorCode =
   | 'context_invalidated'
   | 'timeout'
@@ -575,6 +842,8 @@ export type PlatformStashErrorCode =
   | 'wa_oversized_direct'
   | 'fb_dash_only'
   | 'fb_not_indexed'
+  | 'fb_slide_not_synced'
+  | 'fb_duplicate_cooldown'
   | 'cdn_expired'
   | 'rate_limited'
   | 'network_error'
@@ -695,6 +964,26 @@ export function classifyPlatformStashError(
         message: isEn
           ? 'This video only exposes a split DASH stream (no single progressive MP4 available).'
           : 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif tunggal).',
+      };
+    }
+    if (lower.includes('fb_duplicate_cooldown') || lower.includes('duplicate_cooldown')) {
+      return {
+        code: 'fb_duplicate_cooldown',
+        retryable: true,
+        needsReload: false,
+        message: isEn
+          ? 'This exact Story was just stashed — wait 10 seconds or move to the next slide/person.'
+          : 'Story yang sama baru saja di-Stash — tunggu 10 detik atau pastikan sudah berpindah slide/orang.',
+      };
+    }
+    if (lower.includes('fb_slide_not_synced') || lower.includes('slide_not_synced')) {
+      return {
+        code: 'fb_slide_not_synced',
+        retryable: true,
+        needsReload: false,
+        message: isEn
+          ? 'The newly opened Story slide is still syncing — wait 1 second and click Stash again.'
+          : 'Slide Story terbaru belum selesai sinkron — tunggu 1 detik lalu klik Stash lagi.',
       };
     }
     if (lower.includes('not_found') || lower.includes('fb_not_indexed')) {

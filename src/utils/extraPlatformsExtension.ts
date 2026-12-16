@@ -229,6 +229,7 @@ export function generateExtraPlatformScripts(params: {
       collapseTitle: 'Kecilkan dock jadi ikon buah ek',
       expandTitle: 'Buka dock Rusty · WA Status',
       dragTitle: 'Geser untuk memindahkan posisi dock',
+      reconfirmFolderBtn: 'Konfirmasi 1 Folder Utama →',
     },
     en: {
       dockTitle: 'Rusty · WA Status',
@@ -255,6 +256,7 @@ export function generateExtraPlatformScripts(params: {
       collapseTitle: 'Collapse dock to acorn icon',
       expandTitle: 'Expand Rusty · WA Status dock',
       dragTitle: 'Drag to reposition dock',
+      reconfirmFolderBtn: 'Confirm Unified Main Folder →',
     },
   };
 
@@ -1022,6 +1024,16 @@ export function generateExtraPlatformScripts(params: {
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           if (res.fallbackFromDirect) {
             setStatus(t('stashedFallbackDirect'), false);
+            const fixBtn = document.createElement('button');
+            fixBtn.type = 'button';
+            fixBtn.textContent = t('reconfirmFolderBtn');
+            fixBtn.style.cssText =
+              'display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;border:1px solid rgba(251,191,36,0.5);background:rgba(251,191,36,0.14);color:#fde68a;font-size:10.5px;font-weight:700;cursor:pointer;';
+            fixBtn.addEventListener('click', () => {
+              sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, 5000);
+            });
+            statusLine.appendChild(document.createElement('br'));
+            statusLine.appendChild(fixBtn);
           } else {
             setStatus(
               res.folderName
@@ -1203,7 +1215,7 @@ export function generateExtraPlatformScripts(params: {
 
   function extractFacebookMediaRecordsFromPayload(payload, maxNodes = 4000) {
     const seen = new Map();
-    const stack = [{ value: payload, author: '', storyId: '' }];
+    const stack = [{ value: payload, author: '', storyId: '', bucketId: '', slideIndex: -1 }];
     let visited = 0;
 
     while (stack.length > 0 && visited < maxNodes) {
@@ -1212,8 +1224,26 @@ export function generateExtraPlatformScripts(params: {
       visited++;
 
       if (Array.isArray(current.value)) {
+        const looksLikeSlideList =
+          current.value.length > 0 &&
+          current.value.some((el) => {
+            if (!el || typeof el !== 'object') return false;
+            const inner = el.node && typeof el.node === 'object' ? el.node : el;
+            return Boolean(
+              inner.__typename === 'Story' ||
+                inner.story_card_info ||
+                inner.attachments ||
+                inner.videoDeliveryResponseFragment
+            );
+          });
         for (let i = current.value.length - 1; i >= 0; i--) {
-          stack.push({ value: current.value[i], author: current.author, storyId: current.storyId });
+          stack.push({
+            value: current.value[i],
+            author: current.author,
+            storyId: current.storyId,
+            bucketId: current.bucketId,
+            slideIndex: looksLikeSlideList ? i : current.slideIndex,
+          });
         }
         continue;
       }
@@ -1221,8 +1251,15 @@ export function generateExtraPlatformScripts(params: {
       const obj = current.value;
       const author = extractAuthor(obj, current.author);
       const nodeId = String(obj.id || obj.video_id || obj.story_id || obj.legacy_id || '').trim();
+      const looksLikeBucket = Boolean(
+        obj.story_bucket_owner ||
+          obj.unified_stories ||
+          obj.__typename === 'StoryBucket' ||
+          obj.__typename === 'DirectMessageStoryBucket'
+      );
+      const activeBucketId = looksLikeBucket && nodeId ? nodeId : current.bucketId;
       const activeStoryId =
-        obj.__typename === 'Story' || obj.story_card_info || obj.unified_stories
+        obj.__typename === 'Story' || obj.story_card_info
           ? nodeId || current.storyId
           : current.storyId;
 
@@ -1254,6 +1291,8 @@ export function generateExtraPlatformScripts(params: {
           width: Number(obj.width || obj.original_width || prev?.width || 0) || 0,
           height: Number(obj.height || obj.original_height || prev?.height || 0) || 0,
           takenAt: takenAt || prev?.takenAt || '',
+          bucketId: activeBucketId || prev?.bucketId || '',
+          slideIndex: current.slideIndex >= 0 ? current.slideIndex : prev?.slideIndex,
           hasDashOnly: Boolean(!mergedUrl && (hasDash || prev?.hasDashOnly)),
         };
         seen.set(\`video:\${id}\`, merged);
@@ -1288,6 +1327,8 @@ export function generateExtraPlatformScripts(params: {
             width: imgW,
             height: imgH,
             takenAt: '',
+            bucketId: activeBucketId || prev?.bucketId || '',
+            slideIndex: current.slideIndex >= 0 ? current.slideIndex : prev?.slideIndex,
           };
           seen.set(\`photo:\${id}\`, rec);
           if (activeStoryId && activeStoryId !== id) {
@@ -1300,12 +1341,172 @@ export function generateExtraPlatformScripts(params: {
       for (let i = keys.length - 1; i >= 0; i--) {
         const v = obj[keys[i]];
         if (v && typeof v === 'object') {
-          stack.push({ value: v, author, storyId: activeStoryId });
+          stack.push({
+            value: v,
+            author,
+            storyId: activeStoryId,
+            bucketId: activeBucketId,
+            slideIndex: current.slideIndex,
+          });
         }
       }
     }
 
     return Array.from(seen.values());
+  }
+
+  function findPrimaryVisibleElementMain() {
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 800) / 2;
+    const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width >= 150 && r.height >= 180 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    });
+    if (videos.length > 0) {
+      let best = videos[0];
+      let bestScore = -Infinity;
+      for (const v of videos) {
+        const r = v.getBoundingClientRect();
+        const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
+        const visH = Math.min(window.innerHeight, r.bottom) - Math.max(0, r.top);
+        const score = visH + (!v.paused ? 500 : 0) - dist * 0.6;
+        if (score > bestScore) {
+          bestScore = score;
+          best = v;
+        }
+      }
+      return { kind: 'video', el: best };
+    }
+    const imgs = Array.from(document.querySelectorAll('img')).filter((img) => {
+      const src = img.currentSrc || img.src || '';
+      if (!/fbcdn\\.net|scontent/i.test(src)) return false;
+      const r = img.getBoundingClientRect();
+      return r.width >= 200 && r.height >= 200 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    });
+    if (imgs.length > 0) {
+      let best = imgs[0];
+      let bestScore = -Infinity;
+      for (const img of imgs) {
+        const r = img.getBoundingClientRect();
+        const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
+        const score = r.width * r.height - dist * 200;
+        if (score > bestScore) {
+          bestScore = score;
+          best = img;
+        }
+      }
+      return { kind: 'photo', el: best };
+    }
+    return null;
+  }
+
+  function probeActiveFacebookElement() {
+    const out = {
+      kind: '',
+      fiberIds: [],
+      bucketId: '',
+      author: '',
+      hdUrl: '',
+      sdUrl: '',
+      photoUrl: '',
+      slideIndex: -1,
+    };
+    try {
+      const found = findPrimaryVisibleElementMain();
+      if (!found?.el) return out;
+      out.kind = found.kind;
+
+      const idSet = new Set();
+      const addId = (val) => {
+        const s = String(val || '').trim();
+        if (s && s.length >= 4 && s.length <= 120 && !/^https?:/.test(s)) {
+          idSet.add(s);
+        }
+      };
+
+      const scanPropsObj = (rootObj) => {
+        if (!rootObj || typeof rootObj !== 'object') return;
+        const queue = [{ obj: rootObj, depth: 0 }];
+        const visited = new Set();
+        let steps = 0;
+        while (queue.length > 0 && steps < 240) {
+          const { obj, depth } = queue.shift();
+          if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 4) continue;
+          visited.add(obj);
+          steps++;
+
+          if (obj.videoID) addId(obj.videoID);
+          if (obj.videoId) addId(obj.videoId);
+          if (obj.video_id) addId(obj.video_id);
+          if (obj.storyID) addId(obj.storyID);
+          if (obj.storyId) addId(obj.storyId);
+          if (obj.story_id) addId(obj.story_id);
+          if (obj.mediaID) addId(obj.mediaID);
+          if (obj.mediaId) addId(obj.mediaId);
+          if (obj.id && (obj.__typename === 'Video' || obj.__typename === 'Photo' || obj.__typename === 'Story' || obj.progressive_urls || obj.videoDeliveryResponseFragment || obj.full_width_image)) {
+            addId(obj.id);
+          }
+          if (!out.bucketId && (obj.bucketID || obj.bucketId)) {
+            out.bucketId = String(obj.bucketID || obj.bucketId || '').trim();
+          }
+          if (out.slideIndex < 0 && Number.isInteger(obj.cardIndex) && obj.cardIndex >= 0 && obj.cardIndex < 100) {
+            out.slideIndex = obj.cardIndex;
+          } else if (out.slideIndex < 0 && Number.isInteger(obj.storyIndex) && obj.storyIndex >= 0 && obj.storyIndex < 100) {
+            out.slideIndex = obj.storyIndex;
+          }
+          if (!out.author) {
+            const a = extractAuthor(obj, '');
+            if (a) out.author = a;
+          }
+          if (!out.hdUrl || !out.sdUrl) {
+            const { hdUrl, sdUrl } = extractProgressiveUrls(obj);
+            if (!out.hdUrl && hdUrl) out.hdUrl = hdUrl;
+            if (!out.sdUrl && sdUrl) out.sdUrl = sdUrl;
+          }
+          if (!out.photoUrl && found.kind === 'photo') {
+            const imgObj = obj.full_width_image || obj.photo_image || obj.image;
+            const uri = normalizeFbUrl(imgObj?.uri);
+            if (uri && /fbcdn\\.net/i.test(uri) && Number(imgObj?.width || obj.width || 0) >= 350) {
+              out.photoUrl = uri;
+            }
+          }
+
+          if (depth < 4) {
+            const keys = Object.keys(obj);
+            for (let i = 0; i < Math.min(keys.length, 28); i++) {
+              const k = keys[i];
+              if (k === 'children' || k === 'ownerDocument' || k === 'window' || k === 'stateNode' || k.startsWith('_')) continue;
+              const v = obj[k];
+              if (v && typeof v === 'object' && !(v instanceof Node)) {
+                queue.push({ obj: v, depth: depth + 1 });
+              }
+            }
+          }
+        }
+      };
+
+      const el = found.el;
+      const ownKeys = Object.keys(el);
+      const fiberKey = ownKeys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      const propsKey = ownKeys.find((k) => k.startsWith('__reactProps$'));
+      if (propsKey && el[propsKey]) {
+        scanPropsObj(el[propsKey]);
+      }
+      let fiber = fiberKey ? el[fiberKey] : null;
+      let hop = 0;
+      while (fiber && hop < 36) {
+        if (fiber.memoizedProps && typeof fiber.memoizedProps === 'object') {
+          scanPropsObj(fiber.memoizedProps);
+        }
+        if ((out.hdUrl || out.photoUrl) && out.author && idSet.size > 0) break;
+        fiber = fiber.return;
+        hop++;
+      }
+      out.fiberIds = Array.from(idSet);
+    } catch {
+      // Never throw inside MAIN-world probe
+    }
+    return out;
   }
 
   const MAX_PAYLOAD_CHARS = 5 * 1024 * 1024;
@@ -1351,12 +1552,13 @@ export function generateExtraPlatformScripts(params: {
     try {
       const scripts = document.querySelectorAll('script[type="application/json"]');
       for (const sc of scripts) {
-        if (sc.dataset.rustyFbScanned === '1') continue;
         const txt = sc.textContent || '';
+        const prevLen = Number(sc.dataset.rustyFbScannedLen || '0');
+        if (prevLen === txt.length && prevLen > 0) continue;
         if (txt.length > 200 && txt.length <= MAX_PAYLOAD_CHARS) {
           ingestTextPayload(txt);
         }
-        sc.dataset.rustyFbScanned = '1';
+        sc.dataset.rustyFbScannedLen = String(txt.length || 1);
       }
     } catch {
       // Ignore DOM scan errors
@@ -1423,8 +1625,19 @@ export function generateExtraPlatformScripts(params: {
   }
 
   window.addEventListener('message', (event) => {
-    if (event.source === window && event.data?.type === 'RUSTY_FB_RESCAN_SCRIPTS') {
+    if (event.source !== window) return;
+    if (event.data?.type === 'RUSTY_FB_RESCAN_SCRIPTS') {
       scanPageJsonScripts();
+    } else if (event.data?.type === 'RUSTY_FB_PROBE_ACTIVE_STORY') {
+      const probe = probeActiveFacebookElement();
+      window.postMessage(
+        {
+          type: 'RUSTY_FB_PROBE_ACTIVE_STORY_RES',
+          reqId: event.data.reqId,
+          probe,
+        },
+        '*'
+      );
     }
   });
 
@@ -1449,12 +1662,17 @@ export function generateExtraPlatformScripts(params: {
   const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_fb_dock_collapsed_v1_';
   const MAX_INDEX = 220;
   const IPC_TIMEOUT_MS = 50000;
+  const DUPLICATE_COOLDOWN_MS = 10000;
 
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let currentDockMode = '';
   let stashBusy = false;
+  let lastStoryContextSig = '';
+  let activeDockContextEl = null;
+  let activeDockSetStatus = null;
   const mediaIndex = new Map();
+  const recentStashes = new Map();
 
   const FB_I18N = {
     id: {
@@ -1463,15 +1681,20 @@ export function generateExtraPlatformScripts(params: {
       stashBtn: 'Stash',
       stashing: 'Memungut...',
       stashed: '✓ Stashed',
+      cooldownBtn: 'Tunggu {sec}d',
       failed: 'Gagal',
+      slideLabel: 'Slide {cur}/{total}',
       stashStoryTitle: 'Stash — memungut foto/video Story Facebook aktif',
       stashReelTitle: 'Stash — memungut video Reel Facebook aktif',
       stashedOk: 'Rusty memungut {kind} dari {author}.',
       stashedDirect: 'Rusty memungut {kind} dari {author} ke "{folder}".',
       stashedSdFallback: 'Rusty memungut {kind} (SD cadangan) dari {author}.',
-      stashedFallbackDirect: 'Tersimpan ke Downloads standar (izin Direct Folder perlu diperbarui di Pengaturan).',
+      stashedFallbackDirect: 'Tersimpan ke Downloads standar — izin folder utama perlu diperbarui sekali di Pengaturan.',
+      reconfirmFolderBtn: 'Buka Pengaturan Folder',
       dashOnlyErr: 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif tunggal).',
       notFoundErr: 'URL media belum tertangkap — putar sebentar atau muat ulang halaman lalu klik Stash lagi.',
+      slideNotSyncedErr: 'Slide Story baru belum selesai dimuat — tunggu 1–2 detik atau putar sebentar lalu klik Stash lagi (mencegah unduh slide sebelumnya).',
+      duplicateCooldownErr: 'Media Story yang sama baru saja di-stash — tunggu {sec} detik lagi atau pindah ke slide berikutnya.',
       stashErr: 'Gagal memungut: {error}',
       errContextInvalidated: 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
       errTimeout: 'Waktu habis saat mengunduh media — tunggu sebentar lalu coba Stash lagi.',
@@ -1490,15 +1713,20 @@ export function generateExtraPlatformScripts(params: {
       stashBtn: 'Stash',
       stashing: 'Stashing...',
       stashed: '✓ Stashed',
+      cooldownBtn: 'Wait {sec}s',
       failed: 'Failed',
+      slideLabel: 'Slide {cur}/{total}',
       stashStoryTitle: 'Stash — save the active Facebook Story photo or video',
       stashReelTitle: 'Stash — save the active Facebook Reel video',
       stashedOk: 'Rusty stashed {kind} from {author}.',
       stashedDirect: 'Rusty stashed {kind} from {author} into "{folder}".',
       stashedSdFallback: 'Rusty stashed {kind} (SD fallback) from {author}.',
-      stashedFallbackDirect: 'Saved to standard Downloads (Direct Folder permission needs re-confirming in Settings).',
+      stashedFallbackDirect: 'Saved to standard Downloads — renew your unified Direct Folder permission once in Settings.',
+      reconfirmFolderBtn: 'Open Folder Settings',
       dashOnlyErr: 'This video only exposes a split DASH stream (no single progressive MP4 available).',
       notFoundErr: 'Media URL not captured yet — let it play briefly or refresh this tab, then click Stash.',
+      slideNotSyncedErr: 'New Story slide is still loading — wait 1–2 seconds or let it play briefly, then click Stash again (blocked stale slide).',
+      duplicateCooldownErr: 'This exact Story was just stashed — wait {sec}s or move to the next slide.',
       stashErr: 'Stash failed: {error}',
       errContextInvalidated: 'Extension was reloaded — refresh this tab (F5) and click Stash again.',
       errTimeout: 'Request timed out while downloading media — wait a moment and try Stash again.',
@@ -1593,6 +1821,7 @@ export function generateExtraPlatformScripts(params: {
     if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('abort')) {
       return t('errTimeout');
     }
+    if (lower.includes('slide_not_synced')) return t('slideNotSyncedErr');
     if (lower.includes('dash_only')) return t('dashOnlyErr');
     if (lower.includes('not_found')) return t('notFoundErr');
     if (/\\b(403|410|forbidden|expired|url signature)\\b/i.test(lower)) return t('errCdnExpired');
@@ -1617,6 +1846,81 @@ export function generateExtraPlatformScripts(params: {
       .replace(/_+/g, '_')
       .replace(/^[._]+|[._]+$/g, '')
       .slice(0, 64);
+  }
+
+  function decodeFacebookStoryTokenIds(token) {
+    const out = new Set();
+    const raw = String(token || '').trim();
+    if (!raw) return [];
+    out.add(raw);
+    for (const m of raw.matchAll(/\\d{6,}/g)) {
+      out.add(m[0]);
+    }
+    try {
+      const normalized = raw.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (normalized.length % 4)) % 4;
+      const decoded = atob(normalized + '='.repeat(padLen));
+      if (decoded && /^[\\x20-\\x7e]+$/.test(decoded)) {
+        for (const m of decoded.matchAll(/\\d{6,}/g)) {
+          out.add(m[0]);
+        }
+        for (const part of decoded.split(/[^A-Za-z0-9_-]+/)) {
+          if (part.length >= 6 && /[0-9]/.test(part)) out.add(part);
+        }
+      }
+    } catch {
+      // Token is not base64
+    }
+    return Array.from(out);
+  }
+
+  function extractFacebookAssetFingerprint(url, fallbackId = '', kind = 'media') {
+    const cleanUrl = String(url || '').trim();
+    if (cleanUrl) {
+      try {
+        const parsed = new URL(cleanUrl);
+        const pathParts = parsed.pathname.split('/').filter(Boolean);
+        const fileSeg = pathParts[pathParts.length - 1] || '';
+        const cleanFile = fileSeg.replace(/^[a-z0-9]+_/i, '').toLowerCase();
+        if (cleanFile && cleanFile.length >= 6) {
+          return \`\${kind}:asset:\${cleanFile}\`;
+        }
+        const strippedPath = parsed.pathname.replace(/\\/+$/, '').toLowerCase();
+        if (strippedPath && strippedPath !== '/') {
+          return \`\${kind}:path:\${strippedPath}\`;
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    const cleanId = String(fallbackId || '').trim();
+    return cleanId ? \`\${kind}:id:\${cleanId}\` : \`\${kind}:raw:\${cleanUrl.slice(0, 96)}\`;
+  }
+
+  function checkRecentStashCooldown(recentMap, fingerprint, nowMs = Date.now(), cooldownMs = DUPLICATE_COOLDOWN_MS) {
+    const cleanKey = String(fingerprint || '').trim();
+    if (!cleanKey) return { blocked: false, remainingMs: 0, remainingSeconds: 0 };
+    const lastMs = recentMap.get(cleanKey);
+    if (typeof lastMs === 'number' && Number.isFinite(lastMs)) {
+      const elapsed = nowMs - lastMs;
+      if (elapsed >= 0 && elapsed < cooldownMs) {
+        const remainingMs = cooldownMs - elapsed;
+        return {
+          blocked: true,
+          remainingMs,
+          remainingSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+        };
+      }
+    }
+    return { blocked: false, remainingMs: 0, remainingSeconds: 0 };
+  }
+
+  function pruneRecentStashes(nowMs = Date.now()) {
+    for (const [k, ts] of recentStashes.entries()) {
+      if (nowMs - ts > DUPLICATE_COOLDOWN_MS * 3) {
+        recentStashes.delete(k);
+      }
+    }
   }
 
   function parseFacebookMediaUrl(rawUrl) {
@@ -1673,6 +1977,8 @@ export function generateExtraPlatformScripts(params: {
         url,
         quality: hdUrl ? (rec.kind === 'photo' ? 'original' : 'hd') : rec.quality || prev?.quality || 'sd',
         author: rec.author || prev?.author || '',
+        bucketId: rec.bucketId || prev?.bucketId || '',
+        slideIndex: typeof rec.slideIndex === 'number' ? rec.slideIndex : prev?.slideIndex,
         hasDashOnly: Boolean(!url && (rec.hasDashOnly || prev?.hasDashOnly)),
       });
       while (mediaIndex.size > MAX_INDEX) {
@@ -1683,23 +1989,60 @@ export function generateExtraPlatformScripts(params: {
     }
   }
 
+  const pendingMainProbes = new Map();
+  let nextProbeSeq = 1;
+
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     if (event.data?.type === 'RUSTY_FB_MEDIA_INDEX' && Array.isArray(event.data.records)) {
       upsertRecords(event.data.records);
+      return;
+    }
+    if (event.data?.type === 'RUSTY_FB_PROBE_ACTIVE_STORY_RES' && event.data.reqId) {
+      const resolver = pendingMainProbes.get(event.data.reqId);
+      if (resolver) {
+        pendingMainProbes.delete(event.data.reqId);
+        resolver(event.data.probe || null);
+      }
     }
   });
 
+  function probeActiveStoryFromMainWorld(timeoutMs = 260) {
+    return new Promise((resolve) => {
+      const reqId = \`probe_\${Date.now()}_\${nextProbeSeq++}\`;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        pendingMainProbes.delete(reqId);
+        resolve(null);
+      }, timeoutMs);
+      pendingMainProbes.set(reqId, (probe) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(probe);
+      });
+      try {
+        window.postMessage({ type: 'RUSTY_FB_PROBE_ACTIVE_STORY', reqId }, '*');
+      } catch {
+        clearTimeout(timer);
+        pendingMainProbes.delete(reqId);
+        resolve(null);
+      }
+    });
+  }
+
   function pickBestFacebookMediaRecord(records, targetId, preferredKind) {
     if (!Array.isArray(records) || records.length === 0) return null;
-    const cleanTarget = String(targetId || '').trim();
-    const hasExactWithUrl = cleanTarget && records.some((x) => x.id === cleanTarget && x.url);
+    const targetIds = new Set(decodeFacebookStoryTokenIds(targetId));
+    const hasExactWithUrl = targetIds.size > 0 && records.some((x) => targetIds.has(x.id) && x.url);
     let best = null;
     let bestScore = -Infinity;
     for (const r of records) {
-      if (hasExactWithUrl && r.id !== cleanTarget) continue;
+      if (hasExactWithUrl && !targetIds.has(r.id)) continue;
       let score = 0;
-      if (cleanTarget && r.id === cleanTarget) score += 100000;
+      if (targetIds.has(r.id)) score += 100000;
       if (r.url) score += 50000;
       if (preferredKind && r.kind === preferredKind) score += 20000;
       if (r.quality === 'hd') score += 5000;
@@ -1713,20 +2056,101 @@ export function generateExtraPlatformScripts(params: {
     return best;
   }
 
+  function normAuthor(val) {
+    return String(val || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '');
+  }
+
+  function pickActiveFacebookStorySlide(records, ctx) {
+    if (!Array.isArray(records) || records.length === 0) return null;
+    const fiberIdSet = new Set();
+    for (const id of ctx.fiberIds || []) {
+      for (const expanded of decodeFacebookStoryTokenIds(id)) fiberIdSet.add(expanded);
+    }
+    const urlIdSet = new Set();
+    for (const token of ctx.urlTokens || []) {
+      for (const expanded of decodeFacebookStoryTokenIds(token)) urlIdSet.add(expanded);
+    }
+    const bucketIdSet = new Set(decodeFacebookStoryTokenIds(ctx.bucketId || ''));
+    const activeAuthorNorm = normAuthor(ctx.activeAuthor || '');
+    const visiblePhotoFp = ctx.visiblePhotoUrl ? extractFacebookAssetFingerprint(ctx.visiblePhotoUrl, '', 'photo') : '';
+    const hasSlideIndex = typeof ctx.activeSlideIndex === 'number' && ctx.activeSlideIndex >= 0;
+
+    let best = null;
+    let bestScore = -Infinity;
+
+    for (const rec of records) {
+      if (!rec || (!rec.url && !rec.hasDashOnly)) continue;
+      const recId = String(rec.id || '').trim();
+      const recBucket = String(rec.bucketId || '').trim();
+      const recAuthorNorm = normAuthor(rec.author || '');
+      const recFp = rec.url ? extractFacebookAssetFingerprint(rec.url, recId, rec.kind || 'media') : '';
+
+      const matchesFiberId = Boolean(recId && fiberIdSet.has(recId));
+      const matchesUrlId = Boolean(recId && urlIdSet.has(recId));
+      const matchesPhotoFp = Boolean(visiblePhotoFp && rec.kind === 'photo' && recFp === visiblePhotoFp);
+      const matchesBucket = Boolean(recBucket && (bucketIdSet.has(recBucket) || (ctx.bucketId && recBucket === ctx.bucketId)));
+      const matchesAuthor = Boolean(activeAuthorNorm && recAuthorNorm && (recAuthorNorm === activeAuthorNorm || recAuthorNorm.includes(activeAuthorNorm) || activeAuthorNorm.includes(recAuthorNorm)));
+      const matchesSlideIdx = hasSlideIndex && typeof rec.slideIndex === 'number' && rec.slideIndex === ctx.activeSlideIndex;
+
+      // Strict identity gate: must match live Fiber ID, decoded URL ID, visible asset token, or (bucket/author + slideIndex)
+      let matchedStrength = 0;
+      if (matchesFiberId) matchedStrength = 4;
+      else if (matchesUrlId) matchedStrength = 3;
+      else if (matchesPhotoFp) matchedStrength = 3;
+      else if ((matchesBucket || matchesAuthor) && matchesSlideIdx) matchedStrength = 2;
+      else if (matchesBucket && !hasSlideIndex) matchedStrength = 1;
+      else if (matchesAuthor && !hasSlideIndex) matchedStrength = 1;
+
+      if (matchedStrength === 0) continue;
+
+      // Reject explicit slide index mismatch unless Fiber/Photo fingerprint directly matched
+      if (hasSlideIndex && typeof rec.slideIndex === 'number' && rec.slideIndex !== ctx.activeSlideIndex && !matchesFiberId && !matchesPhotoFp) {
+        continue;
+      }
+
+      // Reject explicit author mismatch when we know the active Story card author
+      if (activeAuthorNorm && recAuthorNorm && !matchesAuthor && !matchesFiberId && !matchesPhotoFp) {
+        continue;
+      }
+
+      let score = matchedStrength * 100000;
+      if (rec.url) score += 50000;
+      if (ctx.preferredKind && rec.kind === ctx.preferredKind) score += 20000;
+      if (matchesSlideIdx) score += 15000;
+      if (matchesBucket) score += 8000;
+      if (matchesAuthor) score += 6000;
+      if (rec.quality === 'hd') score += 5000;
+      if (rec.quality === 'original') score += 4000;
+      score += Math.min((rec.width || 0) * (rec.height || 0), 4000000) / 1000;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = rec;
+      }
+    }
+
+    return best;
+  }
+
   function findActiveVisibleVideo() {
     const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
+      if (v.closest(\`#\${DOCK_ID}\`)) return false;
       const r = v.getBoundingClientRect();
-      return r.width >= 150 && r.height >= 180 && r.bottom > 0 && r.top < window.innerHeight;
+      return r.width >= 150 && r.height >= 180 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
     });
     if (videos.length === 0) return null;
-    const vpCenter = (window.innerHeight || 900) / 2;
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 900) / 2;
     let best = videos[0];
     let bestScore = -Infinity;
     for (const v of videos) {
       const r = v.getBoundingClientRect();
       const visH = Math.min(window.innerHeight, r.bottom) - Math.max(0, r.top);
-      const center = (r.top + r.bottom) / 2;
-      const score = visH + (1 - Math.min(1, Math.abs(center - vpCenter) / (window.innerHeight || 900))) * 400 + (!v.paused ? 350 : 0);
+      const visW = Math.min(window.innerWidth, r.right) - Math.max(0, r.left);
+      const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
+      const score = visH + visW * 0.4 - dist * 0.65 + (!v.paused && v.readyState >= 2 ? 450 : 0);
       if (score > bestScore) {
         bestScore = score;
         best = v;
@@ -1741,8 +2165,10 @@ export function generateExtraPlatformScripts(params: {
       const src = img.currentSrc || img.src || '';
       if (!/^https:\\/\\/scontent/i.test(src) && !/fbcdn\\.net/i.test(src)) return false;
       const r = img.getBoundingClientRect();
-      if (r.width < 200 || r.height < 200) return false;
+      if (r.width < 180 || r.height < 220) return false;
       if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) return false;
+      const style = window.getComputedStyle(img);
+      if (style.visibility === 'hidden' || Number(style.opacity || '1') < 0.25) return false;
       return true;
     });
     if (imgs.length === 0) return null;
@@ -1754,7 +2180,7 @@ export function generateExtraPlatformScripts(params: {
       const r = img.getBoundingClientRect();
       const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
       const area = r.width * r.height;
-      const score = area - dist * 180;
+      const score = area - dist * 260;
       if (score > bestScore) {
         bestScore = score;
         best = img;
@@ -1763,12 +2189,148 @@ export function generateExtraPlatformScripts(params: {
     return best;
   }
 
+  function findActiveStoryCardContainer() {
+    const anchor = findActiveVisibleVideo() || findActiveStoryPhotoImg();
+    if (!anchor) return null;
+    let node = anchor.parentElement;
+    let bestCard = anchor.parentElement;
+    for (let depth = 0; depth < 9 && node && node !== document.body; depth++) {
+      const r = node.getBoundingClientRect();
+      // Active Facebook Story card is typically 280px..680px wide and sits in the center viewer pane
+      if (r.width >= 240 && r.width <= Math.min(760, window.innerWidth * 0.72) && r.height >= 320) {
+        bestCard = node;
+      }
+      if (r.width > window.innerWidth * 0.78) break;
+      node = node.parentElement;
+    }
+    return bestCard;
+  }
+
+  function detectStoryProgressBarState() {
+    const card = findActiveStoryCardContainer();
+    if (!card) return { activeIndex: -1, totalSlides: 0 };
+    const cardRect = card.getBoundingClientRect();
+    const topBandBottom = cardRect.top + Math.min(90, cardRect.height * 0.16);
+
+    // 1. Prefer explicit role="progressbar" elements inside the active Story card top band
+    const progressBars = Array.from(card.querySelectorAll('[role="progressbar"]')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width >= 6 && r.height <= 12 && r.top >= cardRect.top - 6 && r.bottom <= topBandBottom;
+    });
+
+    const sortByX = (list) =>
+      list.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+
+    if (progressBars.length >= 1) {
+      const sorted = sortByX(progressBars);
+      let activeIdx = -1;
+      for (let i = 0; i < sorted.length; i++) {
+        const el = sorted[i];
+        const val = Number(el.getAttribute('aria-valuenow'));
+        const max = Number(el.getAttribute('aria-valuemax')) || 100;
+        if (Number.isFinite(val) && val > 0 && val < max * 0.995) {
+          activeIdx = i;
+          break;
+        }
+      }
+      if (activeIdx === -1) {
+        for (let i = sorted.length - 1; i >= 0; i--) {
+          const val = Number(sorted[i].getAttribute('aria-valuenow'));
+          if (Number.isFinite(val) && val > 0) {
+            activeIdx = i;
+            break;
+          }
+        }
+      }
+      return { activeIndex: activeIdx >= 0 ? activeIdx : 0, totalSlides: sorted.length };
+    }
+
+    // 2. Fallback: detect Facebook's horizontal row of thin progress tracks at the top of the Story card
+    const divs = Array.from(card.querySelectorAll('div'));
+    for (const container of divs) {
+      const children = Array.from(container.children);
+      if (children.length < 1 || children.length > 40) continue;
+      const cr = container.getBoundingClientRect();
+      if (cr.top < cardRect.top - 6 || cr.bottom > topBandBottom || cr.width < cardRect.width * 0.55 || cr.height > 20) {
+        continue;
+      }
+      const tracks = children.filter((ch) => {
+        const r = ch.getBoundingClientRect();
+        return r.height >= 1.5 && r.height <= 8 && r.width >= 8;
+      });
+      if (tracks.length !== children.length) continue;
+
+      const sorted = sortByX(tracks);
+      let activeIdx = -1;
+      let lastFilled = -1;
+      for (let i = 0; i < sorted.length; i++) {
+        const tr = sorted[i];
+        const trRect = tr.getBoundingClientRect();
+        const inner = tr.firstElementChild;
+        if (!inner) continue;
+        const innerRect = inner.getBoundingClientRect();
+        const ratio = trRect.width > 0 ? innerRect.width / trRect.width : 0;
+        if (ratio > 0.01 && ratio < 0.97) {
+          activeIdx = i;
+          break;
+        }
+        if (ratio >= 0.97) {
+          lastFilled = i;
+        }
+      }
+      if (activeIdx === -1) {
+        if (lastFilled >= 0 && lastFilled + 1 < sorted.length) {
+          activeIdx = lastFilled + 1;
+        } else if (lastFilled >= 0) {
+          activeIdx = lastFilled;
+        } else {
+          activeIdx = 0;
+        }
+      }
+      return { activeIndex: activeIdx, totalSlides: sorted.length };
+    }
+
+    return { activeIndex: -1, totalSlides: 0 };
+  }
+
+  function detectActiveStoryAuthor(fallback = '') {
+    const card = findActiveStoryCardContainer();
+    const cardRect = card ? card.getBoundingClientRect() : null;
+    const scope = card || document;
+    const candidates = Array.from(
+      scope.querySelectorAll('a[role="link"] strong, a[role="link"] span, h2 a, h3 a, header a[role="link"]')
+    );
+    const ignoredRe = /^(stories|reels|home|beranda|cerita|ikuti|follow|following|mengikuti|sponsored|bersponsor|lihat semua|see all|bisukan|mute|unmute|jeda|pause|play|putar|kirim|send|balas|reply|\\d+[mhdwjs]|baru saja|just now)$/i;
+
+    for (const el of candidates) {
+      if (el.closest(\`#\${DOCK_ID}\`)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 10 || r.top < 0 || r.top > window.innerHeight) continue;
+      // Inside a Story card, the author name always sits near the top header of the card
+      if (cardRect && (r.left < cardRect.left - 8 || r.right > cardRect.right + 8 || r.top > cardRect.top + 140)) {
+        continue;
+      }
+      const txt = String(el.textContent || '').trim();
+      if (!txt || txt.length < 2 || txt.length > 64) continue;
+      if (ignoredRe.test(txt)) continue;
+      // Skip elements that wrap multiple lines or include timestamps/menus
+      if (txt.includes('\\n')) continue;
+      const clean = sanitizePathSegment(txt);
+      if (clean) return clean;
+    }
+    return fallback;
+  }
+
   function detectAuthorFromDom(fallback = 'facebook_user') {
+    const storyAuthor = detectActiveStoryAuthor('');
+    if (storyAuthor) return storyAuthor;
     const links = Array.from(document.querySelectorAll('a[role="link"] strong, h2 a, header a[role="link"]'));
     for (const el of links) {
       if (el.closest(\`#\${DOCK_ID}\`)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 12 || r.height < 10 || r.top < 0 || r.top > window.innerHeight) continue;
+      // Exclude Facebook's left-hand Stories sidebar column on desktop
+      if (window.innerWidth > 900 && r.left < 340) continue;
       const txt = String(el.textContent || '').trim();
       if (txt && txt.length <= 64 && !/^(stories|reels|home|beranda|cerita|ikuti|follow)$/i.test(txt)) {
         return sanitizePathSegment(txt) || fallback;
@@ -1779,10 +2341,12 @@ export function generateExtraPlatformScripts(params: {
 
   function scanInlineScriptsForId(targetId) {
     const found = [];
+    const targets = decodeFacebookStoryTokenIds(targetId);
     const scripts = document.querySelectorAll('script[type="application/json"]');
     for (const sc of scripts) {
       const txt = sc.textContent || '';
-      if (!txt || (targetId && !txt.includes(targetId))) continue;
+      if (!txt) continue;
+      if (targets.length > 0 && !targets.some((id) => txt.includes(id))) continue;
       const progRe = /"progressive_url"\\s*:\\s*"(https:[^"]+)"/g;
       const hdRe = /"(?:browser_native_hd_url|playable_url_quality_hd)"\\s*:\\s*"(https:[^"]+)"/g;
       const sdRe = /"(?:browser_native_sd_url|playable_url)"\\s*:\\s*"(https:[^"]+)"/g;
@@ -1803,7 +2367,7 @@ export function generateExtraPlatformScripts(params: {
       }
       if (hdUrl || sdUrl) {
         found.push({
-          id: targetId || \`fb_\${Date.now()}\`,
+          id: targets[0] || targetId || \`fb_\${Date.now()}\`,
           kind: 'video',
           url: hdUrl || sdUrl,
           hdUrl,
@@ -1821,74 +2385,140 @@ export function generateExtraPlatformScripts(params: {
 
   async function resolveCurrentFacebookMedia(route) {
     window.postMessage({ type: 'RUSTY_FB_RESCAN_SCRIPTS' }, '*');
-    await new Promise((r) => setTimeout(r, 120));
+    const [probe] = await Promise.all([
+      probeActiveStoryFromMainWorld(280),
+      new Promise((r) => setTimeout(r, 110)),
+    ]);
 
     const allRecords = Array.from(mediaIndex.values());
     const activeVideo = findActiveVisibleVideo();
 
     if (route.mode === 'story') {
-      const targetId = route.storyId || route.bucketId;
-      // 1. Photo Story (no active video playing inside the Story viewer)
+      const progress = detectStoryProgressBarState();
+      const cardAuthor = sanitizePathSegment(probe?.author || '') || detectActiveStoryAuthor('');
+      const fiberIds = Array.isArray(probe?.ids) ? probe.ids : [];
+      const urlTokens = [route.storyId, route.bucketId].filter(Boolean);
+      const slideTag = progress.activeIndex >= 0 ? \`_s\${progress.activeIndex + 1}\` : '';
+
+      // 1. Photo Story: ALWAYS prioritize the live centered visible <img> on screen so slide/person changes are instant
       if (!activeVideo) {
-        const photoRec = pickBestFacebookMediaRecord(allRecords, targetId, 'photo');
-        if (photoRec?.url && photoRec.kind === 'photo') {
+        const imgEl = findActiveStoryPhotoImg();
+        const visiblePhotoUrl = imgEl ? (imgEl.currentSrc || imgEl.src || '') : (probe?.kind === 'photo' ? probe.directUrl || '' : '');
+
+        // Upgrade from mediaIndex ONLY if record strictly matches active slide ID or exact same CDN asset fingerprint
+        const matchedPhotoRec = pickActiveFacebookStorySlide(allRecords, {
+          fiberIds,
+          urlTokens,
+          bucketId: probe?.bucketId || route.bucketId,
+          activeSlideIndex: progress.activeIndex,
+          activeAuthor: cardAuthor,
+          preferredKind: 'photo',
+          visiblePhotoUrl,
+        });
+
+        if (matchedPhotoRec?.url && matchedPhotoRec.kind === 'photo') {
           return {
             format: 'photo',
-            url: photoRec.url,
-            author: sanitizePathSegment(photoRec.author) || detectAuthorFromDom(),
-            shortcode: sanitizePathSegment(photoRec.id || targetId || \`story_\${Date.now().toString(36)}\`),
-            width: photoRec.width || 0,
-            height: photoRec.height || 0,
+            url: matchedPhotoRec.url,
+            author: sanitizePathSegment(matchedPhotoRec.author) || cardAuthor || detectAuthorFromDom(),
+            shortcode: sanitizePathSegment(\`\${matchedPhotoRec.id || route.storyId || route.bucketId || 'story'}\${slideTag}\`),
+            width: matchedPhotoRec.width || imgEl?.naturalWidth || 0,
+            height: matchedPhotoRec.height || imgEl?.naturalHeight || 0,
           };
         }
-        const imgEl = findActiveStoryPhotoImg();
-        if (imgEl) {
+
+        if (visiblePhotoUrl) {
+          const fpId = extractFacebookAssetFingerprint(visiblePhotoUrl, route.storyId || route.bucketId, 'photo')
+            .replace(/^photo:(?:asset|path|id|raw):/i, '')
+            .slice(0, 28);
           return {
             format: 'photo',
-            url: imgEl.currentSrc || imgEl.src,
-            author: detectAuthorFromDom(),
-            shortcode: sanitizePathSegment(targetId || \`story_\${Date.now().toString(36)}\`),
-            width: imgEl.naturalWidth || 0,
-            height: imgEl.naturalHeight || 0,
+            url: visiblePhotoUrl,
+            author: cardAuthor || detectAuthorFromDom(),
+            shortcode: sanitizePathSegment(\`\${fiberIds[0] || route.storyId || fpId || 'story'}\${slideTag}\`),
+            width: imgEl?.naturalWidth || 0,
+            height: imgEl?.naturalHeight || 0,
+          };
+        }
+
+        if (allRecords.length > 0) {
+          return { error: 'slide_not_synced' };
+        }
+        return { error: 'not_found' };
+      }
+
+      // 2. Video Story:
+      // Layer A — Direct progressive URL found right on the active <video>'s React Fiber!
+      if (probe?.kind === 'video' && (probe.hdUrl || probe.sdUrl || probe.directUrl)) {
+        const primaryUrl = probe.hdUrl || probe.directUrl || probe.sdUrl;
+        const fallbackUrl = probe.sdUrl && probe.sdUrl !== primaryUrl ? probe.sdUrl : '';
+        if (primaryUrl && primaryUrl.startsWith('https://')) {
+          return {
+            format: 'video',
+            url: primaryUrl,
+            fallbackUrl,
+            author: cardAuthor || detectAuthorFromDom(),
+            shortcode: sanitizePathSegment(\`\${fiberIds[0] || route.storyId || route.bucketId || 'story'}\${slideTag}\`),
+            width: activeVideo?.videoWidth || 0,
+            height: activeVideo?.videoHeight || 0,
           };
         }
       }
 
-      // 2. Video Story
-      const inlineMatches = targetId ? scanInlineScriptsForId(targetId) : [];
-      const bestVid = pickBestFacebookMediaRecord([...allRecords, ...inlineMatches], targetId, 'video');
-      if (bestVid?.url) {
-        const fallbackUrl = bestVid.sdUrl && bestVid.sdUrl !== bestVid.url ? bestVid.sdUrl : '';
+      // Layer B — Strict slide/person match against mediaIndex + inline scripts
+      const inlineMatches = route.storyId ? scanInlineScriptsForId(route.storyId) : [];
+      const strictVid = pickActiveFacebookStorySlide([...allRecords, ...inlineMatches], {
+        fiberIds,
+        urlTokens,
+        bucketId: probe?.bucketId || route.bucketId,
+        activeSlideIndex: progress.activeIndex,
+        activeAuthor: cardAuthor,
+        preferredKind: 'video',
+      });
+
+      if (strictVid?.url) {
+        const fallbackUrl = strictVid.sdUrl && strictVid.sdUrl !== strictVid.url ? strictVid.sdUrl : '';
         return {
           format: 'video',
-          url: bestVid.url,
+          url: strictVid.url,
           fallbackUrl,
-          author: sanitizePathSegment(bestVid.author) || detectAuthorFromDom(),
-          shortcode: sanitizePathSegment(bestVid.id || targetId || \`story_\${Date.now().toString(36)}\`),
-          width: bestVid.width || activeVideo?.videoWidth || 0,
-          height: bestVid.height || activeVideo?.videoHeight || 0,
+          author: sanitizePathSegment(strictVid.author) || cardAuthor || detectAuthorFromDom(),
+          shortcode: sanitizePathSegment(\`\${strictVid.id || fiberIds[0] || route.storyId || 'story'}\${slideTag}\`),
+          width: strictVid.width || activeVideo?.videoWidth || 0,
+          height: strictVid.height || activeVideo?.videoHeight || 0,
         };
       }
+
+      // Layer C — Direct non-blob <video src="https://...">
       const directSrc = activeVideo?.currentSrc || activeVideo?.src || '';
       if (directSrc.startsWith('https://') && !directSrc.startsWith('blob:')) {
         return {
           format: 'video',
           url: directSrc,
           fallbackUrl: '',
-          author: detectAuthorFromDom(),
-          shortcode: sanitizePathSegment(targetId || \`story_\${Date.now().toString(36)}\`),
+          author: cardAuthor || detectAuthorFromDom(),
+          shortcode: sanitizePathSegment(\`\${fiberIds[0] || route.storyId || route.bucketId || 'story'}\${slideTag}\`),
           width: activeVideo?.videoWidth || 0,
           height: activeVideo?.videoHeight || 0,
         };
       }
-      if (bestVid?.hasDashOnly) {
+
+      if (strictVid?.hasDashOnly) {
         return { error: 'dash_only' };
+      }
+
+      // If mediaIndex holds records from OTHER slides/people, refuse to download stale media!
+      if (allRecords.length > 0) {
+        return { error: 'slide_not_synced' };
       }
       return { error: 'not_found' };
     }
 
-    // Reel mode (/reel/<id> or /reels/)
+    // Reel mode (/reel/<id>, /reels/, /share/r/, /watch/reels/)
     let reelId = route.reelId;
+    if (!reelId && Array.isArray(probe?.ids) && probe.ids.length > 0) {
+      reelId = probe.ids[0];
+    }
     if (!reelId && activeVideo) {
       let node = activeVideo.parentElement;
       for (let depth = 0; depth < 8 && node && node !== document.body; depth++) {
@@ -1900,6 +2530,20 @@ export function generateExtraPlatformScripts(params: {
         }
         node = node.parentElement;
       }
+    }
+
+    if (probe?.kind === 'video' && (probe.hdUrl || probe.sdUrl)) {
+      const primaryUrl = probe.hdUrl || probe.sdUrl;
+      const fallbackUrl = probe.sdUrl && probe.sdUrl !== primaryUrl ? probe.sdUrl : '';
+      return {
+        format: 'video',
+        url: primaryUrl,
+        fallbackUrl,
+        author: sanitizePathSegment(probe.author || '') || detectAuthorFromDom(),
+        shortcode: sanitizePathSegment(reelId || probe.ids?.[0] || \`reel_\${Date.now().toString(36)}\`),
+        width: activeVideo?.videoWidth || 0,
+        height: activeVideo?.videoHeight || 0,
+      };
     }
 
     const inlineMatches = reelId ? scanInlineScriptsForId(reelId) : [];
@@ -2009,11 +2653,36 @@ export function generateExtraPlatformScripts(params: {
     });
   }
 
+  function updateLiveStoryContextUi(route) {
+    if (!activeDockContextEl || route?.mode !== 'story') return;
+    const author = detectActiveStoryAuthor('');
+    const progress = detectStoryProgressBarState();
+    const parts = [];
+    if (author) parts.push(author);
+    if (progress.totalSlides > 0 && progress.activeIndex >= 0) {
+      parts.push(t('slideLabel', { cur: progress.activeIndex + 1, total: progress.totalSlides }));
+    }
+    const label = parts.join(' · ');
+    const sig = \`\${route.bucketId}|\${route.storyId}|\${author}|\${progress.activeIndex}/\${progress.totalSlides}\`;
+    if (label) {
+      activeDockContextEl.textContent = label;
+      activeDockContextEl.style.display = 'block';
+    } else {
+      activeDockContextEl.style.display = 'none';
+    }
+    // Clear stale status banner automatically whenever the user moves to a new slide or person
+    if (lastStoryContextSig && sig !== lastStoryContextSig && !stashBusy) {
+      activeDockSetStatus?.('');
+    }
+    lastStoryContextSig = sig;
+  }
+
   function renderDock(mode) {
     const existing = document.getElementById(DOCK_ID);
     if (existing && currentDockMode === mode) return existing;
     if (existing) existing.remove();
     currentDockMode = mode;
+    lastStoryContextSig = '';
 
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
@@ -2063,26 +2732,47 @@ export function generateExtraPlatformScripts(params: {
     acornBtn.style.cssText =
       'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
 
+    const contextLine = document.createElement('div');
+    contextLine.style.cssText =
+      'display:none;font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:2px;';
+    activeDockContextEl = contextLine;
+
     const statusLine = document.createElement('div');
     statusLine.setAttribute('role', 'status');
     statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
       'display:none;font-size:11px;color:#6ee7b7;line-height:1.35;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);';
 
-    const setStatus = (msg, isError = false) => {
+    const setStatus = (msg, tone = 'ok', withFolderShortcut = false) => {
       if (!msg) {
         statusLine.style.display = 'none';
         statusLine.textContent = '';
         return;
       }
       statusLine.style.display = 'block';
-      statusLine.style.color = isError ? '#fda4af' : '#6ee7b7';
+      statusLine.style.color = tone === 'error' ? '#fda4af' : tone === 'warn' ? '#fcd34d' : '#6ee7b7';
       statusLine.textContent = msg;
+      if (withFolderShortcut) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = t('reconfirmFolderBtn');
+        btn.style.cssText =
+          'display:inline-block;margin-top:5px;padding:3px 9px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.14);color:#fde68a;font-size:10.5px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', () => {
+          sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, 5000).catch(() => {});
+        });
+        statusLine.appendChild(document.createElement('br'));
+        statusLine.appendChild(btn);
+      }
     };
+    activeDockSetStatus = setStatus;
 
     const setCollapsed = (collapsed) => {
       mainRow.style.display = collapsed ? 'none' : 'flex';
-      if (collapsed) statusLine.style.display = 'none';
+      if (collapsed) {
+        statusLine.style.display = 'none';
+        contextLine.style.display = 'none';
+      }
       acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
       dock.style.padding = collapsed ? '3px' : '7px 9px';
       dock.style.borderRadius = collapsed ? '999px' : '16px';
@@ -2160,16 +2850,34 @@ export function generateExtraPlatformScripts(params: {
 
       try {
         const resolved = await resolveCurrentFacebookMedia(route);
+        if (resolved?.error === 'slide_not_synced') {
+          reportFbDiag('WARN', 'fb_slide_not_synced', \`mode=\${route.mode} bucket=\${route.bucketId || '-'} story=\${route.storyId || '-'}\`);
+          if (labelSpan) labelSpan.textContent = t('failed');
+          setStatus(t('slideNotSyncedErr'), 'warn');
+          return;
+        }
         if (resolved?.error === 'dash_only') {
           reportFbDiag('WARN', 'fb_dash_only', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('dashOnlyErr'), true);
+          setStatus(t('dashOnlyErr'), 'error');
           return;
         }
         if (!resolved?.url) {
           reportFbDiag('WARN', 'fb_not_indexed', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('notFoundErr'), true);
+          setStatus(t('notFoundErr'), 'error');
+          return;
+        }
+
+        // 10-second duplicate Stash safeguard (prevents accidental double-download or stale-slide re-stash)
+        pruneRecentStashes();
+        const assetFp = extractFacebookAssetFingerprint(resolved.url, resolved.shortcode, resolved.format);
+        const cooldown = checkRecentStashCooldown(recentStashes, assetFp, Date.now(), DUPLICATE_COOLDOWN_MS);
+        if (cooldown.blocked) {
+          reportFbDiag('WARN', 'fb_duplicate_cooldown', \`fp=\${assetFp} wait=\${cooldown.remainingSeconds}s\`);
+          if (labelSpan) labelSpan.textContent = t('cooldownBtn', { sec: cooldown.remainingSeconds });
+          stashBtn.style.background = 'linear-gradient(135deg,#b45309,#d97706)';
+          setStatus(t('duplicateCooldownErr', { sec: cooldown.remainingSeconds }), 'warn');
           return;
         }
 
@@ -2201,31 +2909,32 @@ export function generateExtraPlatformScripts(params: {
         }
 
         if (res?.ok) {
+          recentStashes.set(assetFp, Date.now());
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           const kindLabel = route.mode === 'story' ? 'Story' : 'Reel';
           if (res.fallbackFromDirect) {
-            setStatus(t('stashedFallbackDirect'), false);
+            setStatus(t('stashedFallbackDirect'), 'warn', true);
           } else if (usedSdFallback) {
-            setStatus(t('stashedSdFallback', { kind: kindLabel, author: baseItem.username }), false);
+            setStatus(t('stashedSdFallback', { kind: kindLabel, author: baseItem.username }), 'ok');
           } else {
             setStatus(
               res.folderName
                 ? t('stashedDirect', { kind: kindLabel, author: baseItem.username, folder: res.folderName })
                 : t('stashedOk', { kind: kindLabel, author: baseItem.username }),
-              false
+              'ok'
             );
           }
         } else {
           const errDetail = res?.error || res?.code || 'download_failed';
           reportFbDiag('ERR', 'fb_stash_fail', errDetail);
           if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(formatFbError(errDetail), true);
+          setStatus(formatFbError(errDetail), 'error');
         }
       } catch (err) {
         reportFbDiag('ERR', 'fb_stash_exc', err?.message || 'unknown');
         if (labelSpan) labelSpan.textContent = t('failed');
-        setStatus(formatFbError(err), true);
+        setStatus(formatFbError(err), 'error');
       } finally {
         stashBusy = false;
         stashBtn.style.opacity = '1';
@@ -2241,6 +2950,9 @@ export function generateExtraPlatformScripts(params: {
     mainRow.appendChild(stashBtn);
     mainRow.appendChild(collapseBtn);
     dock.appendChild(mainRow);
+    if (mode === 'story') {
+      dock.appendChild(contextLine);
+    }
     dock.appendChild(statusLine);
     dock.appendChild(acornBtn);
     setCollapsed(isCollapsedInit);
@@ -2254,9 +2966,14 @@ export function generateExtraPlatformScripts(params: {
       const existing = document.getElementById(DOCK_ID);
       if (route) {
         renderDock(route.mode);
+        if (route.mode === 'story') {
+          updateLiveStoryContextUi(route);
+        }
       } else if (existing && !stashBusy) {
         existing.remove();
         currentDockMode = '';
+        activeDockContextEl = null;
+        activeDockSetStatus = null;
       }
     } catch {
       // Never throw inside route polling
@@ -2281,6 +2998,8 @@ export function generateExtraPlatformScripts(params: {
           activeLang = nextLang;
           document.getElementById(DOCK_ID)?.remove();
           currentDockMode = '';
+          activeDockContextEl = null;
+          activeDockSetStatus = null;
           syncRouteDock();
         }
       }
@@ -2296,7 +3015,7 @@ export function generateExtraPlatformScripts(params: {
       window.postMessage({ type: 'RUSTY_FB_RESCAN_SCRIPTS' }, '*');
     }
     syncRouteDock();
-  }, 850);
+  }, 700);
   window.addEventListener('popstate', syncRouteDock);
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

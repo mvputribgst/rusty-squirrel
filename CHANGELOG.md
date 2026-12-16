@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-16
+
+### Changed
+- **Unified Direct Folder Write Permission (1 permission for everything)**:
+  - Consolidated Direct Folder Write into a single extension-origin folder handle managed in **Settings -> Main Direct Folder**, eliminating the confusing split between Instagram-page and extension permissions.
+  - Clicking the folder button on any Instagram dock, WhatsApp Web dock, or Facebook dock now routes directly to **`options.html#direct-folder`** (focusing an existing Settings tab or opening one and scrolling/highlighting the folder card).
+  - Added a 1-click **`Re-confirm` / `Izinkan Ulang`** button in Settings to renew the single unified folder permission after a browser restart without re-navigating the OS folder tree—immediately covering Instagram, WhatsApp Web, Facebook, Popup, and Settings Duplicate Scanner.
+
+### Fixed
+- **Facebook Story slide & person transition detection + 10-second duplicate Stash safeguard**:
+  - Upgraded `fb_hook.js` (`MAIN` world) to track Story `bucketId` and `slideIndex` across GraphQL payloads and expose a live React Fiber probe (`RUSTY_FB_PROBE_ACTIVE_STORY`) for the centered active `<video>`/`<img>`.
+  - Upgraded `fb_content.js` to decode base64 Facebook Story URL tokens, detect the active Story progress bar slide index and scoped active-card author (showing live `Author · Slide X/Y` context in the dock), prioritize the live visible `<img>` for Photo Stories, and strictly match Video Stories to the active slide/person—refusing to download stale cached slides from a previous slide or previous person (`fb_slide_not_synced`).
+  - Added a **10-second duplicate Stash safeguard** (`DUPLICATE_COOLDOWN_MS = 10000`) keyed by normalized CDN asset fingerprint (`extractFacebookAssetFingerprint`) that blocks re-stashing the exact same Story within 10 seconds with a clear countdown notice (`fb_duplicate_cooldown`).
+
 ## [1.11.2] - 2026-12-16
 
 ### Fixed

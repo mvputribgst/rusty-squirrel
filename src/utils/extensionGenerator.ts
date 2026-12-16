@@ -1888,6 +1888,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((error) => sendResponse({ ok: false, granted: false, name: '', error: error.message }));
     return true;
   }
+  if (message?.type === 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER') {
+    (async () => {
+      const baseUrl = chrome.runtime.getURL('options.html');
+      const targetUrl = \`\${baseUrl}#direct-folder\`;
+      try {
+        const tabs = await chrome.tabs.query({ url: \`\${baseUrl}*\` });
+        if (Array.isArray(tabs) && tabs.length > 0 && tabs[0]?.id != null) {
+          const existingTab = tabs[0];
+          await chrome.tabs.update(existingTab.id, { url: targetUrl, active: true });
+          if (existingTab.windowId != null) {
+            await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
+          }
+          return { ok: true, reusedTab: true };
+        }
+        await chrome.tabs.create({ url: targetUrl, active: true });
+        return { ok: true, reusedTab: false };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'open_options_failed' };
+      }
+    })()
+      .then((payload) => sendResponse(payload))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (message?.type === 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH') {
     writeItemsToExtensionDirHandle(message.items || [], message.options || {}, tabId)
       .then((payload) => sendResponse(payload))
@@ -2298,8 +2322,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       storyHoardDone: 'Rusty berhasil mengumpulkan {count} slide.',
       reelStashDone: 'Rusty berhasil memungut video Reels ini.',
       pickFolder: 'Pilih Folder',
-      changeFolderTitle: 'Klik untuk mengganti folder tujuan langsung',
+      changeFolderTitle: 'Buka Pengaturan Folder Utama (1 izin untuk Instagram, WA & FB)',
       folderSelected: 'Folder langsung siap: "{name}" — berkas ditulis tanpa dialog Save As.',
+      unifiedFolderOpened: 'Pengaturan Folder Utama dibuka — pilih/izinkan 1× di sana agar berlaku untuk Instagram, WhatsApp Web, Facebook & Pemindai Duplikat.',
+      unifiedFolderNeedsPerm: 'Izin Folder Utama perlu dikonfirmasi 1× di Pengaturan (tab dibuka) — 1 izin berlaku untuk Instagram, WhatsApp Web & Facebook.',
       folderCancelled: 'Pemilihan folder dibatalkan.',
       fsUnsupportedBrave: 'Brave menonaktifkan File System Access API secara bawaan. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU ganti ke mode Bundel 1 File .zip di Pengaturan.',
       fsUnsupported: 'Browser ini tidak mendukung Tulis Langsung ke Folder (showDirectoryPicker tidak tersedia). Gunakan mode Bundel 1 File .zip di Pengaturan.',
@@ -2441,8 +2467,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       storyHoardDone: 'Rusty hoarded {count} slides.',
       reelStashDone: 'Rusty stashed this Reel.',
       pickFolder: 'Pick Folder',
-      changeFolderTitle: 'Click to change direct target folder',
+      changeFolderTitle: 'Open Unified Direct Folder Settings (1 permission for Instagram, WA & FB)',
       folderSelected: 'Direct folder ready: "{name}" — files write directly with zero Save As dialogs.',
+      unifiedFolderOpened: 'Opened Unified Folder Settings — grant 1× there to cover Instagram, WhatsApp Web, Facebook & Duplicate Scanner.',
+      unifiedFolderNeedsPerm: 'Unified Direct Folder permission needs 1× confirmation in Settings (tab opened) — one permission covers Instagram, WhatsApp Web & Facebook.',
       folderCancelled: 'Folder selection cancelled.',
       fsUnsupportedBrave: 'Brave disables the File System Access API by default. Open brave://flags/#file-system-access-api -> Enabled -> Relaunch, OR switch to Single .zip Bundle mode in Settings.',
       fsUnsupported: 'This browser does not support Direct Folder write (showDirectoryPicker unavailable). Switch to Single .zip Bundle mode in Settings.',
@@ -2573,22 +2601,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   }
 
+  function openUnifiedDirectFolderPicker() {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(resp || { ok: false });
+          }
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err?.message || 'open_failed' });
+      }
+    });
+  }
+
+  function checkExtensionDirectFolderStatusNow() {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE' }, (resp) => {
+          if (chrome.runtime.lastError || !resp) {
+            extDirectFolderGranted = false;
+            resolve({ ok: false, hasHandle: false, granted: false, name: '' });
+            return;
+          }
+          extDirectFolderGranted = Boolean(resp.ok && resp.granted);
+          if (resp.name) {
+            activeDirectFolderName = resp.name;
+            notifyDirectFolderLabels();
+          } else if (!resp.hasHandle && !activeDirectFolderMeta?.name) {
+            activeDirectFolderName = '';
+            notifyDirectFolderLabels();
+          }
+          resolve(resp);
+        });
+      } catch {
+        extDirectFolderGranted = false;
+        resolve({ ok: false, hasHandle: false, granted: false, name: '' });
+      }
+    });
+  }
+
   function refreshExtensionDirectFolderStatus() {
-    try {
-      chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE' }, (resp) => {
-        if (chrome.runtime.lastError || !resp) {
-          extDirectFolderGranted = false;
-          return;
-        }
-        extDirectFolderGranted = Boolean(resp.ok && resp.granted);
-        if (resp.name && activeDirectFolderMeta?.source === 'extension') {
-          activeDirectFolderName = resp.name;
-          notifyDirectFolderLabels();
-        }
-      });
-    } catch {
-      extDirectFolderGranted = false;
-    }
+    checkExtensionDirectFolderStatusNow().catch(() => {});
   }
 
   chrome.storage?.local?.get(['rustySquirrelConfig', DIRECT_FOLDER_META_KEY], (stored) => {
@@ -2778,24 +2834,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   async function acquireDirectTarget(forcePick = false) {
-    if (!forcePick && activeDirectFolderMeta?.source === 'extension' && extDirectFolderGranted) {
+    // Unified 1-permission Direct Folder architecture: always use the single extension-origin handle
+    // shared across Instagram, WhatsApp Web, Facebook, Popup, and Settings Duplicate Scanner.
+    const extStatus = await checkExtensionDirectFolderStatusNow();
+    if (!forcePick && extStatus?.ok && extStatus.granted) {
       return {
         ok: true,
         useExtensionHandle: true,
         handle: null,
-        folderName: activeDirectFolderMeta.name || activeDirectFolderName || 'RustySquirrel',
+        folderName: extStatus.name || activeDirectFolderMeta?.name || activeDirectFolderName || 'RustySquirrel',
       };
     }
-    const pick = await ensureDirectFolderHandle(forcePick);
-    if (pick.ok && pick.handle) {
-      return {
-        ok: true,
-        useExtensionHandle: false,
-        handle: pick.handle,
-        folderName: pick.handle.name || activeDirectFolderName || 'RustySquirrel',
-      };
-    }
-    return pick;
+    await openUnifiedDirectFolderPicker();
+    return {
+      ok: false,
+      openedSettings: true,
+      hasHandle: Boolean(extStatus?.hasHandle),
+      error: 'unified_folder_settings',
+    };
   }
 
   async function writeDirectTargetItems(
@@ -2828,13 +2884,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
       if (res?.needsPermission) {
         extDirectFolderGranted = false;
-        // Graceful fallback: if Instagram-origin handle is already granted, use it seamlessly
-        if (cachedDirHandle) {
-          const perm = await cachedDirHandle.queryPermission?.({ mode: 'readwrite' });
-          if (perm === 'granted') {
-            return writeItemsToDirectFolder(cachedDirHandle, items, source, onSlideProgress, progressContext);
-          }
-        }
+        await openUnifiedDirectFolderPicker();
+        return {
+          ok: false,
+          openedSettings: true,
+          needsPermission: true,
+          error: 'unified_folder_settings',
+        };
       }
       if (typeof onSlideProgress === 'function') {
         try {
@@ -2857,6 +2913,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   function describeDirectFolderFailure(pick) {
+    if (pick?.openedSettings || pick?.error === 'unified_folder_settings') {
+      return t('unifiedFolderNeedsPerm');
+    }
     if (pick?.unsupported) {
       return pick.isBrave ? t('fsUnsupportedBrave') : t('fsUnsupported');
     }
@@ -6330,22 +6389,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       };
       renderLabel(activeDirectFolderMeta?.name || activeDirectFolderName);
       directFolderLabelUpdaters.add(renderLabel);
-      loadSavedDirHandle().then((h) => {
-        if (h?.name && !activeDirectFolderMeta?.name) renderLabel(h.name);
-      });
+      refreshExtensionDirectFolderStatus();
       btn.addEventListener('click', async () => {
-        const picked = await ensureDirectFolderHandle(true);
-        if (picked.ok && picked.handle?.name) {
-          renderLabel(picked.handle.name);
-          addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
-          onFolderStatus?.(t('folderSelected', { name: picked.handle.name }));
-        } else {
-          addDiagLog(
-            'FS',
-            \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
-          );
-          onFolderStatus?.(describeDirectFolderFailure(picked));
-        }
+        await openUnifiedDirectFolderPicker();
+        addDiagLog('FS', 'Opened unified Direct Folder Settings (#direct-folder)');
+        onFolderStatus?.(t('unifiedFolderOpened'));
       });
       return btn;
     };
@@ -7869,22 +7917,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         };
         renderFolderBtnLabel(activeDirectFolderMeta?.name || activeDirectFolderName);
         directFolderLabelUpdaters.add(renderFolderBtnLabel);
-        loadSavedDirHandle().then((h) => {
-          if (h?.name && !activeDirectFolderMeta?.name) renderFolderBtnLabel(h.name);
-        });
+        refreshExtensionDirectFolderStatus();
         folderBtn.addEventListener('click', async () => {
-          const picked = await ensureDirectFolderHandle(true);
-          if (picked.ok && picked.handle?.name) {
-            renderFolderBtnLabel(picked.handle.name);
-            addDiagLog('FS', \`Direct folder authorized: "\${picked.handle.name}"\`);
-            setProfileStatus(t('folderSelected', { name: picked.handle.name }));
-          } else {
-            addDiagLog(
-              'FS',
-              \`Folder picker failed: unsupported=\${Boolean(picked.unsupported)} brave=\${Boolean(picked.isBrave)} aborted=\${Boolean(picked.aborted)} err=\${picked.error || 'none'}\`
-            );
-            setProfileStatus(describeDirectFolderFailure(picked));
-          }
+          await openUnifiedDirectFolderPicker();
+          addDiagLog('FS', 'Opened unified Direct Folder Settings (#direct-folder)');
+          setProfileStatus(t('unifiedFolderOpened'));
         });
       }
 
@@ -9983,6 +10020,7 @@ themeToggle.addEventListener('click', async () => {
                 <small id="directFolderPathText" class="direct-folder-path"></small>
               </div>
               <div class="direct-folder-actions">
+                <button id="reconfirmDirectFolderBtn" type="button" class="btn-primary btn-sm hidden" data-i18n="directFolderReconfirmBtn">Izinkan Ulang</button>
                 <button id="pickDirectFolderBtn" type="button" class="btn-primary btn-sm" data-i18n="directFolderPickBtn">Pilih Folder</button>
                 <button id="resetDirectFolderBtn" type="button" class="btn-secondary btn-sm hidden" data-i18n="directFolderResetBtn">Reset</button>
               </div>
@@ -10984,19 +11022,21 @@ const OPTIONS_I18N = {
     hintZipBundle: 'Menggabungkan banyak slide atau batch Hoard ke 1 arsip .zip (otomatis terpecah per ~40 MB jika sangat besar), sehingga dialog Save As hanya muncul sekali.',
     directNoticeBraveOff: 'Perhatian (Brave): File System Access API (showDirectoryPicker) nonaktif secara bawaan di Brave. Buka brave://flags/#file-system-access-api -> pilih Enabled -> Relaunch, ATAU pilih mode "Bundel 1 File .zip" yang langsung berfungsi tanpa ubah pengaturan browser.',
     directNoticeUnsupported: 'Perhatian: Browser ini tidak mendukung showDirectoryPicker (File System Access API). Gunakan mode "Bundel 1 File .zip" agar dialog Save As hanya muncul sekali per batch.',
-    directNoticeReady: 'Browser Anda mendukung Tulis Langsung ke Folder! Pilih subfolder khusus (misalnya Downloads/RustySquirrel), bukan folder Downloads utama karena browser memblokir folder sistem.',
-    directFolderCardTitle: 'Folder Utama Langsung',
+    directNoticeReady: 'Browser Anda mendukung Tulis Langsung ke Folder! Cukup 1 izin folder di sini untuk Instagram, WhatsApp Web, Facebook & Pemindai Duplikat (pilih subfolder seperti Downloads/RustySquirrel).',
+    directFolderCardTitle: 'Folder Utama Langsung (1 Izin Terpadu)',
     directFolderPickBtn: 'Pilih Folder',
+    directFolderReconfirmBtn: 'Izinkan Ulang',
     directFolderChangeBtn: 'Ganti Folder',
     directFolderResetBtn: 'Reset',
-    directFolderUnpicked: 'Belum dipilih — klik "Pilih Folder" di sini atau di Dock Instagram.',
+    directFolderUnpicked: 'Belum dipilih — klik "Pilih Folder" sekali di sini untuk Instagram, WhatsApp Web, Facebook & Pemindai Duplikat.',
     directFolderReadyBadge: 'Siap dipakai',
     directFolderReconfirmBadge: 'Perlu izin ulang',
     directFolderUnpickedBadge: 'Belum dipilih',
-    directFolderSyncedDock: 'Dipilih lewat Dock Instagram · klik Ganti Folder untuk memilih langsung di sini',
-    directFolderSyncedExt: 'Aktif dari Pengaturan · otomatis tersinkron ke seluruh Dock Instagram',
-    directFolderReconfirmNote: 'Izin browser perlu dikonfirmasi ulang setelah restart — klik "Ganti Folder" atau pilih di Dock.',
-    directFolderSavedNote: 'Folder utama "{name}" berhasil dipilih dan tersinkron ke seluruh Dock Instagram.',
+    directFolderSyncedDock: 'Perlu disinkronkan 1× ke izin terpadu — klik "Pilih Folder" sekali di sini.',
+    directFolderSyncedExt: '1 izin aktif untuk semua: Instagram, WhatsApp Web, Facebook & Pemindai Duplikat.',
+    directFolderReconfirmNote: 'Setelah restart browser, klik "Izinkan Ulang" 1× untuk mengaktifkan kembali folder ini di semua platform.',
+    directFolderReconfirmedNote: '✓ Izin folder utama "{name}" aktif kembali untuk Instagram, WhatsApp Web, Facebook & Pemindai Duplikat.',
+    directFolderSavedNote: 'Folder utama "{name}" siap! 1 izin ini berlaku untuk Instagram, WhatsApp Web, Facebook & Pemindai Duplikat.',
     directFolderResetNote: 'Pilihan folder langsung direset.',
     directFolderCancelled: 'Pemilihan folder dibatalkan.',
     directFolderSystemErr: 'Browser memblokir folder sistem utama (mis. root Downloads). Buat/pilih subfolder seperti Downloads/RustySquirrel.',
@@ -11101,19 +11141,21 @@ const OPTIONS_I18N = {
     hintZipBundle: 'Packs multi-slide or Hoard batches into a single .zip archive (auto-splits every ~40 MB if very large), so Save As only prompts once per batch.',
     directNoticeBraveOff: 'Heads-up (Brave): Brave disables the File System Access API (showDirectoryPicker) by default. Open brave://flags/#file-system-access-api -> set to Enabled -> Relaunch, OR choose "Single .zip Bundle" which works immediately with zero browser flags.',
     directNoticeUnsupported: 'Heads-up: This browser does not expose showDirectoryPicker (File System Access API). Use "Single .zip Bundle" mode instead so Save As only prompts once per batch.',
-    directNoticeReady: 'Your browser supports Direct Folder Write! Pick a dedicated subfolder (e.g. Downloads/RustySquirrel) rather than the root Downloads directory, which browsers restrict.',
-    directFolderCardTitle: 'Main Direct Folder',
+    directNoticeReady: 'Your browser supports Direct Folder Write! Grant 1 unified folder permission here for Instagram, WhatsApp Web, Facebook & Duplicate Scanner (pick a subfolder like Downloads/RustySquirrel).',
+    directFolderCardTitle: 'Main Direct Folder (1 Unified Permission)',
     directFolderPickBtn: 'Pick Folder',
+    directFolderReconfirmBtn: 'Re-confirm',
     directFolderChangeBtn: 'Change Folder',
     directFolderResetBtn: 'Reset',
-    directFolderUnpicked: 'Not selected yet — click "Pick Folder" here or from any Instagram dock.',
+    directFolderUnpicked: 'Not selected yet — click "Pick Folder" once here for Instagram, WhatsApp Web, Facebook & Duplicate Scanner.',
     directFolderReadyBadge: 'Ready',
     directFolderReconfirmBadge: 'Re-confirm needed',
     directFolderUnpickedBadge: 'Not set',
-    directFolderSyncedDock: 'Selected via Instagram dock · click Change Folder to pick directly here',
-    directFolderSyncedExt: 'Active from Settings · synced automatically to all Instagram docks',
-    directFolderReconfirmNote: 'Browser permission needs re-confirmation after restart — click "Change Folder" or pick on the dock.',
-    directFolderSavedNote: 'Main folder "{name}" selected and synced to all Instagram docks.',
+    directFolderSyncedDock: 'Migrate once to unified permission — click "Pick Folder" once here.',
+    directFolderSyncedExt: '1 unified permission active for Instagram, WhatsApp Web, Facebook & Duplicate Scanner.',
+    directFolderReconfirmNote: 'After browser restart, click "Re-confirm" once to restore direct writing across all platforms.',
+    directFolderReconfirmedNote: '✓ Unified folder "{name}" permission renewed for Instagram, WhatsApp Web, Facebook & Duplicate Scanner.',
+    directFolderSavedNote: 'Main folder "{name}" ready! This single permission covers Instagram, WhatsApp Web, Facebook & Duplicate Scanner.',
     directFolderResetNote: 'Direct folder selection cleared.',
     directFolderCancelled: 'Folder selection cancelled.',
     directFolderSystemErr: 'Browser blocked a protected root folder (e.g. Downloads root). Pick or create a subfolder like Downloads/RustySquirrel.',
@@ -11208,6 +11250,7 @@ const downloadModeHint = document.getElementById('downloadModeHint');
 const directFolderPickerBox = document.getElementById('directFolderPickerBox');
 const directFolderBadge = document.getElementById('directFolderBadge');
 const directFolderPathText = document.getElementById('directFolderPathText');
+const reconfirmDirectFolderBtn = document.getElementById('reconfirmDirectFolderBtn');
 const pickDirectFolderBtn = document.getElementById('pickDirectFolderBtn');
 const resetDirectFolderBtn = document.getElementById('resetDirectFolderBtn');
 const directFolderNotice = document.getElementById('directFolderNotice');
@@ -11389,12 +11432,16 @@ function renderDirectFolderPickerCard(cfg) {
       directFolderBadge.classList.add('warn');
     }
     if (directFolderPathText) directFolderPathText.textContent = t('directFolderUnpicked');
-    if (pickDirectFolderBtn) pickDirectFolderBtn.textContent = t('directFolderPickBtn');
+    reconfirmDirectFolderBtn?.classList.add('hidden');
+    if (pickDirectFolderBtn) {
+      pickDirectFolderBtn.textContent = t('directFolderPickBtn');
+      pickDirectFolderBtn.className = 'btn-primary btn-sm';
+    }
     resetDirectFolderBtn?.classList.add('hidden');
     return;
   }
 
-  const needsReconfirm = source === 'extension' && !currentExtFolderGranted;
+  const needsReconfirm = !currentExtFolderGranted;
   if (directFolderBadge) {
     directFolderBadge.textContent = needsReconfirm
       ? t('directFolderReconfirmBadge')
@@ -11403,13 +11450,21 @@ function renderDirectFolderPickerCard(cfg) {
   }
   if (directFolderPathText) {
     const subNote = needsReconfirm
-      ? t('directFolderReconfirmNote')
-      : source === 'extension'
-        ? t('directFolderSyncedExt')
-        : t('directFolderSyncedDock');
+      ? currentExtHasHandle
+        ? t('directFolderReconfirmNote')
+        : t('directFolderSyncedDock')
+      : t('directFolderSyncedExt');
     directFolderPathText.textContent = \`📁 \${folderName} — \${subNote}\`;
   }
-  if (pickDirectFolderBtn) pickDirectFolderBtn.textContent = t('directFolderChangeBtn');
+  const showReconfirm = needsReconfirm && currentExtHasHandle;
+  reconfirmDirectFolderBtn?.classList.toggle('hidden', !showReconfirm);
+  if (reconfirmDirectFolderBtn) {
+    reconfirmDirectFolderBtn.textContent = t('directFolderReconfirmBtn');
+  }
+  if (pickDirectFolderBtn) {
+    pickDirectFolderBtn.textContent = showReconfirm ? t('directFolderChangeBtn') : currentExtHasHandle ? t('directFolderChangeBtn') : t('directFolderPickBtn');
+    pickDirectFolderBtn.className = showReconfirm ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+  }
   resetDirectFolderBtn?.classList.remove('hidden');
 }
 
@@ -11500,6 +11555,37 @@ function updatePreview() {
     pathPreview.textContent = \`Downloads/\${folders.join('/')}/\${filename}\`;
   }
 }
+
+reconfirmDirectFolderBtn?.addEventListener('click', async () => {
+  try {
+    const handle = await loadExtDirHandle();
+    if (!handle || typeof handle.requestPermission !== 'function') {
+      pickDirectFolderBtn?.click();
+      return;
+    }
+    const perm = await handle.requestPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      const meta = {
+        name: handle.name || currentDirectFolderMeta?.name || 'RustySquirrel',
+        source: 'extension',
+        updatedAt: new Date().toISOString(),
+      };
+      currentDirectFolderMeta = meta;
+      currentExtHasHandle = true;
+      currentExtFolderGranted = true;
+      await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: meta });
+      updatePreview();
+      if (typeof syncDupScannerFolderButtons === 'function') {
+        syncDupScannerFolderButtons();
+      }
+      saveStatus.textContent = t('directFolderReconfirmedNote').replace('{name}', meta.name);
+    } else {
+      saveStatus.textContent = t('directFolderCancelled');
+    }
+  } catch (err) {
+    saveStatus.textContent = t('directFolderGenericErr').replace('{error}', err?.message || 'error');
+  }
+});
 
 pickDirectFolderBtn?.addEventListener('click', async () => {
   if (typeof window.showDirectoryPicker !== 'function') {
@@ -11662,12 +11748,31 @@ toggleFbMediaInput?.addEventListener('change', () => {
   handleExtraPlatformToggle(toggleFbMediaInput, FB_HOST_ORIGINS, 'facebook');
 });
 
+function focusDirectFolderFromHash() {
+  if (window.location.hash !== '#direct-folder') return;
+  if (downloadModeSelect && downloadModeSelect.value !== 'direct_folder') {
+    downloadModeSelect.value = 'direct_folder';
+    updatePreview();
+  }
+  if (directFolderPickerBox) {
+    directFolderPickerBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const prevShadow = directFolderPickerBox.style.boxShadow;
+    directFolderPickerBox.style.boxShadow = '0 0 0 3px rgba(245,158,11,0.55)';
+    setTimeout(() => {
+      directFolderPickerBox.style.boxShadow = prevShadow;
+    }, 2200);
+  }
+}
+
+window.addEventListener('hashchange', focusDirectFolderFromHash);
+
 async function init() {
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const merged = { ...DEFAULT_CONFIG, ...(stored?.rustySquirrelConfig || {}) };
   applyConfigToForm(merged);
   await refreshDirectFolderState();
   await refreshExtraPlatformToggles();
+  focusDirectFolderFromHash();
 }
 
 languageSelect?.addEventListener('change', () => {
