@@ -1737,3 +1737,205 @@ export function resolveDupScannerFolderSyncState(
     shouldPersistPickedHandleAsMain: true,
   };
 }
+
+export type ParsedInstagramStoryTarget =
+  | { kind: 'highlight'; highlightId: string; mediaId: string | null }
+  | { kind: 'story'; username: string; mediaId: string | null };
+
+/**
+ * Mirrors content.js::parseStoryUrl.
+ * Parses Instagram Story and Highlight URLs, preserving optional slide media_id on BOTH
+ * `/stories/<username>/<mediaId>/` and `/stories/highlights/<highlightId>/<mediaId>/`.
+ */
+export function parseInstagramStoryOrHighlightUrl(
+  href: string | null | undefined
+): ParsedInstagramStoryTarget | null {
+  const raw = String(href || '');
+  const hlMatch = raw.match(/\/stories\/highlights\/(\d+)(?:\/(\d+))?/);
+  if (hlMatch?.[1]) {
+    return {
+      kind: 'highlight',
+      highlightId: hlMatch[1],
+      mediaId: hlMatch[2] || null,
+    };
+  }
+  const storyMatch = raw.match(/\/stories\/(?!highlights\/)([^/?#]+)(?:\/(\d+))?/);
+  if (storyMatch?.[1]) {
+    return {
+      kind: 'story',
+      username: storyMatch[1],
+      mediaId: storyMatch[2] || null,
+    };
+  }
+  return null;
+}
+
+export interface NormalizedHighlightSlide {
+  id: string;
+  pk: string;
+  shortcode: string;
+  username: string;
+  highlightName: string;
+  format: 'photo' | 'video';
+  url: string;
+  thumbnailUrl: string;
+  width: number;
+  height: number;
+  takenAt: string;
+}
+
+/**
+ * Extracts normalized Highlight media slides from any Instagram Web Highlight API response:
+ * 1. REST `/api/v1/feed/reels_media/?reel_ids=highlight:<id>` (`reels` map or `reels_media[]`)
+ * 2. Legacy GraphQL `/graphql/query/` (`data.reels_media[0].items` with `video_resources` / `display_resources`)
+ * 3. Modern Polaris GraphQL (`data.xdt_api__v1__feed__reels_media__connection.edges[].node`)
+ */
+export function extractInstagramHighlightReelItems(
+  payload: unknown,
+  highlightId: string,
+  fallbackUsername = 'instagram_user'
+): NormalizedHighlightSlide[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as Record<string, unknown>;
+  const dataObj = (root.data && typeof root.data === 'object' ? root.data : root) as Record<
+    string,
+    unknown
+  >;
+  const reelKey = `highlight:${highlightId}`;
+
+  let reel: Record<string, unknown> | null = null;
+  const reelsMap = dataObj.reels as Record<string, unknown> | undefined;
+  if (reelsMap && typeof reelsMap === 'object') {
+    reel =
+      (reelsMap[reelKey] as Record<string, unknown>) ||
+      (reelsMap[highlightId] as Record<string, unknown>) ||
+      (Object.values(reelsMap).find((v) => v && typeof v === 'object') as Record<string, unknown>) ||
+      null;
+  }
+  if (!reel && Array.isArray(dataObj.reels_media) && dataObj.reels_media.length > 0) {
+    reel =
+      (dataObj.reels_media.find((r) => {
+        const id = String((r as Record<string, unknown>)?.id || '');
+        return id === reelKey || id === highlightId;
+      }) as Record<string, unknown>) || (dataObj.reels_media[0] as Record<string, unknown>);
+  }
+  if (!reel) {
+    const conn = dataObj.xdt_api__v1__feed__reels_media__connection as
+      | { edges?: Array<{ node?: Record<string, unknown> }> }
+      | undefined;
+    const edgeNode = conn?.edges?.find((e) => {
+      const id = String(e?.node?.id || '');
+      return id === reelKey || id === highlightId;
+    })?.node || conn?.edges?.[0]?.node;
+    if (edgeNode) reel = edgeNode;
+  }
+  if (!reel) return [];
+
+  const title = String(reel.title || '').trim() || `Highlight_${highlightId}`;
+  const reelUser = (reel.user || reel.owner) as Record<string, unknown> | undefined;
+  const defaultUser = String(reelUser?.username || fallbackUsername || 'instagram_user');
+  const rawItems = Array.isArray(reel.items) ? (reel.items as Array<Record<string, unknown>>) : [];
+
+  const results: NormalizedHighlightSlide[] = [];
+  for (let idx = 0; idx < rawItems.length; idx++) {
+    const entry = rawItems[idx];
+    if (!entry || typeof entry !== 'object') continue;
+    const pkRaw = String(entry.pk || entry.id || `${highlightId}_${idx + 1}`).split('_')[0];
+    const shortcode = String(entry.code || entry.shortcode || pkRaw);
+    const entryUser = (entry.user || entry.owner) as Record<string, unknown> | undefined;
+    const username = String(entryUser?.username || defaultUser || 'instagram_user');
+    const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
+    const takenAt = ts > 1_000_000_000 ? new Date(ts * 1000).toISOString().slice(0, 10) : '';
+
+    // Pick best video URL (REST video_versions or GraphQL video_resources / video_url)
+    const videoVersions = Array.isArray(entry.video_versions)
+      ? (entry.video_versions as Array<Record<string, unknown>>)
+      : [];
+    const videoResources = Array.isArray(entry.video_resources)
+      ? (entry.video_resources as Array<Record<string, unknown>>)
+      : [];
+
+    const bestRestVid = [...videoVersions]
+      .filter((v) => typeof v?.url === 'string' && String(v.url).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.width) || 0) * (Number(b.height) || 0) -
+          (Number(a.width) || 0) * (Number(a.height) || 0)
+      )[0];
+    const bestGqlVid = [...videoResources]
+      .filter((v) => typeof v?.src === 'string' && String(v.src).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.config_width) || 0) * (Number(b.config_height) || 0) -
+          (Number(a.config_width) || 0) * (Number(a.config_height) || 0)
+      )[0];
+    const directVidUrl =
+      typeof entry.video_url === 'string' && entry.video_url.startsWith('https://')
+        ? entry.video_url
+        : '';
+
+    // Pick best photo URL (REST image_versions2.candidates or GraphQL display_resources / display_url)
+    const imgCandidates = Array.isArray(
+      (entry.image_versions2 as Record<string, unknown> | undefined)?.candidates
+    )
+      ? (((entry.image_versions2 as Record<string, unknown>).candidates) as Array<
+          Record<string, unknown>
+        >)
+      : [];
+    const displayResources = Array.isArray(entry.display_resources)
+      ? (entry.display_resources as Array<Record<string, unknown>>)
+      : [];
+
+    const bestRestImg = [...imgCandidates]
+      .filter((c) => typeof c?.url === 'string' && String(c.url).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.width) || 0) * (Number(b.height) || 0) -
+          (Number(a.width) || 0) * (Number(a.height) || 0)
+      )[0];
+    const bestGqlImg = [...displayResources]
+      .filter((c) => typeof c?.src === 'string' && String(c.src).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.config_width) || 0) * (Number(b.config_height) || 0) -
+          (Number(a.config_width) || 0) * (Number(a.config_height) || 0)
+      )[0];
+    const displayUrl =
+      typeof entry.display_url === 'string' && entry.display_url.startsWith('https://')
+        ? entry.display_url
+        : '';
+
+    const photoUrl = String(bestRestImg?.url || bestGqlImg?.src || displayUrl || '');
+    const photoW = Number(bestRestImg?.width || bestGqlImg?.config_width || entry.original_width || 0);
+    const photoH = Number(
+      bestRestImg?.height || bestGqlImg?.config_height || entry.original_height || 0
+    );
+
+    const isVideo = Boolean(
+      bestRestVid || bestGqlVid || directVidUrl || entry.media_type === 2 || entry.is_video === true
+    );
+    const videoUrl = String(bestRestVid?.url || bestGqlVid?.src || directVidUrl || '');
+    const videoW = Number(bestRestVid?.width || bestGqlVid?.config_width || photoW || 0);
+    const videoH = Number(bestRestVid?.height || bestGqlVid?.config_height || photoH || 0);
+
+    const finalUrl = isVideo && videoUrl ? videoUrl : photoUrl;
+    if (!finalUrl) continue;
+
+    results.push({
+      id: `${pkRaw}_hl_${idx}`,
+      pk: pkRaw,
+      shortcode,
+      username,
+      highlightName: title,
+      format: isVideo && videoUrl ? 'video' : 'photo',
+      url: finalUrl,
+      thumbnailUrl: photoUrl || finalUrl,
+      width: isVideo && videoUrl ? videoW : photoW,
+      height: isVideo && videoUrl ? videoH : photoH,
+      takenAt,
+    });
+  }
+
+  return results;
+}
+

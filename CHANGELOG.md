@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-16
+
+### Added
+- **Consistent collapsible diagnostic logs across ALL modes**:
+  - Added the same collapsible **`Log (N)` + `Salin Log` + `Hapus`** diagnostic drawer to **Instagram Story/Highlight**, **Instagram Reels**, **WhatsApp Web Status**, and **Facebook Stories & Reels** docks—matching **Instagram Saved** and **Profile** docks so every mode looks consistent and lets you copy full logs whenever a download fails.
+  - Logged every resolution, probe, fallback, and error step across all platforms, turning the `Log (N)` badge rose whenever an error occurs.
+
+### Fixed
+- **Instagram Highlight Stash reliability (5-tier fallback + live logs)**:
+  - Fixed `parseStoryUrl` so Highlight URLs with an active slide media ID (`/stories/highlights/<highlightId>/<mediaId>/`) preserve `mediaId`.
+  - Upgraded Highlight extraction (`fetchHighlightById`) into a 5-tier pipeline with step-by-step diagnostic logs: REST `reels_media`, Legacy/Polaris GraphQL `reels_media` (`xdt_api__v1__feed__reels_media__connection`), single-slide `/api/v1/media/<mediaId>/info/`, inline `<script type="application/json">` SSR/Relay scan, and a viewport-wide centered `<video>`/`<img>` DOM fallback (no longer missing portal Highlight viewers).
+  - Fixed unified Direct Folder error handling and verified download completion (`verifyCompletion: true`) in Story/Highlight and Reels docks so failures always surface clearly with actionable logs.
+
 ## [1.12.0] - 2026-12-16
 
 ### Changed

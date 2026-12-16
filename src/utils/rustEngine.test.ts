@@ -24,6 +24,7 @@ import {
   decideUnsaveConfirmAction,
   enqueuePostDownloadJob,
   extractHighlightIdFromUrl,
+  extractInstagramHighlightReelItems,
   extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
   extractShortcodeFromUrl,
@@ -43,6 +44,7 @@ import {
   mergeDownloadHistory,
   normalizeRelativeFolderParts,
   normalizeShortcodeKey,
+  parseInstagramStoryOrHighlightUrl,
   partitionVideoOnlyPostGroups,
   pickModalNextPostButtonIndex,
   pickModalNextSlideButtonIndex,
@@ -1590,7 +1592,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.12.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.13.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1974,10 +1976,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.12.0'), '1.12.0');
-  assert.equal(normalizeSemverTriplet('v1.12.0'), '1.12.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.12.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.12.0');
+  assert.equal(normalizeSemverTriplet('1.13.0'), '1.13.0');
+  assert.equal(normalizeSemverTriplet('v1.13.0'), '1.13.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.13.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.13.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2051,6 +2053,130 @@ test('Keep a Changelog helpers promote Unreleased entries, extract SemVer sectio
   const activeNotes = extractChangelogSection(repoChangelog, EXTENSION_BASE_VERSION);
   assert.ok(activeNotes.length > 0, `CHANGELOG.md must contain a section for ${EXTENSION_BASE_VERSION}`);
 });
+
+test('parseInstagramStoryOrHighlightUrl captures optional slide mediaId on both Highlights and Stories', () => {
+  assert.deepEqual(
+    parseInstagramStoryOrHighlightUrl('https://www.instagram.com/stories/highlights/17992837465123456/3412345678901234567/'),
+    {
+      kind: 'highlight',
+      highlightId: '17992837465123456',
+      mediaId: '3412345678901234567',
+    }
+  );
+  assert.deepEqual(
+    parseInstagramStoryOrHighlightUrl('https://www.instagram.com/stories/highlights/17992837465123456/'),
+    {
+      kind: 'highlight',
+      highlightId: '17992837465123456',
+      mediaId: null,
+    }
+  );
+  assert.deepEqual(
+    parseInstagramStoryOrHighlightUrl('https://www.instagram.com/stories/rusty_squirrel/3412345678901234567/'),
+    {
+      kind: 'story',
+      username: 'rusty_squirrel',
+      mediaId: '3412345678901234567',
+    }
+  );
+  assert.equal(parseInstagramStoryOrHighlightUrl('https://www.instagram.com/p/C9xKp2Ab123/'), null);
+});
+
+test('extractInstagramHighlightReelItems normalizes REST, Legacy GraphQL, and Modern Polaris GraphQL highlight payloads', () => {
+  const restPayload = {
+    reels: {
+      'highlight:17992837465123456': {
+        user: { username: 'creator_rest' },
+        items: [
+          {
+            pk: '3001',
+            taken_at: 1700000000,
+            image_versions2: {
+              candidates: [
+                { url: 'https://cdn.example/small.jpg', width: 480, height: 854 },
+                { url: 'https://cdn.example/full.jpg', width: 1080, height: 1920 },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+  const restItems = extractInstagramHighlightReelItems(restPayload, '17992837465123456');
+  assert.equal(restItems.length, 1);
+  assert.equal(restItems[0].username, 'creator_rest');
+  assert.equal(restItems[0].url, 'https://cdn.example/full.jpg');
+  assert.equal(restItems[0].format, 'photo');
+
+  const graphqlPayload = {
+    data: {
+      reels_media: [
+        {
+          id: 'highlight:17992837465123456',
+          owner: { username: 'creator_gql' },
+          items: [
+            {
+              id: '3002',
+              is_video: true,
+              taken_at_timestamp: 1700000100,
+              video_resources: [
+                { src: 'https://cdn.example/vid_sd.mp4', config_width: 480, config_height: 854 },
+                { src: 'https://cdn.example/vid_hd.mp4', config_width: 1080, config_height: 1920 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const gqlItems = extractInstagramHighlightReelItems(graphqlPayload, '17992837465123456');
+  assert.equal(gqlItems.length, 1);
+  assert.equal(gqlItems[0].username, 'creator_gql');
+  assert.equal(gqlItems[0].url, 'https://cdn.example/vid_hd.mp4');
+  assert.equal(gqlItems[0].format, 'video');
+
+  const polarisPayload = {
+    data: {
+      xdt_api__v1__feed__reels_media__connection: {
+        edges: [
+          {
+            node: {
+              id: 'highlight:17992837465123456',
+              user: { username: 'creator_polaris' },
+              items: [
+                {
+                  pk: '3003',
+                  code: 'HL_CODE_3',
+                  video_versions: [
+                    { url: 'https://cdn.example/polaris_1080.mp4', width: 1080, height: 1920 },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+  const polarisItems = extractInstagramHighlightReelItems(polarisPayload, '17992837465123456');
+  assert.equal(polarisItems.length, 1);
+  assert.equal(polarisItems[0].username, 'creator_polaris');
+  assert.equal(polarisItems[0].url, 'https://cdn.example/polaris_1080.mp4');
+  assert.equal(polarisItems[0].format, 'video');
+});
+
+test('generated Instagram content.js includes 5-tier Highlight resolver and compact diagnostic Log drawer for Story/Highlight and Reels docks', () => {
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+  assert.ok(contentJs.includes('createCompactDockLogPanel'));
+  assert.ok(contentJs.includes('extractHighlightReelPayloadItems'));
+  assert.ok(contentJs.includes('scanInlineScriptsForHighlight'));
+  assert.ok(contentJs.includes('findVisibleStoryVideo'));
+  assert.ok(contentJs.includes('const storyLogPanel = createCompactDockLogPanel();'));
+  assert.ok(contentJs.includes('const reelLogPanel = createCompactDockLogPanel();'));
+  assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
+});
+
 
 
 

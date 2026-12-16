@@ -690,3 +690,22 @@ test('checkRecentStashCooldown blocks duplicate Stash within 10 seconds and unlo
   assert.equal(at10s.blocked, false);
   assert.equal(at10s.remainingSeconds, 0);
 });
+
+test('generated WhatsApp Web and Facebook content scripts include consistent collapsible diagnostic Log drawer and pass JS syntax check', () => {
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const waJs = files.find((f) => f.path === 'wa_content.js')!.content;
+  const fbJs = files.find((f) => f.path === 'fb_content.js')!.content;
+
+  for (const [name, script, fnName, titleMarker] of [
+    ['wa_content.js', waJs, 'function addWaLog(', 'Log Diagnostik · WA Status'],
+    ['fb_content.js', fbJs, 'function addFbLog(', 'Log Diagnostik · Facebook'],
+  ] as const) {
+    assert.ok(script.includes(fnName), `${name} must define ${fnName}`);
+    assert.ok(script.includes('const diagLogs = [];'), `${name} must keep local diagLogs ring buffer`);
+    assert.ok(script.includes(titleMarker), `${name} must render diagnostic log drawer title`);
+    assert.ok(script.includes("copyLog: 'Salin Log'"), `${name} must expose Copy Log button`);
+    assert.ok(script.includes("logHideShort: 'Tutup Log'"), `${name} must expose collapsible Log toggle`);
+    assert.doesNotThrow(() => new vm.Script(script, { filename: name }));
+  }
+});
+

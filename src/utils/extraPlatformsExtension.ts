@@ -198,10 +198,13 @@ export function generateExtraPlatformScripts(params: {
   const MAX_IPC_BYTES = 35 * 1024 * 1024;
   const FETCH_TIMEOUT_MS = 15000;
   const IPC_TIMEOUT_MS = 45000;
+  const MAX_DIAG_LOGS = 150;
 
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let stashBusy = false;
+  const diagLogs = [];
+  let onDiagLogUpdate = null;
 
   const WA_I18N = {
     id: {
@@ -230,6 +233,12 @@ export function generateExtraPlatformScripts(params: {
       expandTitle: 'Buka dock Rusty · WA Status',
       dragTitle: 'Geser untuk memindahkan posisi dock',
       reconfirmFolderBtn: 'Konfirmasi 1 Folder Utama →',
+      logShort: 'Log ({count})',
+      logHideShort: 'Tutup Log',
+      diagLogTitle: 'Log Diagnostik · WA Status',
+      copyLog: 'Salin Log',
+      copiedLog: 'Tersalin!',
+      clearLog: 'Hapus',
     },
     en: {
       dockTitle: 'Rusty · WA Status',
@@ -257,6 +266,12 @@ export function generateExtraPlatformScripts(params: {
       expandTitle: 'Expand Rusty · WA Status dock',
       dragTitle: 'Drag to reposition dock',
       reconfirmFolderBtn: 'Confirm Unified Main Folder →',
+      logShort: 'Log ({count})',
+      logHideShort: 'Hide Log',
+      diagLogTitle: 'Diagnostic Log · WA Status',
+      copyLog: 'Copy Log',
+      copiedLog: 'Copied!',
+      clearLog: 'Clear',
     },
   };
 
@@ -318,17 +333,37 @@ export function generateExtraPlatformScripts(params: {
     });
   }
 
+  function addWaLog(level, code, detail = '') {
+    const now = new Date();
+    const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
+    const lvl = String(level || 'INFO').toUpperCase();
+    const detailStr = detail ? \` · \${String(detail).slice(0, 240)}\` : '';
+    const line = \`[\${ts}] [WA:\${lvl}] \${String(code || 'event')}\${detailStr}\`;
+    diagLogs.push(line);
+    if (diagLogs.length > MAX_DIAG_LOGS) {
+      diagLogs.splice(0, diagLogs.length - MAX_DIAG_LOGS);
+    }
+    try {
+      onDiagLogUpdate?.(diagLogs);
+    } catch {
+      // Ignore UI callback error
+    }
+    if (lvl === 'WARN' || lvl === 'ERR' || lvl === 'FAIL') {
+      sendRuntimeMessageSafe(
+        {
+          type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
+          platform: 'WA',
+          level: lvl,
+          code,
+          detail: String(detail || '').slice(0, 220),
+        },
+        4000
+      ).catch(() => {});
+    }
+  }
+
   function reportWaDiag(level, code, detail) {
-    sendRuntimeMessageSafe(
-      {
-        type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
-        platform: 'WA',
-        level,
-        code,
-        detail: String(detail || '').slice(0, 220),
-      },
-      4000
-    ).catch(() => {});
+    addWaLog(level, code, detail);
   }
 
   function formatWaError(rawErr) {
@@ -906,30 +941,167 @@ export function generateExtraPlatformScripts(params: {
     acornBtn.style.cssText =
       'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
 
+    const statusRow = document.createElement('div');
+    statusRow.style.cssText =
+      'width:100%;display:none;align-items:flex-start;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
+
     const statusLine = document.createElement('div');
     statusLine.setAttribute('role', 'status');
     statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
-      'display:none;font-size:11px;color:#6ee7b7;line-height:1.35;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);';
+      'flex:1;min-width:0;font-size:11px;color:#6ee7b7;line-height:1.35;word-break:break-word;';
 
-    const setStatus = (msg, isError = false) => {
-      if (!msg) {
-        statusLine.style.display = 'none';
-        statusLine.textContent = '';
+    const logActions = document.createElement('div');
+    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+
+    const toggleLogBtn = document.createElement('button');
+    toggleLogBtn.type = 'button';
+    toggleLogBtn.style.cssText =
+      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.textContent = '×';
+    dismissBtn.title = t('clearLog');
+    dismissBtn.setAttribute('aria-label', t('clearLog'));
+    dismissBtn.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+
+    logActions.appendChild(toggleLogBtn);
+    logActions.appendChild(dismissBtn);
+    statusRow.appendChild(statusLine);
+    statusRow.appendChild(logActions);
+
+    const logDrawerWrap = document.createElement('div');
+    logDrawerWrap.style.cssText =
+      'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+
+    const logHeaderRow = document.createElement('div');
+    logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+
+    const logHeaderTitle = document.createElement('span');
+    logHeaderTitle.textContent = t('diagLogTitle');
+    logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
+
+    const logHeaderBtns = document.createElement('div');
+    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+
+    const copyLogBtn = document.createElement('button');
+    copyLogBtn.type = 'button';
+    copyLogBtn.textContent = t('copyLog');
+    copyLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+
+    const clearLogBtn = document.createElement('button');
+    clearLogBtn.type = 'button';
+    clearLogBtn.textContent = t('clearLog');
+    clearLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+
+    const logBox = document.createElement('pre');
+    logBox.style.cssText =
+      'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+
+    logHeaderBtns.appendChild(copyLogBtn);
+    logHeaderBtns.appendChild(clearLogBtn);
+    logHeaderRow.appendChild(logHeaderTitle);
+    logHeaderRow.appendChild(logHeaderBtns);
+    logDrawerWrap.appendChild(logHeaderRow);
+    logDrawerWrap.appendChild(logBox);
+
+    let isCollapsed = isCollapsedInit;
+    let logVisible = false;
+    let currentMsg = '';
+
+    const renderLogs = (lines) => {
+      const count = lines.length;
+      toggleLogBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+      toggleLogBtn.textContent = logVisible ? t('logHideShort') : t('logShort', { count });
+      const hasErr = lines.some((l) => /\\[WA:(ERR|FAIL)\\]/.test(l));
+      toggleLogBtn.style.borderColor = hasErr ? 'rgba(251,113,133,0.48)' : 'rgba(255,255,255,0.16)';
+      toggleLogBtn.style.color = hasErr ? '#fda4af' : '#cbd5e1';
+      logBox.textContent = lines.join('\\n');
+      if (isCollapsed) {
+        statusRow.style.display = 'none';
+        logDrawerWrap.style.display = 'none';
         return;
       }
-      statusLine.style.display = 'block';
+      logDrawerWrap.style.display = logVisible && count > 0 ? 'flex' : 'none';
+      statusRow.style.display = currentMsg || count > 0 ? 'flex' : 'none';
+      if (logVisible) logBox.scrollTop = logBox.scrollHeight;
+    };
+    onDiagLogUpdate = renderLogs;
+
+    const setStatus = (msg, isError = false, withFolderShortcut = false) => {
+      currentMsg = String(msg || '');
+      statusLine.textContent = currentMsg;
       statusLine.style.color = isError ? '#fda4af' : '#6ee7b7';
-      statusLine.textContent = msg;
+      if (currentMsg && withFolderShortcut) {
+        const fixBtn = document.createElement('button');
+        fixBtn.type = 'button';
+        fixBtn.textContent = t('reconfirmFolderBtn');
+        fixBtn.style.cssText =
+          'display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;border:1px solid rgba(251,191,36,0.5);background:rgba(251,191,36,0.14);color:#fde68a;font-size:10.5px;font-weight:700;cursor:pointer;';
+        fixBtn.addEventListener('click', () => {
+          sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, 5000);
+        });
+        statusLine.appendChild(document.createElement('br'));
+        statusLine.appendChild(fixBtn);
+      }
+      renderLogs(diagLogs);
     };
 
+    toggleLogBtn.addEventListener('click', () => {
+      logVisible = !logVisible;
+      renderLogs(diagLogs);
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      currentMsg = '';
+      logVisible = false;
+      statusLine.textContent = '';
+      statusRow.style.display = 'none';
+      logDrawerWrap.style.display = 'none';
+    });
+
+    copyLogBtn.addEventListener('click', async () => {
+      const text = diagLogs.join('\\n');
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+        } catch {
+          // Ignore fallback error
+        }
+        ta.remove();
+      }
+      copyLogBtn.textContent = t('copiedLog');
+      setTimeout(() => {
+        copyLogBtn.textContent = t('copyLog');
+      }, 1500);
+    });
+
+    clearLogBtn.addEventListener('click', () => {
+      diagLogs.length = 0;
+      logVisible = false;
+      renderLogs(diagLogs);
+    });
+
     const setCollapsed = (collapsed) => {
+      isCollapsed = collapsed;
       mainRow.style.display = collapsed ? 'none' : 'flex';
-      if (collapsed) statusLine.style.display = 'none';
       acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
       dock.style.padding = collapsed ? '3px' : '7px 9px';
       dock.style.borderRadius = collapsed ? '999px' : '16px';
       safeStorageSet(DOCK_COLLAPSED_KEY, collapsed ? '1' : '0');
+      renderLogs(diagLogs);
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
@@ -940,8 +1112,8 @@ export function generateExtraPlatformScripts(params: {
       const overlay = findActiveStatusOverlay();
       const found = findActiveStatusMedia(overlay);
       if (!found) {
+        addWaLog('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
         setStatus(t('noMedia'), true);
-        reportWaDiag('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
         return;
       }
 
@@ -952,7 +1124,16 @@ export function generateExtraPlatformScripts(params: {
 
       try {
         const contactName = detectStatusContactName(overlay);
+        const rawSrc = found.el?.currentSrc || found.el?.src || '';
+        const srcKind = rawSrc.startsWith('blob:') ? 'blob' : rawSrc.startsWith('data:') ? 'data' : rawSrc ? 'http' : 'none';
+        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.kind} src=\${srcKind} mode=\${activeConfig.downloadMode || 'browser'}\`);
+
         const payload = await extractStatusMediaPayload(found);
+        addWaLog(
+          'INFO',
+          'wa_extracted',
+          \`format=\${payload.format} ext=\${payload.ext} dims=\${payload.width || 0}x\${payload.height || 0} oversized=\${Boolean(payload.oversized || payload.oversizedInMainHook)}\`
+        );
         const takenAt = new Date().toISOString().slice(0, 10);
         const code = \`wa_\${Date.now().toString(36)}\`;
         const fallbackFilename = \`\${contactName}_\${takenAt}_\${code}.\${payload.ext}\`;
@@ -992,6 +1173,7 @@ export function generateExtraPlatformScripts(params: {
             },
             4000
           );
+          addWaLog('INFO', 'wa_stash_ok', \`oversized local download file=\${fallbackFilename}\`);
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           setStatus(t('stashedOversized', { contact: contactName }), false);
@@ -1003,6 +1185,7 @@ export function generateExtraPlatformScripts(params: {
           if (!directRes?.ok) {
             throw new Error(directRes?.error || 'wa_blob_revoked');
           }
+          addWaLog('INFO', 'wa_stash_ok', \`oversized main-hook download file=\${fallbackFilename}\`);
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           setStatus(t('stashedOversized', { contact: contactName }), false);
@@ -1023,18 +1206,10 @@ export function generateExtraPlatformScripts(params: {
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           if (res.fallbackFromDirect) {
-            setStatus(t('stashedFallbackDirect'), false);
-            const fixBtn = document.createElement('button');
-            fixBtn.type = 'button';
-            fixBtn.textContent = t('reconfirmFolderBtn');
-            fixBtn.style.cssText =
-              'display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;border:1px solid rgba(251,191,36,0.5);background:rgba(251,191,36,0.14);color:#fde68a;font-size:10.5px;font-weight:700;cursor:pointer;';
-            fixBtn.addEventListener('click', () => {
-              sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, 5000);
-            });
-            statusLine.appendChild(document.createElement('br'));
-            statusLine.appendChild(fixBtn);
+            addWaLog('WARN', 'wa_fallback_direct', 'Direct Folder permission needed; saved to standard Downloads');
+            setStatus(t('stashedFallbackDirect'), false, true);
           } else {
+            addWaLog('INFO', 'wa_stash_ok', \`saved=\${res.folderName ? 'direct:' + res.folderName : 'browser'} contact=\${contactName}\`);
             setStatus(
               res.folderName
                 ? t('stashedDirect', { contact: contactName, folder: res.folderName })
@@ -1043,11 +1218,12 @@ export function generateExtraPlatformScripts(params: {
             );
           }
         } else if (res?.code === 'context_invalidated') {
+          addWaLog('ERR', 'context_invalidated', res?.error || 'Extension context invalidated');
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('errContextInvalidated'), true);
         } else if (payload.blob || payload.dataUrl) {
           // Verified fallback to in-tab download if service worker IPC failed or timed out
-          reportWaDiag('WARN', res?.code || 'sw_fallback', res?.error || 'Fell back to local anchor download');
+          addWaLog('WARN', res?.code || 'sw_fallback', res?.error || 'Fell back to local anchor download');
           if (payload.blob) {
             triggerLocalBlobAnchorDownload(payload.blob, fallbackFilename);
           } else {
@@ -1067,7 +1243,7 @@ export function generateExtraPlatformScripts(params: {
         }
       } catch (err) {
         const errCode = err?.message || 'unknown';
-        reportWaDiag('ERR', 'wa_stash_fail', errCode);
+        addWaLog('ERR', 'wa_stash_fail', errCode);
         if (labelSpan) labelSpan.textContent = t('failed');
         setStatus(formatWaError(err), true);
       } finally {
@@ -1085,7 +1261,8 @@ export function generateExtraPlatformScripts(params: {
     mainRow.appendChild(stashBtn);
     mainRow.appendChild(collapseBtn);
     dock.appendChild(mainRow);
-    dock.appendChild(statusLine);
+    dock.appendChild(statusRow);
+    dock.appendChild(logDrawerWrap);
     dock.appendChild(acornBtn);
     setCollapsed(isCollapsedInit);
     document.body.appendChild(dock);
@@ -1663,6 +1840,7 @@ export function generateExtraPlatformScripts(params: {
   const MAX_INDEX = 220;
   const IPC_TIMEOUT_MS = 50000;
   const DUPLICATE_COOLDOWN_MS = 10000;
+  const MAX_DIAG_LOGS = 150;
 
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
@@ -1673,6 +1851,8 @@ export function generateExtraPlatformScripts(params: {
   let activeDockSetStatus = null;
   const mediaIndex = new Map();
   const recentStashes = new Map();
+  const diagLogs = [];
+  let onDiagLogUpdate = null;
 
   const FB_I18N = {
     id: {
@@ -1706,6 +1886,12 @@ export function generateExtraPlatformScripts(params: {
       collapseTitle: 'Kecilkan dock jadi ikon buah ek',
       expandTitle: 'Buka dock Rusty · Facebook',
       dragTitle: 'Geser untuk memindahkan posisi dock',
+      logShort: 'Log ({count})',
+      logHideShort: 'Tutup Log',
+      diagLogTitle: 'Log Diagnostik · Facebook',
+      copyLog: 'Salin Log',
+      copiedLog: 'Tersalin!',
+      clearLog: 'Hapus',
     },
     en: {
       dockStory: 'Rusty · FB Story',
@@ -1738,6 +1924,12 @@ export function generateExtraPlatformScripts(params: {
       collapseTitle: 'Collapse dock to acorn icon',
       expandTitle: 'Expand Rusty · Facebook dock',
       dragTitle: 'Drag to reposition dock',
+      logShort: 'Log ({count})',
+      logHideShort: 'Hide Log',
+      diagLogTitle: 'Diagnostic Log · Facebook',
+      copyLog: 'Copy Log',
+      copiedLog: 'Copied!',
+      clearLog: 'Clear',
     },
   };
 
@@ -1799,17 +1991,37 @@ export function generateExtraPlatformScripts(params: {
     });
   }
 
+  function addFbLog(level, code, detail = '') {
+    const now = new Date();
+    const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
+    const lvl = String(level || 'INFO').toUpperCase();
+    const detailStr = detail ? \` · \${String(detail).slice(0, 240)}\` : '';
+    const line = \`[\${ts}] [FB:\${lvl}] \${String(code || 'event')}\${detailStr}\`;
+    diagLogs.push(line);
+    if (diagLogs.length > MAX_DIAG_LOGS) {
+      diagLogs.splice(0, diagLogs.length - MAX_DIAG_LOGS);
+    }
+    try {
+      onDiagLogUpdate?.(diagLogs);
+    } catch {
+      // Ignore UI callback error
+    }
+    if (lvl === 'WARN' || lvl === 'ERR' || lvl === 'FAIL') {
+      sendRuntimeMessageSafe(
+        {
+          type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
+          platform: 'FB',
+          level: lvl,
+          code,
+          detail: String(detail || '').slice(0, 220),
+        },
+        4000
+      ).catch(() => {});
+    }
+  }
+
   function reportFbDiag(level, code, detail) {
-    sendRuntimeMessageSafe(
-      {
-        type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
-        platform: 'FB',
-        level,
-        code,
-        detail: String(detail || '').slice(0, 220),
-      },
-      4000
-    ).catch(() => {});
+    addFbLog(level, code, detail);
   }
 
   function formatFbError(rawErr) {
@@ -2392,6 +2604,11 @@ export function generateExtraPlatformScripts(params: {
 
     const allRecords = Array.from(mediaIndex.values());
     const activeVideo = findActiveVisibleVideo();
+    addFbLog(
+      'INFO',
+      'fb_probe',
+      \`video=\${Boolean(activeVideo)} probeKind=\${probe?.kind || 'none'} probeIds=\${Array.isArray(probe?.ids) ? probe.ids.slice(0, 2).join(',') : '-'} author=\${probe?.author || '-'} indexed=\${allRecords.length}\`
+    );
 
     if (route.mode === 'story') {
       const progress = detectStoryProgressBarState();
@@ -2737,22 +2954,102 @@ export function generateExtraPlatformScripts(params: {
       'display:none;font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:2px;';
     activeDockContextEl = contextLine;
 
+    const statusRow = document.createElement('div');
+    statusRow.style.cssText =
+      'width:100%;display:none;align-items:flex-start;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
+
     const statusLine = document.createElement('div');
     statusLine.setAttribute('role', 'status');
     statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
-      'display:none;font-size:11px;color:#6ee7b7;line-height:1.35;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);';
+      'flex:1;min-width:0;font-size:11px;color:#6ee7b7;line-height:1.35;word-break:break-word;';
 
-    const setStatus = (msg, tone = 'ok', withFolderShortcut = false) => {
-      if (!msg) {
-        statusLine.style.display = 'none';
-        statusLine.textContent = '';
+    const logActions = document.createElement('div');
+    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+
+    const toggleLogBtn = document.createElement('button');
+    toggleLogBtn.type = 'button';
+    toggleLogBtn.style.cssText =
+      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.textContent = '×';
+    dismissBtn.title = t('clearLog');
+    dismissBtn.setAttribute('aria-label', t('clearLog'));
+    dismissBtn.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+
+    logActions.appendChild(toggleLogBtn);
+    logActions.appendChild(dismissBtn);
+    statusRow.appendChild(statusLine);
+    statusRow.appendChild(logActions);
+
+    const logDrawerWrap = document.createElement('div');
+    logDrawerWrap.style.cssText =
+      'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+
+    const logHeaderRow = document.createElement('div');
+    logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+
+    const logHeaderTitle = document.createElement('span');
+    logHeaderTitle.textContent = t('diagLogTitle');
+    logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
+
+    const logHeaderBtns = document.createElement('div');
+    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+
+    const copyLogBtn = document.createElement('button');
+    copyLogBtn.type = 'button';
+    copyLogBtn.textContent = t('copyLog');
+    copyLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+
+    const clearLogBtn = document.createElement('button');
+    clearLogBtn.type = 'button';
+    clearLogBtn.textContent = t('clearLog');
+    clearLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+
+    const logBox = document.createElement('pre');
+    logBox.style.cssText =
+      'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+
+    logHeaderBtns.appendChild(copyLogBtn);
+    logHeaderBtns.appendChild(clearLogBtn);
+    logHeaderRow.appendChild(logHeaderTitle);
+    logHeaderRow.appendChild(logHeaderBtns);
+    logDrawerWrap.appendChild(logHeaderRow);
+    logDrawerWrap.appendChild(logBox);
+
+    let isCollapsed = isCollapsedInit;
+    let logVisible = false;
+    let currentMsg = '';
+
+    const renderLogs = (lines) => {
+      const count = lines.length;
+      toggleLogBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+      toggleLogBtn.textContent = logVisible ? t('logHideShort') : t('logShort', { count });
+      const hasErr = lines.some((l) => /\\[FB:(ERR|FAIL)\\]/.test(l));
+      toggleLogBtn.style.borderColor = hasErr ? 'rgba(251,113,133,0.48)' : 'rgba(255,255,255,0.16)';
+      toggleLogBtn.style.color = hasErr ? '#fda4af' : '#cbd5e1';
+      logBox.textContent = lines.join('\\n');
+      if (isCollapsed) {
+        statusRow.style.display = 'none';
+        logDrawerWrap.style.display = 'none';
         return;
       }
-      statusLine.style.display = 'block';
+      logDrawerWrap.style.display = logVisible && count > 0 ? 'flex' : 'none';
+      statusRow.style.display = currentMsg || count > 0 ? 'flex' : 'none';
+      if (logVisible) logBox.scrollTop = logBox.scrollHeight;
+    };
+    onDiagLogUpdate = renderLogs;
+
+    const setStatus = (msg, tone = 'ok', withFolderShortcut = false) => {
+      currentMsg = String(msg || '');
+      statusLine.textContent = currentMsg;
       statusLine.style.color = tone === 'error' ? '#fda4af' : tone === 'warn' ? '#fcd34d' : '#6ee7b7';
-      statusLine.textContent = msg;
-      if (withFolderShortcut) {
+      if (currentMsg && withFolderShortcut) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = t('reconfirmFolderBtn');
@@ -2764,19 +3061,64 @@ export function generateExtraPlatformScripts(params: {
         statusLine.appendChild(document.createElement('br'));
         statusLine.appendChild(btn);
       }
+      renderLogs(diagLogs);
     };
     activeDockSetStatus = setStatus;
 
+    toggleLogBtn.addEventListener('click', () => {
+      logVisible = !logVisible;
+      renderLogs(diagLogs);
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      currentMsg = '';
+      logVisible = false;
+      statusLine.textContent = '';
+      statusRow.style.display = 'none';
+      logDrawerWrap.style.display = 'none';
+    });
+
+    copyLogBtn.addEventListener('click', async () => {
+      const text = diagLogs.join('\\n');
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+        } catch {
+          // Ignore fallback error
+        }
+        ta.remove();
+      }
+      copyLogBtn.textContent = t('copiedLog');
+      setTimeout(() => {
+        copyLogBtn.textContent = t('copyLog');
+      }, 1500);
+    });
+
+    clearLogBtn.addEventListener('click', () => {
+      diagLogs.length = 0;
+      logVisible = false;
+      renderLogs(diagLogs);
+    });
+
     const setCollapsed = (collapsed) => {
+      isCollapsed = collapsed;
       mainRow.style.display = collapsed ? 'none' : 'flex';
       if (collapsed) {
-        statusLine.style.display = 'none';
         contextLine.style.display = 'none';
       }
       acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
       dock.style.padding = collapsed ? '3px' : '7px 9px';
       dock.style.borderRadius = collapsed ? '999px' : '16px';
       safeStorageSet(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
+      renderLogs(diagLogs);
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
@@ -2789,6 +3131,7 @@ export function generateExtraPlatformScripts(params: {
         const extCheck = await sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE' }, 8000);
         if (extCheck?.code === 'context_invalidated') return extCheck;
         if (extCheck?.granted) {
+          addFbLog('INFO', 'fb_direct_write', \`file=\${itemObj.shortcode} format=\${itemObj.format}\`);
           const directRes = await sendRuntimeMessageSafe(
             {
               type: 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH',
@@ -2802,12 +3145,14 @@ export function generateExtraPlatformScripts(params: {
           }
           if (directRes?.code === 'context_invalidated') return directRes;
           if (directRes?.needsPermission) {
+            addFbLog('WARN', 'fb_direct_needs_perm', 'Unified Direct Folder permission needs renewal');
             fallbackFromDirect = true;
           } else {
             const firstErr = directRes?.results?.[0]?.error || directRes?.error || 'write_error';
             return { ok: false, error: firstErr };
           }
         } else {
+          addFbLog('WARN', 'fb_direct_not_granted', 'Unified Direct Folder handle not granted; using browser fallback');
           fallbackFromDirect = true;
         }
       }
@@ -2849,21 +3194,26 @@ export function generateExtraPlatformScripts(params: {
       stashBtn.style.opacity = '0.75';
 
       try {
+        addFbLog(
+          'INFO',
+          'fb_stash_start',
+          \`mode=\${route.mode} bucket=\${route.bucketId || '-'} id=\${route.storyId || route.reelId || '-'} indexed=\${mediaIndex.size} dlMode=\${activeConfig.downloadMode || 'browser'}\`
+        );
         const resolved = await resolveCurrentFacebookMedia(route);
         if (resolved?.error === 'slide_not_synced') {
-          reportFbDiag('WARN', 'fb_slide_not_synced', \`mode=\${route.mode} bucket=\${route.bucketId || '-'} story=\${route.storyId || '-'}\`);
+          addFbLog('WARN', 'fb_slide_not_synced', \`mode=\${route.mode} bucket=\${route.bucketId || '-'} story=\${route.storyId || '-'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('slideNotSyncedErr'), 'warn');
           return;
         }
         if (resolved?.error === 'dash_only') {
-          reportFbDiag('WARN', 'fb_dash_only', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
+          addFbLog('WARN', 'fb_dash_only', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('dashOnlyErr'), 'error');
           return;
         }
         if (!resolved?.url) {
-          reportFbDiag('WARN', 'fb_not_indexed', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
+          addFbLog('WARN', 'fb_not_indexed', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'} indexed=\${mediaIndex.size}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('notFoundErr'), 'error');
           return;
@@ -2872,9 +3222,14 @@ export function generateExtraPlatformScripts(params: {
         // 10-second duplicate Stash safeguard (prevents accidental double-download or stale-slide re-stash)
         pruneRecentStashes();
         const assetFp = extractFacebookAssetFingerprint(resolved.url, resolved.shortcode, resolved.format);
+        addFbLog(
+          'INFO',
+          'fb_resolved',
+          \`format=\${resolved.format} author=\${resolved.author || 'facebook_user'} code=\${resolved.shortcode} fp=\${assetFp.slice(0, 48)}\`
+        );
         const cooldown = checkRecentStashCooldown(recentStashes, assetFp, Date.now(), DUPLICATE_COOLDOWN_MS);
         if (cooldown.blocked) {
-          reportFbDiag('WARN', 'fb_duplicate_cooldown', \`fp=\${assetFp} wait=\${cooldown.remainingSeconds}s\`);
+          addFbLog('WARN', 'fb_duplicate_cooldown', \`fp=\${assetFp} wait=\${cooldown.remainingSeconds}s\`);
           if (labelSpan) labelSpan.textContent = t('cooldownBtn', { sec: cooldown.remainingSeconds });
           stashBtn.style.background = 'linear-gradient(135deg,#b45309,#d97706)';
           setStatus(t('duplicateCooldownErr', { sec: cooldown.remainingSeconds }), 'warn');
@@ -2900,7 +3255,7 @@ export function generateExtraPlatformScripts(params: {
 
         // Automatic HD -> SD retry if primary video URL failed (e.g. expired HD CDN URL)
         if (!res?.ok && res?.code !== 'context_invalidated' && resolved.fallbackUrl) {
-          reportFbDiag('WARN', 'fb_retry_sd', \`Primary URL failed (\${res?.error || 'err'}), retrying SD fallback\`);
+          addFbLog('WARN', 'fb_retry_sd', \`Primary URL failed (\${res?.error || 'err'}), retrying SD fallback\`);
           const sdRes = await dispatchSingleFbItem({ ...baseItem, url: resolved.fallbackUrl }, sourceTag);
           if (sdRes?.ok) {
             res = sdRes;
@@ -2913,6 +3268,11 @@ export function generateExtraPlatformScripts(params: {
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           const kindLabel = route.mode === 'story' ? 'Story' : 'Reel';
+          addFbLog(
+            'INFO',
+            'fb_stash_ok',
+            \`kind=\${kindLabel} author=\${baseItem.username} target=\${res.folderName ? 'direct:' + res.folderName : res.fallbackFromDirect ? 'browser_fallback' : 'browser'}\${usedSdFallback ? ' (SD)' : ''}\`
+          );
           if (res.fallbackFromDirect) {
             setStatus(t('stashedFallbackDirect'), 'warn', true);
           } else if (usedSdFallback) {
@@ -2927,12 +3287,12 @@ export function generateExtraPlatformScripts(params: {
           }
         } else {
           const errDetail = res?.error || res?.code || 'download_failed';
-          reportFbDiag('ERR', 'fb_stash_fail', errDetail);
+          addFbLog('ERR', 'fb_stash_fail', errDetail);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(formatFbError(errDetail), 'error');
         }
       } catch (err) {
-        reportFbDiag('ERR', 'fb_stash_exc', err?.message || 'unknown');
+        addFbLog('ERR', 'fb_stash_exc', err?.message || 'unknown');
         if (labelSpan) labelSpan.textContent = t('failed');
         setStatus(formatFbError(err), 'error');
       } finally {
@@ -2953,7 +3313,8 @@ export function generateExtraPlatformScripts(params: {
     if (mode === 'story') {
       dock.appendChild(contextLine);
     }
-    dock.appendChild(statusLine);
+    dock.appendChild(statusRow);
+    dock.appendChild(logDrawerWrap);
     dock.appendChild(acornBtn);
     setCollapsed(isCollapsedInit);
     document.body.appendChild(dock);

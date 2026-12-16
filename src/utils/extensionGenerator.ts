@@ -3490,23 +3490,113 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   function findVisibleStoryImage() {
-    return Array.from(document.querySelectorAll('section img, div[role="dialog"] img, main img'))
-      .filter((img) => {
-        const rect = img.getBoundingClientRect();
-        const src = img.currentSrc || img.src || '';
-        return (
-          rect.width >= 200 &&
-          rect.height >= 260 &&
-          src.startsWith('https://') &&
-          !src.startsWith('blob:')
-        );
-      })
-      .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight)[0] || null;
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 900) / 2;
+    const imgs = Array.from(document.querySelectorAll('img')).filter((img) => {
+      if (img.closest('#rusty-squirrel-media-dock')) return false;
+      const rect = img.getBoundingClientRect();
+      const src = img.currentSrc || img.src || '';
+      if (rect.width < 180 || rect.height < 220) return false;
+      if (rect.right <= 0 || rect.left >= window.innerWidth || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        return false;
+      }
+      if (!src.startsWith('https://') || src.startsWith('blob:')) return false;
+      const style = window.getComputedStyle(img);
+      if (style.visibility === 'hidden' || Number(style.opacity || '1') < 0.25) return false;
+      return true;
+    });
+    if (imgs.length === 0) return null;
+    return imgs.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const da = Math.hypot(ra.left + ra.width / 2 - vpCx, ra.top + ra.height / 2 - vpCy);
+      const db = Math.hypot(rb.left + rb.width / 2 - vpCx, rb.top + rb.height / 2 - vpCy);
+      const sa = ra.width * ra.height - da * 220 + (a.naturalWidth * a.naturalHeight) * 0.05;
+      const sb = rb.width * rb.height - db * 220 + (b.naturalWidth * b.naturalHeight) * 0.05;
+      return sb - sa;
+    })[0];
+  }
+
+  function findVisibleStoryVideo() {
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 900) / 2;
+    const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
+      if (v.closest('#rusty-squirrel-media-dock')) return false;
+      const rect = v.getBoundingClientRect();
+      if (rect.width < 150 || rect.height < 180) return false;
+      if (rect.right <= 0 || rect.left >= window.innerWidth || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        return false;
+      }
+      return true;
+    });
+    if (videos.length === 0) return null;
+    return videos.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const da = Math.hypot(ra.left + ra.width / 2 - vpCx, ra.top + ra.height / 2 - vpCy);
+      const db = Math.hypot(rb.left + rb.width / 2 - vpCx, rb.top + rb.height / 2 - vpCy);
+      const sa = ra.width * ra.height - da * 220 + (!a.paused ? 50000 : 0);
+      const sb = rb.width * rb.height - db * 220 + (!b.paused ? 50000 : 0);
+      return sb - sa;
+    })[0];
+  }
+
+  function detectHighlightOwnerFromDom(fallback = 'instagram_user') {
+    const links = Array.from(document.querySelectorAll('a[href^="/"]'));
+    const reserved = new Set(['stories', 'explore', 'reels', 'reel', 'direct', 'p', 'accounts', 'notifications', 'create']);
+    const vpCx = (window.innerWidth || 1280) / 2;
+    let best = '';
+    let bestDist = Infinity;
+    for (const a of links) {
+      if (a.closest('#rusty-squirrel-media-dock')) continue;
+      const r = a.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10 || r.top < 0 || r.top > window.innerHeight * 0.35) continue;
+      const href = a.getAttribute('href') || '';
+      const m = href.match(/^\\/([A-Za-z0-9._]{2,32})\\/?$/);
+      if (!m?.[1] || reserved.has(m[1].toLowerCase())) continue;
+      const dist = Math.abs(r.left + r.width / 2 - vpCx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = m[1];
+      }
+    }
+    return best || fallback;
   }
 
   function captureVisibleStoryDomFallback(category, fallbackUsername, activeId, highlightTitle) {
+    const visibleVideo = findVisibleStoryVideo();
+    const vidSrc = visibleVideo?.currentSrc || visibleVideo?.src || '';
+    if (visibleVideo && vidSrc.startsWith('https://') && !vidSrc.startsWith('blob:')) {
+      addDiagLog(category.toUpperCase(), \`DOM fallback matched direct <video> src (\${visibleVideo.videoWidth || 0}x\${visibleVideo.videoHeight || 0})\`);
+      return [
+        {
+          id: \`\${category}_dom_vid_\${Date.now()}\`,
+          pk: activeId || '',
+          parentMediaId: activeId || '',
+          shortcode: activeId || \`\${category}_\${Date.now().toString().slice(-6)}\`,
+          slideIndex: 0,
+          username: fallbackUsername || detectHighlightOwnerFromDom(detectActiveUsername()),
+          category,
+          highlightName: highlightTitle || undefined,
+          format: 'video',
+          url: vidSrc,
+          thumbnailUrl: visibleVideo.poster || vidSrc,
+          width: visibleVideo.videoWidth || 1080,
+          height: visibleVideo.videoHeight || 1920,
+          takenAt: new Date().toISOString().slice(0, 10),
+        },
+      ];
+    }
+
     const visibleImg = findVisibleStoryImage();
-    if (!visibleImg) return [];
+    if (!visibleImg) {
+      addDiagLog(
+        category.toUpperCase(),
+        \`DOM fallback found 0 usable media (video=\${visibleVideo ? (vidSrc.startsWith('blob:') ? 'blob-only' : 'empty-src') : 'none'}, img=none)\`
+      );
+      return [];
+    }
+    addDiagLog(category.toUpperCase(), \`DOM fallback matched centered <img> (\${visibleImg.naturalWidth || 0}x\${visibleImg.naturalHeight || 0})\`);
     return [
       {
         id: \`\${category}_dom_\${Date.now()}\`,
@@ -3514,7 +3604,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         parentMediaId: activeId || '',
         shortcode: activeId || \`\${category}_\${Date.now().toString().slice(-6)}\`,
         slideIndex: 0,
-        username: fallbackUsername || detectActiveUsername(),
+        username: fallbackUsername || detectHighlightOwnerFromDom(detectActiveUsername()),
         category,
         highlightName: highlightTitle || undefined,
         format: 'photo',
@@ -3527,8 +3617,137 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ];
   }
 
-  async function fetchHighlightById(highlightId) {
+  function extractHighlightReelPayloadItems(payload, highlightId, fallbackUsername) {
+    if (!payload || typeof payload !== 'object') return [];
+    const dataObj = payload.data && typeof payload.data === 'object' ? payload.data : payload;
     const reelKey = \`highlight:\${highlightId}\`;
+
+    let reel = null;
+    if (dataObj.reels && typeof dataObj.reels === 'object') {
+      reel =
+        dataObj.reels[reelKey] ||
+        dataObj.reels[highlightId] ||
+        Object.values(dataObj.reels).find((v) => v && typeof v === 'object') ||
+        null;
+    }
+    if (!reel && Array.isArray(dataObj.reels_media) && dataObj.reels_media.length > 0) {
+      reel =
+        dataObj.reels_media.find((r) => String(r?.id || '') === reelKey || String(r?.id || '') === String(highlightId)) ||
+        dataObj.reels_media[0];
+    }
+    if (!reel && dataObj.xdt_api__v1__feed__reels_media__connection?.edges) {
+      const edges = dataObj.xdt_api__v1__feed__reels_media__connection.edges;
+      reel =
+        edges.find((e) => String(e?.node?.id || '') === reelKey || String(e?.node?.id || '') === String(highlightId))?.node ||
+        edges[0]?.node ||
+        null;
+    }
+    if (!reel || !Array.isArray(reel.items) || reel.items.length === 0) return [];
+
+    const title = String(reel.title || '').trim() || \`Highlight_\${highlightId}\`;
+    const reelOwner = reel.user?.username || reel.owner?.username || fallbackUsername || 'instagram_user';
+
+    // Try standard REST normalizer first
+    const restNormalized = reel.items.flatMap((entry) =>
+      normalizeIgMediaPayload(entry, 'highlight', title, reelOwner)
+    );
+    if (restNormalized.length > 0) return restNormalized;
+
+    // GraphQL item schema fallback (display_resources / display_url / video_resources)
+    const out = [];
+    for (let idx = 0; idx < reel.items.length; idx++) {
+      const entry = reel.items[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const pk = String(entry.pk || entry.id || \`\${highlightId}_\${idx + 1}\`).split('_')[0];
+      const shortcode = String(entry.code || entry.shortcode || pk);
+      const user = entry.user?.username || entry.owner?.username || reelOwner;
+      const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
+      const takenAt = ts > 1000000000 ? new Date(ts * 1000).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+
+      const bestVid = Array.isArray(entry.video_resources)
+        ? [...entry.video_resources]
+            .filter((v) => typeof v?.src === 'string' && v.src.startsWith('https://'))
+            .sort((a, b) => (b.config_width || 0) * (b.config_height || 0) - (a.config_width || 0) * (a.config_height || 0))[0]
+        : null;
+      const bestImg = Array.isArray(entry.display_resources)
+        ? [...entry.display_resources]
+            .filter((c) => typeof c?.src === 'string' && c.src.startsWith('https://'))
+            .sort((a, b) => (b.config_width || 0) * (b.config_height || 0) - (a.config_width || 0) * (a.config_height || 0))[0]
+        : null;
+
+      const photoUrl = bestImg?.src || entry.display_url || '';
+      const videoUrl = bestVid?.src || entry.video_url || '';
+      const isVid = Boolean(videoUrl || entry.is_video === true);
+      const url = isVid && videoUrl ? videoUrl : photoUrl;
+      if (!url) continue;
+
+      out.push({
+        id: \`\${pk}_hl_\${idx}\`,
+        pk,
+        parentMediaId: pk,
+        shortcode,
+        slideIndex: idx,
+        username: user,
+        category: 'highlight',
+        highlightName: title,
+        format: isVid && videoUrl ? 'video' : 'photo',
+        url,
+        thumbnailUrl: photoUrl || url,
+        width: isVid && videoUrl ? (bestVid?.config_width || 1080) : (bestImg?.config_width || 1080),
+        height: isVid && videoUrl ? (bestVid?.config_height || 1920) : (bestImg?.config_height || 1920),
+        takenAt,
+      });
+    }
+    return out;
+  }
+
+  function scanInlineScriptsForHighlight(highlightId, fallbackUsername) {
+    const reelKey = \`highlight:\${highlightId}\`;
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    for (const sc of scripts) {
+      const txt = sc.textContent || '';
+      if (!txt || (!txt.includes(reelKey) && !txt.includes(String(highlightId)))) continue;
+      try {
+        const parsed = JSON.parse(txt);
+        const stack = [parsed];
+        let visited = 0;
+        while (stack.length > 0 && visited < 4000) {
+          const cur = stack.pop();
+          visited++;
+          if (!cur || typeof cur !== 'object') continue;
+          if (Array.isArray(cur)) {
+            for (let i = cur.length - 1; i >= 0; i--) {
+              if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+            }
+            continue;
+          }
+          if (
+            cur.reels ||
+            cur.reels_media ||
+            cur.xdt_api__v1__feed__reels_media__connection ||
+            (Array.isArray(cur.items) && (String(cur.id || '').includes(String(highlightId)) || String(cur.id || '') === reelKey))
+          ) {
+            const candidate = Array.isArray(cur.items) ? { reels_media: [cur] } : cur;
+            const extracted = extractHighlightReelPayloadItems(candidate, highlightId, fallbackUsername);
+            if (extracted.length > 0) return extracted;
+          }
+          for (const v of Object.values(cur)) {
+            if (v && typeof v === 'object') stack.push(v);
+          }
+        }
+      } catch {
+        // Ignore malformed inline script
+      }
+    }
+    return [];
+  }
+
+  async function fetchHighlightById(highlightId, activeMediaId = null) {
+    const reelKey = \`highlight:\${highlightId}\`;
+    const domOwner = detectHighlightOwnerFromDom(detectActiveUsername());
+    addDiagLog('HIGHLIGHT', \`Resolving highlight:\${highlightId} (mediaId=\${activeMediaId || 'none'}, owner=\${domOwner})\`);
+
+    // Tier 1: Primary REST /api/v1/feed/reels_media/
     try {
       const res = await fetch(
         \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(reelKey)}\`,
@@ -3537,27 +3756,76 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           headers: igHeaders(),
         }
       );
-      if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('json')) {
         const data = await res.json();
-        const reel = data?.reels?.[reelKey] || data?.reels_media?.[0];
-        const title = reel?.title || \`Highlight_\${highlightId}\`;
-        const items = reel?.items || [];
-        const normalized = items.flatMap((entry) =>
-          normalizeIgMediaPayload(entry, 'highlight', title, reel?.user?.username)
-        );
-        if (normalized.length > 0) {
-          return normalized;
-        }
+        const normalized = extractHighlightReelPayloadItems(data, highlightId, domOwner);
+        addDiagLog('HIGHLIGHT', \`Tier1 REST reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
+        if (normalized.length > 0) return normalized;
+      } else {
+        addDiagLog('HIGHLIGHT', \`Tier1 REST reels_media -> HTTP \${res.status} (ct=\${ct.slice(0, 32) || 'none'})\`);
       }
-    } catch {
-      // Lanjut ke cadangan DOM Highlight
+    } catch (err) {
+      addDiagLog('HIGHLIGHT', \`Tier1 REST error: \${err?.message || 'network'}\`);
     }
 
-    // Cadangan DOM foto: bila endpoint Highlight sementara dibatasi, tangkap slide foto HD yang sedang tampil
+    // Tier 2: GraphQL /graphql/query/ highlight_reel_ids
+    try {
+      const gqlVars = JSON.stringify({
+        reel_ids: [],
+        tag_names: [],
+        location_ids: [],
+        highlight_reel_ids: [String(highlightId)],
+        precomposed_overlay: false,
+        show_story_viewer_list: false,
+      });
+      const gqlUrl = \`https://www.instagram.com/graphql/query/?query_hash=de8017ee0a7c9c45ec4260735c814e57&variables=\${encodeURIComponent(gqlVars)}\`;
+      const res = await fetch(gqlUrl, {
+        credentials: 'include',
+        headers: igHeaders(),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('json')) {
+        const data = await res.json();
+        const normalized = extractHighlightReelPayloadItems(data, highlightId, domOwner);
+        addDiagLog('HIGHLIGHT', \`Tier2 GraphQL reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
+        if (normalized.length > 0) return normalized;
+      } else {
+        addDiagLog('HIGHLIGHT', \`Tier2 GraphQL reels_media -> HTTP \${res.status} (ct=\${ct.slice(0, 32) || 'none'})\`);
+      }
+    } catch (err) {
+      addDiagLog('HIGHLIGHT', \`Tier2 GraphQL error: \${err?.message || 'network'}\`);
+    }
+
+    // Tier 3: Direct /api/v1/media/<activeMediaId>/info/ when slide mediaId is present in URL
+    if (activeMediaId) {
+      try {
+        const directItems = await fetchMediaInfoById(activeMediaId, 'highlight', domOwner);
+        addDiagLog('HIGHLIGHT', \`Tier3 media/\${activeMediaId}/info -> items=\${directItems.length}\`);
+        if (directItems.length > 0) {
+          return directItems.map((it) => ({
+            ...it,
+            category: 'highlight',
+            highlightName: it.highlightName || \`Highlight_\${highlightId}\`,
+          }));
+        }
+      } catch (err) {
+        addDiagLog('HIGHLIGHT', \`Tier3 media info error: \${err?.message || 'network'}\`);
+      }
+    }
+
+    // Tier 4: Inline SSR/Relay JSON scripts already embedded in page
+    const inlineItems = scanInlineScriptsForHighlight(highlightId, domOwner);
+    if (inlineItems.length > 0) {
+      addDiagLog('HIGHLIGHT', \`Tier4 inline SSR JSON -> items=\${inlineItems.length}\`);
+      return inlineItems;
+    }
+
+    // Tier 5: Centered DOM fallback (direct non-blob <video> or centered <img>)
     return captureVisibleStoryDomFallback(
       'highlight',
-      detectActiveUsername(),
-      highlightId,
+      domOwner,
+      activeMediaId || highlightId,
       \`Highlight_\${highlightId}\`
     );
   }
@@ -3575,9 +3843,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   function parseStoryUrl(href) {
-    const hlMatch = href.match(/\\/stories\\/highlights\\/(\\d+)/);
+    const hlMatch = href.match(/\\/stories\\/highlights\\/(\\d+)(?:\\/(\\d+))?/);
     if (hlMatch?.[1]) {
-      return { kind: 'highlight', highlightId: hlMatch[1] };
+      return { kind: 'highlight', highlightId: hlMatch[1], mediaId: hlMatch[2] || null };
     }
     const storyMatch = href.match(/\\/stories\\/(?!highlights\\/)([^/?#]+)(?:\\/(\\d+))?/);
     if (storyMatch?.[1]) {
@@ -5191,7 +5459,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // 2. Highlight atau Story (baik URL dengan <media_id> maupun tanpa <media_id>)
     const storyTarget = parseStoryUrl(href);
     if (storyTarget?.kind === 'highlight') {
-      const items = await fetchHighlightById(storyTarget.highlightId);
+      const items = await fetchHighlightById(storyTarget.highlightId, storyTarget.mediaId);
       if (items.length > 0) return { username: items[0].username || username, items };
     }
     if (storyTarget?.kind === 'story') {
@@ -6436,6 +6704,148 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       };
       return { wrap, update };
+    };
+
+    const createCompactDockLogPanel = () => {
+      const statusRow = document.createElement('div');
+      statusRow.style.cssText =
+        'width:100%;display:none;align-items:center;justify-content:space-between;gap:6px;padding:3px 4px 0;border-top:1px solid rgba(255,255,255,0.08);box-sizing:border-box;';
+
+      const statusText = document.createElement('div');
+      statusText.style.cssText =
+        'flex:1;min-width:0;font-size:11px;color:#cbd5e1;line-height:1.35;word-break:break-word;';
+
+      const logActions = document.createElement('div');
+      logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+
+      const toggleLogBtn = document.createElement('button');
+      toggleLogBtn.type = 'button';
+      toggleLogBtn.style.cssText =
+        'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.textContent = '×';
+      dismissBtn.title = t('clearLog');
+      dismissBtn.setAttribute('aria-label', t('clearLog'));
+      dismissBtn.style.cssText =
+        'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+
+      logActions.appendChild(toggleLogBtn);
+      logActions.appendChild(dismissBtn);
+      statusRow.appendChild(statusText);
+      statusRow.appendChild(logActions);
+
+      const logDrawerWrap = document.createElement('div');
+      logDrawerWrap.style.cssText =
+        'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+
+      const logHeaderRow = document.createElement('div');
+      logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+
+      const logHeaderTitle = document.createElement('span');
+      logHeaderTitle.textContent = t('diagLogTitle');
+      logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
+
+      const logHeaderBtns = document.createElement('div');
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+
+      const copyLogBtn = document.createElement('button');
+      copyLogBtn.type = 'button';
+      copyLogBtn.textContent = t('copyLog');
+      copyLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+
+      const clearLogBtn = document.createElement('button');
+      clearLogBtn.type = 'button';
+      clearLogBtn.textContent = t('clearLog');
+      clearLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+
+      const logBox = document.createElement('pre');
+      logBox.style.cssText =
+        'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+
+      logHeaderBtns.appendChild(copyLogBtn);
+      logHeaderBtns.appendChild(clearLogBtn);
+      logHeaderRow.appendChild(logHeaderTitle);
+      logHeaderRow.appendChild(logHeaderBtns);
+      logDrawerWrap.appendChild(logHeaderRow);
+      logDrawerWrap.appendChild(logBox);
+
+      let logVisible = false;
+      let currentMsg = '';
+      let currentTone = 'ok';
+
+      const renderLogs = (lines) => {
+        const count = lines.length;
+        toggleLogBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        toggleLogBtn.textContent = logVisible ? t('logHideShort') : t('logShort', { count });
+        const hasErr = lines.some((l) => /\\[(ERR|FAIL)\\]/.test(l));
+        toggleLogBtn.style.borderColor = hasErr ? 'rgba(251,113,133,0.48)' : 'rgba(255,255,255,0.16)';
+        toggleLogBtn.style.color = hasErr ? '#fda4af' : '#cbd5e1';
+        logBox.textContent = lines.join('\\n');
+        logDrawerWrap.style.display = logVisible && count > 0 ? 'flex' : 'none';
+        statusRow.style.display = currentMsg || count > 0 ? 'flex' : 'none';
+        if (logVisible) logBox.scrollTop = logBox.scrollHeight;
+      };
+      onDiagLogUpdate = renderLogs;
+
+      const setStatus = (msg, tone = 'ok') => {
+        currentMsg = String(msg || '');
+        currentTone = tone;
+        statusText.textContent = currentMsg;
+        statusText.style.color =
+          currentTone === 'error' ? '#fda4af' : currentTone === 'warn' ? '#fcd34d' : '#cbd5e1';
+        renderLogs(diagLogs);
+      };
+
+      toggleLogBtn.addEventListener('click', () => {
+        logVisible = !logVisible;
+        renderLogs(diagLogs);
+      });
+
+      copyLogBtn.addEventListener('click', async () => {
+        const payload = diagLogs.join('\\n');
+        if (!payload) return;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(payload);
+          copied = true;
+        } catch {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = payload;
+            ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            ta.remove();
+          } catch {
+            copied = false;
+          }
+        }
+        if (copied) {
+          copyLogBtn.textContent = t('copiedLog');
+          setTimeout(() => {
+            copyLogBtn.textContent = t('copyLog');
+          }, 1800);
+        }
+      });
+
+      const clearAll = () => {
+        logVisible = false;
+        currentMsg = '';
+        statusText.textContent = '';
+        clearDiagLogs();
+        renderLogs(diagLogs);
+      };
+
+      clearLogBtn.addEventListener('click', clearAll);
+      dismissBtn.addEventListener('click', clearAll);
+
+      if (diagLogs.length > 0) renderLogs(diagLogs);
+      return { statusRow, logDrawerWrap, setStatus };
     };
 
     if (mode === 'saved') {
@@ -8637,27 +9047,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const storyProgress = createCompactFileProgress(['story', 'highlight']);
       onLiveFileProgress = storyProgress.update;
 
-      const storyStatusNote = document.createElement('div');
-      storyStatusNote.style.cssText =
-        'width:100%;display:none;font-size:11px;color:#cbd5e1;line-height:1.35;padding:2px 4px 0;';
-      let storyStatusTimer = null;
-      const setStoryNote = (msg, autoHideMs = 3200) => {
-        if (storyStatusTimer) clearTimeout(storyStatusTimer);
-        if (!msg) {
-          storyStatusNote.style.display = 'none';
-          storyStatusNote.textContent = '';
-          return;
-        }
-        storyStatusNote.style.display = 'block';
-        storyStatusNote.textContent = msg;
-        if (autoHideMs > 0) {
-          storyStatusTimer = setTimeout(() => {
-            storyStatusNote.style.display = 'none';
-          }, autoHideMs);
-        }
-      };
-
-      const storyFolderBtn = createDirectFolderDockBtn((msg) => setStoryNote(msg, 3600));
+      const storyLogPanel = createCompactDockLogPanel();
+      const setStoryNote = (msg, tone = 'ok') => storyLogPanel.setStatus(msg, tone);
+      const storyFolderBtn = createDirectFolderDockBtn((msg) => setStoryNote(msg, 'ok'));
 
       const triggerStoryDownload = async (button, downloadAll) => {
         const span = button.querySelector('span');
@@ -8667,28 +9059,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         allBtn.disabled = true;
         setAcornBusy(true);
         try {
+          const target = parseStoryUrl(window.location.href);
+          const tag = target?.kind === 'highlight' ? 'HIGHLIGHT' : 'STORY';
+          const actionName = downloadAll ? 'Hoard' : 'Stash';
+          addDiagLog(
+            tag,
+            \`\${actionName} start · mode=\${activeConfig.downloadMode || 'browser'} · url=\${window.location.pathname}\`
+          );
+
           let directTarget = null;
           if (activeConfig.downloadMode === 'direct_folder') {
             const pick = await acquireDirectTarget(false);
-            if (pick.aborted) {
+            if (!pick.ok) {
+              const reason = describeDirectFolderFailure(pick);
+              addDiagLog('FS', \`Direct Folder blocked: \${pick.error || 'not_ready'}\`);
+              setStoryNote(reason, 'warn');
               if (span) span.textContent = t(originalKey);
               return;
             }
-            if (pick.ok) directTarget = pick;
+            directTarget = pick;
           }
 
-          const target = parseStoryUrl(window.location.href);
           let items = [];
           if (target?.kind === 'highlight') {
-            items = await fetchHighlightById(target.highlightId);
+            items = await fetchHighlightById(target.highlightId, target.mediaId);
           } else if (target?.kind === 'story') {
+            addDiagLog('STORY', \`Resolving stories for @\${target.username} (mediaId=\${target.mediaId || 'none'})\`);
             items = await fetchStoriesByUsername(target.username, target.mediaId);
+            addDiagLog('STORY', \`Fetched \${items.length} story slide(s)\`);
+          } else {
+            addDiagLog('ERR', \`Unrecognized Story/Highlight URL: \${window.location.pathname}\`);
           }
+
           const toDownload = downloadAll
             ? items
             : pickCurrentStorySlide(items, target?.mediaId || null);
 
           if (toDownload.length > 0) {
+            const first = toDownload[0];
+            addDiagLog(
+              tag,
+              \`Selected \${toDownload.length}/\${items.length} slide(s) · first=\${first.format} @\${first.username} pk=\${first.pk || first.shortcode || 'n/a'}\`
+            );
             const src = target?.kind === 'highlight' ? 'highlight' : 'story';
             if (directTarget) {
               const wr = await writeDirectTargetItems(directTarget, toDownload, src, null, {
@@ -8696,31 +9108,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 batchTotalFiles: toDownload.length,
               });
               const okCount = wr?.succeededCount || 0;
-              if (span) span.textContent = okCount > 0 ? t('savedCount', { count: okCount }) : t('loadFailed');
               if (okCount > 0) {
-                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }));
+                addDiagLog(tag, \`Direct write OK (\${okCount}/\${toDownload.length}) -> "\${directTarget.folderName}"\`);
+                if (span) span.textContent = t('savedCount', { count: okCount });
+                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+              } else {
+                const errMsg = wr?.openedSettings
+                  ? describeDirectFolderFailure(wr)
+                  : wr?.results?.[0]?.error || wr?.error || 'direct_write_failed';
+                addDiagLog('ERR', \`\${tag} direct write failed: \${errMsg}\`);
+                if (span) span.textContent = t('loadFailed');
+                setStoryNote(wr?.openedSettings ? errMsg : t('errorOccurred', { error: errMsg }), 'error');
               }
             } else {
               const effectiveMode = activeConfig.downloadMode || 'browser';
               const res = await sendBatchDownloadAndVerify(toDownload, {
-                verifyCompletion: false,
+                verifyCompletion: !downloadAll,
                 trackProgress: true,
                 source: src,
                 downloadMode: effectiveMode,
                 forceZip: effectiveMode === 'zip_bundle' && toDownload.length > 1,
               });
               const okCount = res?.ok ? res.succeededCount || toDownload.length : 0;
-              if (span) span.textContent = okCount > 0 ? t('savedCount', { count: okCount }) : t('loadFailed');
               if (okCount > 0) {
-                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }));
+                addDiagLog(tag, \`Download OK (\${okCount}/\${toDownload.length}) mode=\${effectiveMode}\`);
+                if (span) span.textContent = t('savedCount', { count: okCount });
+                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+              } else {
+                const errMsg = res?.results?.[0]?.error || res?.error || 'download_failed';
+                addDiagLog('ERR', \`\${tag} download failed: \${errMsg}\`);
+                if (span) span.textContent = t('loadFailed');
+                setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
               }
             }
-          } else if (span) {
-            span.textContent = t('notFound');
+          } else {
+            addDiagLog('ERR', \`\${tag} 0 media slides resolved for \${window.location.pathname}\`);
+            if (span) span.textContent = t('notFound');
+            setStoryNote(t('notFound'), 'error');
           }
-        } catch {
+        } catch (err) {
+          const errMsg = err?.message || String(err || 'unknown');
+          addDiagLog('ERR', \`Story/Highlight exception: \${errMsg}\`);
           if (span) span.textContent = t('loadFailed');
+          setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
         } finally {
+          persistDiagLogs(true);
           storyProgress.update(null);
           setAcornBusy(false);
           singleBtn.disabled = false;
@@ -8737,33 +9169,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       actionCluster.appendChild(allBtn);
       if (storyFolderBtn) optionsDrawer.appendChild(storyFolderBtn);
       expandedWrap.appendChild(storyProgress.wrap);
-      expandedWrap.appendChild(storyStatusNote);
+      expandedWrap.appendChild(storyLogPanel.statusRow);
+      expandedWrap.appendChild(storyLogPanel.logDrawerWrap);
     } else {
       const reelBtn = makeDockBtn(t('downloadReelHd'), true, t('reelStashTitle'));
       const reelProgress = createCompactFileProgress(['reel']);
       onLiveFileProgress = reelProgress.update;
 
-      const reelStatusNote = document.createElement('div');
-      reelStatusNote.style.cssText =
-        'width:100%;display:none;font-size:11px;color:#cbd5e1;line-height:1.35;padding:2px 4px 0;';
-      let reelStatusTimer = null;
-      const setReelNote = (msg, autoHideMs = 3200) => {
-        if (reelStatusTimer) clearTimeout(reelStatusTimer);
-        if (!msg) {
-          reelStatusNote.style.display = 'none';
-          reelStatusNote.textContent = '';
-          return;
-        }
-        reelStatusNote.style.display = 'block';
-        reelStatusNote.textContent = msg;
-        if (autoHideMs > 0) {
-          reelStatusTimer = setTimeout(() => {
-            reelStatusNote.style.display = 'none';
-          }, autoHideMs);
-        }
-      };
-
-      const reelFolderBtn = createDirectFolderDockBtn((msg) => setReelNote(msg, 3600));
+      const reelLogPanel = createCompactDockLogPanel();
+      const setReelNote = (msg, tone = 'ok') => reelLogPanel.setStatus(msg, tone);
+      const reelFolderBtn = createDirectFolderDockBtn((msg) => setReelNote(msg, 'ok'));
 
       reelBtn.addEventListener('click', async () => {
         const span = reelBtn.querySelector('span');
@@ -8771,42 +9186,71 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         reelBtn.disabled = true;
         setAcornBusy(true);
         try {
+          addDiagLog('REEL', \`Stash start · mode=\${activeConfig.downloadMode || 'browser'} · url=\${window.location.pathname}\`);
           let directTarget = null;
           if (activeConfig.downloadMode === 'direct_folder') {
             const pick = await acquireDirectTarget(false);
-            if (pick.aborted) {
+            if (!pick.ok) {
+              const reason = describeDirectFolderFailure(pick);
+              addDiagLog('FS', \`Direct Folder blocked: \${pick.error || 'not_ready'}\`);
+              setReelNote(reason, 'warn');
               if (span) span.textContent = t('downloadReelHd');
               return;
             }
-            if (pick.ok) directTarget = pick;
+            directTarget = pick;
           }
 
           const items = await fetchActiveReelItems();
+          addDiagLog('REEL', \`Resolved \${items.length} reel item(s)\`);
           if (items.length > 0) {
             if (directTarget) {
               const wr = await writeDirectTargetItems(directTarget, items, 'reel', null, {
                 fileOffset: 0,
                 batchTotalFiles: items.length,
               });
-              if (span) span.textContent = wr.succeededCount > 0 ? t('saved') : t('loadFailed');
-              if (wr.succeededCount > 0) setReelNote(t('reelStashDone'));
+              if (wr?.succeededCount > 0) {
+                addDiagLog('REEL', \`Direct write OK -> "\${directTarget.folderName}"\`);
+                if (span) span.textContent = t('saved');
+                setReelNote(t('reelStashDone'), 'ok');
+              } else {
+                const errMsg = wr?.openedSettings
+                  ? describeDirectFolderFailure(wr)
+                  : wr?.results?.[0]?.error || wr?.error || 'direct_write_failed';
+                addDiagLog('ERR', \`REEL direct write failed: \${errMsg}\`);
+                if (span) span.textContent = t('loadFailed');
+                setReelNote(wr?.openedSettings ? errMsg : t('errorOccurred', { error: errMsg }), 'error');
+              }
             } else {
               const effectiveMode = activeConfig.downloadMode || 'browser';
               const res = await sendBatchDownloadAndVerify(items, {
-                verifyCompletion: false,
+                verifyCompletion: true,
                 trackProgress: true,
                 source: 'reel',
                 downloadMode: effectiveMode,
               });
-              if (span) span.textContent = res?.ok ? t('saved') : t('loadFailed');
-              if (res?.ok) setReelNote(t('reelStashDone'));
+              if (res?.ok) {
+                addDiagLog('REEL', \`Download OK mode=\${effectiveMode}\`);
+                if (span) span.textContent = t('saved');
+                setReelNote(t('reelStashDone'), 'ok');
+              } else {
+                const errMsg = res?.results?.[0]?.error || res?.error || 'download_failed';
+                addDiagLog('ERR', \`REEL download failed: \${errMsg}\`);
+                if (span) span.textContent = t('loadFailed');
+                setReelNote(t('errorOccurred', { error: errMsg }), 'error');
+              }
             }
-          } else if (span) {
-            span.textContent = t('loadFailed');
+          } else {
+            addDiagLog('ERR', \`REEL 0 media items resolved for \${window.location.pathname}\`);
+            if (span) span.textContent = t('loadFailed');
+            setReelNote(t('notFound'), 'error');
           }
-        } catch {
+        } catch (err) {
+          const errMsg = err?.message || String(err || 'unknown');
+          addDiagLog('ERR', \`REEL exception: \${errMsg}\`);
           if (span) span.textContent = t('loadFailed');
+          setReelNote(t('errorOccurred', { error: errMsg }), 'error');
         } finally {
+          persistDiagLogs(true);
           reelProgress.update(null);
           setAcornBusy(false);
           reelBtn.disabled = false;
@@ -8818,7 +9262,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       actionCluster.appendChild(reelBtn);
       if (reelFolderBtn) optionsDrawer.appendChild(reelFolderBtn);
       expandedWrap.appendChild(reelProgress.wrap);
-      expandedWrap.appendChild(reelStatusNote);
+      expandedWrap.appendChild(reelLogPanel.statusRow);
+      expandedWrap.appendChild(reelLogPanel.logDrawerWrap);
     }
 
     applyDockPosition(dock, mode);
