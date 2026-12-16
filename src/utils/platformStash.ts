@@ -700,13 +700,91 @@ export interface ActiveFacebookStoryContext {
   visibleAssetUrl?: string;
 }
 
+export interface FacebookProgressBarSample {
+  ariaNow?: number | null;
+  ariaMax?: number | null;
+  /** Visible intersection fill ratio 0..1 (handles width%, scaleX, and translateX(-100%..0%)) */
+  fillRatio: number;
+  /** True when the track is visibly bright/completed even without an animated inner bar */
+  isFilledStyle?: boolean;
+}
+
+/**
+ * Mirrors fb_content.js::resolveFacebookProgressBarIndex.
+ * Determines the 0-based active slide index from a left-to-right ordered list of Facebook Story
+ * progress bar tracks (handling aria-valuenow, width%, scaleX, translateX, and bright/dim styles).
+ */
+export function resolveFacebookProgressBarIndex(
+  bars: FacebookProgressBarSample[]
+): { activeIndex: number; totalSlides: number } {
+  if (!Array.isArray(bars) || bars.length === 0) {
+    return { activeIndex: -1, totalSlides: 0 };
+  }
+
+  // 1. Check explicit aria-valuenow if present on any bar
+  const hasAria = bars.some((b) => typeof b.ariaNow === 'number' && Number.isFinite(b.ariaNow));
+  if (hasAria) {
+    let lastPositive = -1;
+    for (let i = 0; i < bars.length; i++) {
+      const val = Number(bars[i].ariaNow);
+      const max = Number(bars[i].ariaMax) || 100;
+      if (Number.isFinite(val) && val > 0 && val < max * 0.995) {
+        return { activeIndex: i, totalSlides: bars.length };
+      }
+      if (Number.isFinite(val) && val > 0) {
+        lastPositive = i;
+      }
+    }
+    if (lastPositive >= 0) {
+      const nextIdx = lastPositive + 1 < bars.length ? lastPositive + 1 : lastPositive;
+      return { activeIndex: nextIdx, totalSlides: bars.length };
+    }
+  }
+
+  // 2. Geometry-based visible fill ratio (0..1): partial bar is definitely active
+  let lastFull = -1;
+  for (let i = 0; i < bars.length; i++) {
+    const r = Number.isFinite(bars[i].fillRatio) ? Math.max(0, Math.min(1, bars[i].fillRatio)) : 0;
+    if (r > 0.015 && r < 0.97) {
+      return { activeIndex: i, totalSlides: bars.length };
+    }
+    if (r >= 0.97) {
+      lastFull = i;
+    }
+  }
+  if (lastFull >= 0) {
+    // If all bars appear full (e.g. static non-clipped tracks), fall through to style check unless not all are full
+    if (lastFull < bars.length - 1) {
+      return { activeIndex: lastFull + 1, totalSlides: bars.length };
+    }
+    // Check if there's an unfilled bar after any bar or if all bars are 100% (paused at end of last slide)
+    const anyEmpty = bars.some((b) => (Number.isFinite(b.fillRatio) ? b.fillRatio : 0) <= 0.015);
+    if (!anyEmpty && bars.length > 1) {
+      // Fall through to style brightness check if available, else last slide
+      const lastBright = bars.reduce((acc, b, idx) => (b.isFilledStyle ? idx : acc), -1);
+      if (lastBright >= 0) return { activeIndex: lastBright, totalSlides: bars.length };
+      return { activeIndex: bars.length - 1, totalSlides: bars.length };
+    }
+    return { activeIndex: lastFull, totalSlides: bars.length };
+  }
+
+  // 3. Fallback: bright/completed style check (e.g. completed slides use full white background)
+  const lastBright = bars.reduce((acc, b, idx) => (b.isFilledStyle ? idx : acc), -1);
+  if (lastBright >= 0) {
+    return { activeIndex: lastBright, totalSlides: bars.length };
+  }
+
+  return { activeIndex: 0, totalSlides: bars.length };
+}
+
 /**
  * Strictly resolves the active Facebook Story slide from indexed records using:
  * 1. Exact React Fiber IDs (from the live centered <video>/<img> element)
- * 2. Exact URL Story token / base64-decoded IDs
- * 3. Ordered (bucketId, slideIndex) or (activeAuthor, slideIndex) match
+ * 2. Ordered (bucketId, slideIndex) or (activeAuthor, slideIndex) match
+ * 3. Exact URL Story token / base64-decoded IDs (ONLY when on slide 0 / unknown slide and no Fiber IDs,
+ *    because Facebook keeps Slide 1's URL unchanged when advancing to Slide 2, Slide 3, ...)
  * 4. Visible CDN asset token match (for photo upgrade)
- * Rejects stale records from a different person/bucket instead of silently returning the wrong Story.
+ * Rejects stale records from a different person/bucket/slide instead of silently returning the wrong Story.
  */
 export function pickActiveFacebookStorySlide(
   records: FacebookExtractedMediaRecord[],
@@ -730,6 +808,10 @@ export function pickActiveFacebookStorySlide(
     ? extractFacebookAssetFingerprint(ctx.visibleAssetUrl, '', ctx.preferredKind || 'photo')
     : '';
 
+  // Facebook Web does NOT update the URL story token when navigating Slide 1 -> Slide 2 -> Slide 3
+  // inside the same person's bucket. Therefore urlStoryId must NEVER override slideIndex > 0 or Fiber IDs.
+  const canTrustUrlStoryId = slideIdx <= 0 && fiberIdSet.size === 0;
+
   const normalizeRecAuthor = (a: string) => sanitizePlatformContactName(a || '', '').toLowerCase();
 
   let best: FacebookExtractedMediaRecord | null = null;
@@ -740,7 +822,7 @@ export function pickActiveFacebookStorySlide(
 
     const recIds = decodeFacebookStoryTokenIds(r.id);
     const matchesFiberId = recIds.some((id) => fiberIdSet.has(id));
-    const matchesUrlId = recIds.some((id) => urlIdSet.has(id));
+    const matchesUrlId = canTrustUrlStoryId && recIds.some((id) => urlIdSet.has(id));
     const recFp = r.url ? extractFacebookAssetFingerprint(r.url, r.id, r.kind) : '';
     const matchesVisibleAsset = Boolean(visibleFp && recFp && visibleFp === recFp);
 
@@ -764,22 +846,25 @@ export function pickActiveFacebookStorySlide(
     const slideConflicts =
       slideIdx >= 0 && typeof r.slideIndex === 'number' && r.slideIndex !== slideIdx;
 
-    // Strict anti-stale & wrong-person guard:
-    // Never accept a record that belongs to a different person or bucket unless an exact fiber/visible match overrides.
+    // Strict anti-stale & wrong-person/wrong-slide guard:
+    // Never accept a record that belongs to a different person, bucket, or slide unless an exact fiber/visible match overrides.
     if (!matchesFiberId && !matchesVisibleAsset) {
       if (bucketConflicts || authorConflicts) continue;
-      if (slideConflicts && !matchesUrlId) continue;
+      if (slideConflicts) continue;
     }
 
     let score = 0;
     if (matchesFiberId) score += 500_000;
     if (matchesVisibleAsset) score += 450_000;
-    if (matchesUrlId) score += 300_000;
-    if (bucketMatches && slideMatches) score += 220_000;
-    else if (authorMatches && slideMatches) score += 200_000;
-    else if (bucketMatches) score += 80_000;
-    else if (authorMatches) score += 60_000;
-    else if (slideMatches) score += 40_000;
+    if (bucketMatches && slideMatches) score += 320_000;
+    else if (authorMatches && slideMatches) score += 300_000;
+    if (matchesUrlId) score += 260_000;
+    if (!slideMatches) {
+      if (bucketMatches) score += 80_000;
+      else if (authorMatches) score += 60_000;
+    } else if (!bucketMatches && !authorMatches) {
+      score += 40_000;
+    }
 
     // Must have at least ONE positive identity signal when multiple slides/people exist
     if (score === 0 && (cleanAuthor || cleanBucket || slideIdx >= 0 || urlIdSet.size > 0 || fiberIdSet.size > 0)) {

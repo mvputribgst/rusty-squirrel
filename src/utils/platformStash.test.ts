@@ -17,6 +17,7 @@ import {
   pickActiveFacebookStorySlide,
   pickActiveWaStatusMediaCandidate,
   pickBestFacebookMediaRecord,
+  resolveFacebookProgressBarIndex,
   sanitizePlatformContactName,
 } from './platformStash';
 
@@ -708,4 +709,142 @@ test('generated WhatsApp Web and Facebook content scripts include consistent col
     assert.doesNotThrow(() => new vm.Script(script, { filename: name }));
   }
 });
+
+test('resolveFacebookProgressBarIndex accurately identifies active slide across 3 slides (aria, translateX/scaleX fillRatio, and style)', () => {
+  // Slide 2 of 3 actively playing (bar 0 = 100%, bar 1 = 35%, bar 2 = 0%)
+  assert.deepEqual(
+    resolveFacebookProgressBarIndex([
+      { fillRatio: 1.0, isFilledStyle: true },
+      { fillRatio: 0.35, isFilledStyle: false },
+      { fillRatio: 0.0, isFilledStyle: false },
+    ]),
+    { activeIndex: 1, totalSlides: 3 }
+  );
+
+  // Slide 2 of 3 right at start of slide 2 (bar 0 = 100%, bar 1 = 0%, bar 2 = 0%)
+  assert.deepEqual(
+    resolveFacebookProgressBarIndex([
+      { fillRatio: 1.0, isFilledStyle: true },
+      { fillRatio: 0.0, isFilledStyle: false },
+      { fillRatio: 0.0, isFilledStyle: false },
+    ]),
+    { activeIndex: 1, totalSlides: 3 }
+  );
+
+  // Slide 3 of 3 actively playing via aria-valuenow
+  assert.deepEqual(
+    resolveFacebookProgressBarIndex([
+      { ariaNow: 100, ariaMax: 100, fillRatio: 1 },
+      { ariaNow: 100, ariaMax: 100, fillRatio: 1 },
+      { ariaNow: 42, ariaMax: 100, fillRatio: 0.42 },
+    ]),
+    { activeIndex: 2, totalSlides: 3 }
+  );
+
+  // Static full-width bars differentiated only by bright/dim style (Slide 2 of 3)
+  assert.deepEqual(
+    resolveFacebookProgressBarIndex([
+      { fillRatio: 1, isFilledStyle: true },
+      { fillRatio: 1, isFilledStyle: true },
+      { fillRatio: 1, isFilledStyle: false },
+    ]),
+    { activeIndex: 1, totalSlides: 3 }
+  );
+});
+
+test('pickActiveFacebookStorySlide picks Slide 2 and Slide 3 even when Facebook URL stays frozen on Slide 1 token', () => {
+  const slide1Token = 'UzpfSVNDOjE0NTY2NjUwMDk1NDE3NDI=';
+  const records = [
+    {
+      id: slide1Token,
+      kind: 'video' as const,
+      url: 'https://video.fbcdn.net/v/t2/f2/m366/slide1_asset.mp4',
+      hdUrl: 'https://video.fbcdn.net/v/t2/f2/m366/slide1_asset.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Isabell',
+      width: 720,
+      height: 1280,
+      takenAt: '',
+      bucketId: '101942352287141',
+      slideIndex: 0,
+    },
+    {
+      id: '222222222222222',
+      kind: 'video' as const,
+      url: 'https://video.fbcdn.net/v/t2/f2/m366/slide2_asset.mp4',
+      hdUrl: 'https://video.fbcdn.net/v/t2/f2/m366/slide2_asset.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Isabell',
+      width: 720,
+      height: 1280,
+      takenAt: '',
+      bucketId: '101942352287141',
+      slideIndex: 1,
+    },
+    {
+      id: '333333333333333',
+      kind: 'video' as const,
+      url: 'https://video.fbcdn.net/v/t2/f2/m366/slide3_asset.mp4',
+      hdUrl: 'https://video.fbcdn.net/v/t2/f2/m366/slide3_asset.mp4',
+      sdUrl: '',
+      quality: 'hd' as const,
+      author: 'Isabell',
+      width: 720,
+      height: 1280,
+      takenAt: '',
+      bucketId: '101942352287141',
+      slideIndex: 2,
+    },
+  ];
+
+  // Slide 2: URL STILL has slide1Token, activeSlideIndex=1 -> MUST pick slide 2, NEVER slide 1!
+  const slide2 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlStoryId: slide1Token,
+    urlBucketId: '101942352287141',
+    activeAuthor: 'Isabell',
+    activeSlideIndex: 1,
+  });
+  assert.equal(slide2?.id, '222222222222222');
+
+  // Slide 3: URL STILL has slide1Token, activeSlideIndex=2 -> MUST pick slide 3!
+  const slide3 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlStoryId: slide1Token,
+    urlBucketId: '101942352287141',
+    activeAuthor: 'Isabell',
+    activeSlideIndex: 2,
+  });
+  assert.equal(slide3?.id, '333333333333333');
+
+  // Live Fiber ID for Slide 2 wins even if progress bar couldn't determine slideIndex (-1)
+  const fiberSlide2 = pickActiveFacebookStorySlide(records, {
+    preferredKind: 'video',
+    urlStoryId: slide1Token,
+    urlBucketId: '101942352287141',
+    activeAuthor: 'Isabell',
+    activeSlideIndex: -1,
+    fiberIds: ['222222222222222'],
+  });
+  assert.equal(fiberSlide2?.id, '222222222222222');
+});
+
+test('generated fb_hook.js and fb_content.js align probe field names, prevent bucket bleed, and pass syntax check', () => {
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const fbHook = files.find((f) => f.path === 'fb_hook.js')!.content;
+  const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
+
+  assert.ok(fbHook.includes('SKIP_COLLECTION_KEYS'));
+  assert.ok(fbHook.includes('out.ids = idArr;'));
+  assert.ok(fbHook.includes('out.fiberIds = idArr;'));
+  assert.ok(fbHook.includes('node.hdSrc'));
+  assert.ok(fbContent.includes('canTrustUrlStoryId'));
+  assert.ok(fbContent.includes('resolveFacebookProgressBarIndex'));
+  assert.ok(fbContent.includes('probe?.fiberIds'));
+  assert.doesNotThrow(() => new vm.Script(fbHook, { filename: 'fb_hook.js' }));
+  assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
+});
+
 

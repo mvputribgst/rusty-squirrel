@@ -1367,11 +1367,36 @@ export function generateExtraPlatformScripts(params: {
     inspectList(node?.videoDeliveryResponseResult?.progressive_urls);
     inspectList(node?.progressive_urls);
 
+    if (Array.isArray(node?.implementations)) {
+      for (const impl of node.implementations) {
+        const d = impl?.data && typeof impl.data === 'object' ? impl.data : impl;
+        if (!d || typeof d !== 'object') continue;
+        const ihd = normalizeFbUrl(d.hdSrc || d.hdSrcNoRateLimit || d.hd_src || d.playableUrlQualityHd || d.browserNativeHdUrl);
+        const isd = normalizeFbUrl(d.sdSrc || d.sdSrcNoRateLimit || d.sd_src || d.playableUrl || d.browserNativeSdUrl || d.src);
+        if (!hdUrl && ihd) hdUrl = ihd;
+        if (!sdUrl && isd) sdUrl = isd;
+      }
+    }
+
     const legacyHd = normalizeFbUrl(
-      node.browser_native_hd_url || node.playable_url_quality_hd || node.hd_src || node.hd_src_no_ratelimit
+      node.browser_native_hd_url ||
+        node.playable_url_quality_hd ||
+        node.hd_src ||
+        node.hd_src_no_ratelimit ||
+        node.hdSrc ||
+        node.hdSrcNoRateLimit ||
+        node.playableUrlQualityHd ||
+        node.browserNativeHdUrl
     );
     const legacySd = normalizeFbUrl(
-      node.browser_native_sd_url || node.playable_url || node.sd_src || node.sd_src_no_ratelimit
+      node.browser_native_sd_url ||
+        node.playable_url ||
+        node.sd_src ||
+        node.sd_src_no_ratelimit ||
+        node.sdSrc ||
+        node.sdSrcNoRateLimit ||
+        node.playableUrl ||
+        node.browserNativeSdUrl
     );
     if (!hdUrl && legacyHd) hdUrl = legacyHd;
     if (!sdUrl && legacySd) sdUrl = legacySd;
@@ -1402,6 +1427,7 @@ export function generateExtraPlatformScripts(params: {
 
       if (Array.isArray(current.value)) {
         const looksLikeSlideList =
+          current.slideIndex < 0 &&
           current.value.length > 0 &&
           current.value.some((el) => {
             if (!el || typeof el !== 'object') return false;
@@ -1409,8 +1435,7 @@ export function generateExtraPlatformScripts(params: {
             return Boolean(
               inner.__typename === 'Story' ||
                 inner.story_card_info ||
-                inner.attachments ||
-                inner.videoDeliveryResponseFragment
+                (Array.isArray(inner.attachments) && inner.attachments.length > 0)
             );
           });
         for (let i = current.value.length - 1; i >= 0; i--) {
@@ -1532,21 +1557,42 @@ export function generateExtraPlatformScripts(params: {
     return Array.from(seen.values());
   }
 
+  function isElementVisiblyActiveMain(el) {
+    if (!el || el.nodeType !== 1) return false;
+    let cur = el;
+    for (let depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+      if (cur.getAttribute?.('aria-hidden') === 'true') return false;
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity || '1') < 0.25) {
+        return false;
+      }
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
   function findPrimaryVisibleElementMain() {
     const vpCx = (window.innerWidth || 1280) / 2;
     const vpCy = (window.innerHeight || 800) / 2;
+    const topAtCenter = document.elementsFromPoint ? document.elementsFromPoint(vpCx, vpCy) : [];
     const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
       const r = v.getBoundingClientRect();
-      return r.width >= 150 && r.height >= 180 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+      if (r.width < 150 || r.height < 180 || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
+        return false;
+      }
+      return isElementVisiblyActiveMain(v);
     });
     if (videos.length > 0) {
       let best = videos[0];
       let bestScore = -Infinity;
-      for (const v of videos) {
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
         const r = v.getBoundingClientRect();
         const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
         const visH = Math.min(window.innerHeight, r.bottom) - Math.max(0, r.top);
-        const score = visH + (!v.paused ? 500 : 0) - dist * 0.6;
+        const onTopBonus = topAtCenter.some((el) => el === v || el.contains(v) || v.contains(el)) ? 900 : 0;
+        const playingBonus = !v.paused && v.readyState >= 2 ? 600 : v.currentTime > 0 ? 220 : 0;
+        const score = visH + onTopBonus + playingBonus - dist * 0.65 + i * 8;
         if (score > bestScore) {
           bestScore = score;
           best = v;
@@ -1558,15 +1604,20 @@ export function generateExtraPlatformScripts(params: {
       const src = img.currentSrc || img.src || '';
       if (!/fbcdn\\.net|scontent/i.test(src)) return false;
       const r = img.getBoundingClientRect();
-      return r.width >= 200 && r.height >= 200 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+      if (r.width < 200 || r.height < 200 || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
+        return false;
+      }
+      return isElementVisiblyActiveMain(img);
     });
     if (imgs.length > 0) {
       let best = imgs[0];
       let bestScore = -Infinity;
-      for (const img of imgs) {
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
         const r = img.getBoundingClientRect();
         const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
-        const score = r.width * r.height - dist * 200;
+        const onTopBonus = topAtCenter.some((el) => el === img || el.contains(img)) ? 120000 : 0;
+        const score = r.width * r.height + onTopBonus - dist * 200 + i * 50;
         if (score > bestScore) {
           bestScore = score;
           best = img;
@@ -1580,12 +1631,14 @@ export function generateExtraPlatformScripts(params: {
   function probeActiveFacebookElement() {
     const out = {
       kind: '',
+      ids: [],
       fiberIds: [],
       bucketId: '',
       author: '',
       hdUrl: '',
       sdUrl: '',
       photoUrl: '',
+      directUrl: '',
       slideIndex: -1,
     };
     try {
@@ -1596,65 +1649,138 @@ export function generateExtraPlatformScripts(params: {
       const idSet = new Set();
       const addId = (val) => {
         const s = String(val || '').trim();
-        if (s && s.length >= 4 && s.length <= 120 && !/^https?:/.test(s)) {
+        if (s && s.length >= 4 && s.length <= 140 && !/^https?:/.test(s)) {
           idSet.add(s);
         }
       };
 
-      const scanPropsObj = (rootObj) => {
+      // Never descend into multi-slide bucket arrays when inspecting an active <video>/<img> Fiber,
+      // otherwise an ancestor StoryBucketViewer Fiber would leak Slide 1's ID/URL onto Slide 2/3!
+      const SKIP_COLLECTION_KEYS = new Set([
+        'children',
+        'ownerDocument',
+        'window',
+        'stateNode',
+        'edges',
+        'nodes',
+        'unified_stories',
+        'stories',
+        'buckets',
+        'story_buckets',
+        'all_stories',
+        'cards',
+        'items',
+        'siblings',
+        'nextStory',
+        'prevStory',
+        'previousStory',
+        'nextBucket',
+        'prevBucket',
+      ]);
+
+      const readSlideIndexFromObj = (obj) => {
+        const idxKeys = [
+          'currentCardIndex',
+          'activeCardIndex',
+          'selectedCardIndex',
+          'storyCardIndex',
+          'cardIndex',
+          'storyIndex',
+          'currentIndex',
+          'activeIndex',
+        ];
+        for (const k of idxKeys) {
+          const val = obj[k];
+          if (Number.isInteger(val) && val >= 0 && val < 100) {
+            return val;
+          }
+        }
+        return -1;
+      };
+
+      const scanPropsObj = (rootObj, allowMediaCapture = true) => {
         if (!rootObj || typeof rootObj !== 'object') return;
         const queue = [{ obj: rootObj, depth: 0 }];
         const visited = new Set();
         let steps = 0;
-        while (queue.length > 0 && steps < 240) {
+        while (queue.length > 0 && steps < 320) {
           const { obj, depth } = queue.shift();
-          if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 4) continue;
+          if (!obj || typeof obj !== 'object' || visited.has(obj) || depth > 5) continue;
           visited.add(obj);
           steps++;
 
-          if (obj.videoID) addId(obj.videoID);
-          if (obj.videoId) addId(obj.videoId);
-          if (obj.video_id) addId(obj.video_id);
-          if (obj.storyID) addId(obj.storyID);
-          if (obj.storyId) addId(obj.storyId);
-          if (obj.story_id) addId(obj.story_id);
-          if (obj.mediaID) addId(obj.mediaID);
-          if (obj.mediaId) addId(obj.mediaId);
-          if (obj.id && (obj.__typename === 'Video' || obj.__typename === 'Photo' || obj.__typename === 'Story' || obj.progressive_urls || obj.videoDeliveryResponseFragment || obj.full_width_image)) {
-            addId(obj.id);
+          if (out.slideIndex < 0) {
+            const idx = readSlideIndexFromObj(obj);
+            if (idx >= 0) out.slideIndex = idx;
           }
-          if (!out.bucketId && (obj.bucketID || obj.bucketId)) {
-            out.bucketId = String(obj.bucketID || obj.bucketId || '').trim();
+          if (!out.bucketId && (obj.bucketID || obj.bucketId || obj.storyBucketID || obj.storyBucketId)) {
+            out.bucketId = String(obj.bucketID || obj.bucketId || obj.storyBucketID || obj.storyBucketId || '').trim();
           }
-          if (out.slideIndex < 0 && Number.isInteger(obj.cardIndex) && obj.cardIndex >= 0 && obj.cardIndex < 100) {
-            out.slideIndex = obj.cardIndex;
-          } else if (out.slideIndex < 0 && Number.isInteger(obj.storyIndex) && obj.storyIndex >= 0 && obj.storyIndex < 100) {
-            out.slideIndex = obj.storyIndex;
-          }
-          if (!out.author) {
-            const a = extractAuthor(obj, '');
-            if (a) out.author = a;
-          }
-          if (!out.hdUrl || !out.sdUrl) {
-            const { hdUrl, sdUrl } = extractProgressiveUrls(obj);
-            if (!out.hdUrl && hdUrl) out.hdUrl = hdUrl;
-            if (!out.sdUrl && sdUrl) out.sdUrl = sdUrl;
-          }
-          if (!out.photoUrl && found.kind === 'photo') {
-            const imgObj = obj.full_width_image || obj.photo_image || obj.image;
-            const uri = normalizeFbUrl(imgObj?.uri);
-            if (uri && /fbcdn\\.net/i.test(uri) && Number(imgObj?.width || obj.width || 0) >= 350) {
-              out.photoUrl = uri;
+
+          if (allowMediaCapture) {
+            if (obj.videoFBID) addId(obj.videoFBID);
+            if (obj.videoFbid) addId(obj.videoFbid);
+            if (obj.videoID) addId(obj.videoID);
+            if (obj.videoId) addId(obj.videoId);
+            if (obj.video_id) addId(obj.video_id);
+            if (obj.storyCardID) addId(obj.storyCardID);
+            if (obj.storyCardId) addId(obj.storyCardId);
+            if (obj.storyID) addId(obj.storyID);
+            if (obj.storyId) addId(obj.storyId);
+            if (obj.story_id) addId(obj.story_id);
+            if (obj.mediaID) addId(obj.mediaID);
+            if (obj.mediaId) addId(obj.mediaId);
+            if (obj.fbid) addId(obj.fbid);
+            if (Array.isArray(obj.implementations)) {
+              for (const impl of obj.implementations) {
+                const d = impl?.data;
+                if (d?.videoID) addId(d.videoID);
+                if (d?.videoId) addId(d.videoId);
+                if (d?.videoFBID) addId(d.videoFBID);
+              }
+            }
+            if (
+              obj.id &&
+              (obj.__typename === 'Video' ||
+                obj.__typename === 'Photo' ||
+                obj.__typename === 'Story' ||
+                obj.progressive_urls ||
+                obj.videoDeliveryResponseFragment ||
+                obj.full_width_image ||
+                obj.implementations ||
+                obj.hdSrc ||
+                obj.sdSrc)
+            ) {
+              addId(obj.id);
+            }
+            if (!out.author) {
+              const a = extractAuthor(obj, '');
+              if (a) out.author = a;
+            }
+            if (!out.hdUrl || !out.sdUrl) {
+              const { hdUrl, sdUrl } = extractProgressiveUrls(obj);
+              if (!out.hdUrl && hdUrl) out.hdUrl = hdUrl;
+              if (!out.sdUrl && sdUrl) out.sdUrl = sdUrl;
+            }
+            if (!out.photoUrl && found.kind === 'photo') {
+              const imgObj = obj.full_width_image || obj.photo_image || obj.image;
+              const uri = normalizeFbUrl(imgObj?.uri);
+              if (uri && /fbcdn\\.net/i.test(uri) && Number(imgObj?.width || obj.width || 0) >= 350) {
+                out.photoUrl = uri;
+              }
             }
           }
 
-          if (depth < 4) {
+          if (depth < 5) {
             const keys = Object.keys(obj);
-            for (let i = 0; i < Math.min(keys.length, 28); i++) {
+            for (let i = 0; i < Math.min(keys.length, 36); i++) {
               const k = keys[i];
-              if (k === 'children' || k === 'ownerDocument' || k === 'window' || k === 'stateNode' || k.startsWith('_')) continue;
+              if (SKIP_COLLECTION_KEYS.has(k) || k.startsWith('_')) continue;
               const v = obj[k];
               if (v && typeof v === 'object' && !(v instanceof Node)) {
+                if (Array.isArray(v) && k !== 'implementations' && k !== 'attachments' && k !== 'progressive_urls') {
+                  continue;
+                }
                 queue.push({ obj: v, depth: depth + 1 });
               }
             }
@@ -1667,19 +1793,42 @@ export function generateExtraPlatformScripts(params: {
       const fiberKey = ownKeys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
       const propsKey = ownKeys.find((k) => k.startsWith('__reactProps$'));
       if (propsKey && el[propsKey]) {
-        scanPropsObj(el[propsKey]);
+        scanPropsObj(el[propsKey], true);
       }
       let fiber = fiberKey ? el[fiberKey] : null;
       let hop = 0;
-      while (fiber && hop < 36) {
+      while (fiber && hop < 44) {
+        // Only capture media URLs/IDs from the closest 26 Fiber hops (VideoPlayer -> StoryCard);
+        // higher hops may belong to the multi-slide BucketViewer and are only inspected for slideIndex/bucketId.
+        const allowMedia = hop <= 26;
         if (fiber.memoizedProps && typeof fiber.memoizedProps === 'object') {
-          scanPropsObj(fiber.memoizedProps);
+          scanPropsObj(fiber.memoizedProps, allowMedia);
         }
-        if ((out.hdUrl || out.photoUrl) && out.author && idSet.size > 0) break;
+        // Also scan shallow React hook state (memoizedState linked list) for cardIndex / videoFBID
+        let stNode = fiber.memoizedState;
+        let stStep = 0;
+        while (stNode && typeof stNode === 'object' && stStep < 12) {
+          const val = stNode.memoizedState;
+          if (val && typeof val === 'object' && !(val instanceof Node)) {
+            if (out.slideIndex < 0) {
+              const idx = readSlideIndexFromObj(val);
+              if (idx >= 0) out.slideIndex = idx;
+            }
+            if (allowMedia && (val.videoFBID || val.videoId || val.videoID || val.hdSrc || val.sdSrc || val.implementations)) {
+              scanPropsObj(val, true);
+            }
+          }
+          stNode = stNode.next;
+          stStep++;
+        }
+        if ((out.hdUrl || out.photoUrl) && out.author && idSet.size > 0 && out.slideIndex >= 0) break;
         fiber = fiber.return;
         hop++;
       }
-      out.fiberIds = Array.from(idSet);
+      const idArr = Array.from(idSet);
+      out.ids = idArr;
+      out.fiberIds = idArr;
+      out.directUrl = out.photoUrl;
     } catch {
       // Never throw inside MAIN-world probe
     }
@@ -2288,6 +2437,9 @@ export function generateExtraPlatformScripts(params: {
     const activeAuthorNorm = normAuthor(ctx.activeAuthor || '');
     const visiblePhotoFp = ctx.visiblePhotoUrl ? extractFacebookAssetFingerprint(ctx.visiblePhotoUrl, '', 'photo') : '';
     const hasSlideIndex = typeof ctx.activeSlideIndex === 'number' && ctx.activeSlideIndex >= 0;
+    // Facebook Web does NOT update the URL story token when moving Slide 1 -> Slide 2 -> Slide 3
+    // inside the same person's bucket. Never let stale Slide 1 URL token override slideIndex > 0 or live Fiber IDs.
+    const canTrustUrlStoryId = (!hasSlideIndex || ctx.activeSlideIndex <= 0) && fiberIdSet.size === 0;
 
     let best = null;
     let bestScore = -Infinity;
@@ -2295,29 +2447,30 @@ export function generateExtraPlatformScripts(params: {
     for (const rec of records) {
       if (!rec || (!rec.url && !rec.hasDashOnly)) continue;
       const recId = String(rec.id || '').trim();
+      const recIds = decodeFacebookStoryTokenIds(recId);
       const recBucket = String(rec.bucketId || '').trim();
       const recAuthorNorm = normAuthor(rec.author || '');
       const recFp = rec.url ? extractFacebookAssetFingerprint(rec.url, recId, rec.kind || 'media') : '';
 
-      const matchesFiberId = Boolean(recId && fiberIdSet.has(recId));
-      const matchesUrlId = Boolean(recId && urlIdSet.has(recId));
+      const matchesFiberId = recIds.some((id) => fiberIdSet.has(id));
+      const matchesUrlId = canTrustUrlStoryId && recIds.some((id) => urlIdSet.has(id));
       const matchesPhotoFp = Boolean(visiblePhotoFp && rec.kind === 'photo' && recFp === visiblePhotoFp);
       const matchesBucket = Boolean(recBucket && (bucketIdSet.has(recBucket) || (ctx.bucketId && recBucket === ctx.bucketId)));
       const matchesAuthor = Boolean(activeAuthorNorm && recAuthorNorm && (recAuthorNorm === activeAuthorNorm || recAuthorNorm.includes(activeAuthorNorm) || activeAuthorNorm.includes(recAuthorNorm)));
       const matchesSlideIdx = hasSlideIndex && typeof rec.slideIndex === 'number' && rec.slideIndex === ctx.activeSlideIndex;
 
-      // Strict identity gate: must match live Fiber ID, decoded URL ID, visible asset token, or (bucket/author + slideIndex)
+      // Strict identity gate: must match live Fiber ID, visible asset token, (bucket/author + slideIndex), or Slide-1 URL token
       let matchedStrength = 0;
-      if (matchesFiberId) matchedStrength = 4;
-      else if (matchesUrlId) matchedStrength = 3;
-      else if (matchesPhotoFp) matchedStrength = 3;
-      else if ((matchesBucket || matchesAuthor) && matchesSlideIdx) matchedStrength = 2;
+      if (matchesFiberId) matchedStrength = 5;
+      else if (matchesPhotoFp) matchedStrength = 4;
+      else if ((matchesBucket || matchesAuthor) && matchesSlideIdx) matchedStrength = 3;
+      else if (matchesUrlId) matchedStrength = 2;
       else if (matchesBucket && !hasSlideIndex) matchedStrength = 1;
       else if (matchesAuthor && !hasSlideIndex) matchedStrength = 1;
 
       if (matchedStrength === 0) continue;
 
-      // Reject explicit slide index mismatch unless Fiber/Photo fingerprint directly matched
+      // Reject explicit slide index mismatch unless live Fiber ID or exact Photo fingerprint directly matched
       if (hasSlideIndex && typeof rec.slideIndex === 'number' && rec.slideIndex !== ctx.activeSlideIndex && !matchesFiberId && !matchesPhotoFp) {
         continue;
       }
@@ -2346,23 +2499,44 @@ export function generateExtraPlatformScripts(params: {
     return best;
   }
 
+  function isElementVisiblyActive(el) {
+    if (!el || el.nodeType !== 1) return false;
+    let cur = el;
+    for (let depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+      if (cur.getAttribute?.('aria-hidden') === 'true') return false;
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity || '1') < 0.25) {
+        return false;
+      }
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
   function findActiveVisibleVideo() {
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 900) / 2;
+    const topAtCenter = document.elementsFromPoint ? document.elementsFromPoint(vpCx, vpCy) : [];
     const videos = Array.from(document.querySelectorAll('video')).filter((v) => {
       if (v.closest(\`#\${DOCK_ID}\`)) return false;
       const r = v.getBoundingClientRect();
-      return r.width >= 150 && r.height >= 180 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+      if (r.width < 150 || r.height < 180 || r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth) {
+        return false;
+      }
+      return isElementVisiblyActive(v);
     });
     if (videos.length === 0) return null;
-    const vpCx = (window.innerWidth || 1280) / 2;
-    const vpCy = (window.innerHeight || 900) / 2;
     let best = videos[0];
     let bestScore = -Infinity;
-    for (const v of videos) {
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
       const r = v.getBoundingClientRect();
       const visH = Math.min(window.innerHeight, r.bottom) - Math.max(0, r.top);
       const visW = Math.min(window.innerWidth, r.right) - Math.max(0, r.left);
       const dist = Math.hypot(r.left + r.width / 2 - vpCx, r.top + r.height / 2 - vpCy);
-      const score = visH + visW * 0.4 - dist * 0.65 + (!v.paused && v.readyState >= 2 ? 450 : 0);
+      const onTopBonus = topAtCenter.some((el) => el === v || el.contains(v) || v.contains(el)) ? 900 : 0;
+      const playingBonus = !v.paused && v.readyState >= 2 ? 600 : v.currentTime > 0 ? 220 : 0;
+      const score = visH + visW * 0.4 + onTopBonus + playingBonus - dist * 0.65 + i * 8;
       if (score > bestScore) {
         bestScore = score;
         best = v;
@@ -2379,9 +2553,7 @@ export function generateExtraPlatformScripts(params: {
       const r = img.getBoundingClientRect();
       if (r.width < 180 || r.height < 220) return false;
       if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) return false;
-      const style = window.getComputedStyle(img);
-      if (style.visibility === 'hidden' || Number(style.opacity || '1') < 0.25) return false;
-      return true;
+      return isElementVisiblyActive(img);
     });
     if (imgs.length === 0) return null;
     const vpCx = window.innerWidth / 2;
@@ -2406,9 +2578,9 @@ export function generateExtraPlatformScripts(params: {
     if (!anchor) return null;
     let node = anchor.parentElement;
     let bestCard = anchor.parentElement;
-    for (let depth = 0; depth < 9 && node && node !== document.body; depth++) {
+    for (let depth = 0; depth < 14 && node && node !== document.body; depth++) {
       const r = node.getBoundingClientRect();
-      // Active Facebook Story card is typically 280px..680px wide and sits in the center viewer pane
+      // Active Facebook Story card is typically 240px..760px wide and sits in the center viewer pane
       if (r.width >= 240 && r.width <= Math.min(760, window.innerWidth * 0.72) && r.height >= 320) {
         bestCard = node;
       }
@@ -2418,88 +2590,144 @@ export function generateExtraPlatformScripts(params: {
     return bestCard;
   }
 
+  function resolveFacebookProgressBarIndex(bars) {
+    if (!Array.isArray(bars) || bars.length === 0) {
+      return { activeIndex: -1, totalSlides: 0 };
+    }
+    const hasAria = bars.some((b) => typeof b.ariaNow === 'number' && Number.isFinite(b.ariaNow));
+    if (hasAria) {
+      let lastPositive = -1;
+      for (let i = 0; i < bars.length; i++) {
+        const val = Number(bars[i].ariaNow);
+        const max = Number(bars[i].ariaMax) || 100;
+        if (Number.isFinite(val) && val > 0 && val < max * 0.995) {
+          return { activeIndex: i, totalSlides: bars.length };
+        }
+        if (Number.isFinite(val) && val > 0) lastPositive = i;
+      }
+      if (lastPositive >= 0) {
+        return { activeIndex: lastPositive + 1 < bars.length ? lastPositive + 1 : lastPositive, totalSlides: bars.length };
+      }
+    }
+    let lastFull = -1;
+    for (let i = 0; i < bars.length; i++) {
+      const r = Number.isFinite(bars[i].fillRatio) ? Math.max(0, Math.min(1, bars[i].fillRatio)) : 0;
+      if (r > 0.015 && r < 0.97) {
+        return { activeIndex: i, totalSlides: bars.length };
+      }
+      if (r >= 0.97) lastFull = i;
+    }
+    if (lastFull >= 0) {
+      if (lastFull < bars.length - 1) {
+        return { activeIndex: lastFull + 1, totalSlides: bars.length };
+      }
+      const anyEmpty = bars.some((b) => (Number.isFinite(b.fillRatio) ? b.fillRatio : 0) <= 0.015);
+      if (!anyEmpty && bars.length > 1) {
+        const lastBright = bars.reduce((acc, b, idx) => (b.isFilledStyle ? idx : acc), -1);
+        if (lastBright >= 0) return { activeIndex: lastBright, totalSlides: bars.length };
+        return { activeIndex: bars.length - 1, totalSlides: bars.length };
+      }
+      return { activeIndex: lastFull, totalSlides: bars.length };
+    }
+    const lastBright = bars.reduce((acc, b, idx) => (b.isFilledStyle ? idx : acc), -1);
+    if (lastBright >= 0) {
+      return { activeIndex: lastBright, totalSlides: bars.length };
+    }
+    return { activeIndex: 0, totalSlides: bars.length };
+  }
+
+  function measureProgressTrackSample(tr) {
+    const trRect = tr.getBoundingClientRect();
+    const ariaNowAttr = tr.getAttribute('aria-valuenow');
+    const ariaNow = ariaNowAttr !== null && ariaNowAttr !== '' ? Number(ariaNowAttr) : null;
+    const ariaMax = Number(tr.getAttribute('aria-valuemax')) || 100;
+
+    // Inspect inner fill bar (supports width: X%, transform: scaleX(X), AND transform: translateX(-X%))
+    const inner = tr.querySelector('div, span') || tr.firstElementChild;
+    let fillRatio = 0;
+    let isFilledStyle = false;
+    if (inner) {
+      const ir = inner.getBoundingClientRect();
+      const visLeft = Math.max(trRect.left, ir.left);
+      const visRight = Math.min(trRect.right, ir.right);
+      const visW = Math.max(0, visRight - visLeft);
+      fillRatio = trRect.width > 0 ? Math.max(0, Math.min(1, visW / trRect.width)) : 0;
+      const st = window.getComputedStyle(inner);
+      const op = Number(st.opacity || '1');
+      if (op < 0.1 || st.visibility === 'hidden' || st.display === 'none') {
+        fillRatio = 0;
+      } else {
+        const bg = String(st.backgroundColor || '');
+        const alphaMatch = bg.match(/rgba\\(\\s*\\d+\\s*,\\s*\\d+\\s*,\\s*\\d+\\s*,\\s*([\\d.]+)\\s*\\)/i);
+        const alpha = alphaMatch ? Number(alphaMatch[1]) : bg.startsWith('rgb(') ? 1 : 0;
+        isFilledStyle = fillRatio >= 0.95 && op * alpha >= 0.75;
+      }
+    } else {
+      const st = window.getComputedStyle(tr);
+      const bg = String(st.backgroundColor || '');
+      const alphaMatch = bg.match(/rgba\\(\\s*\\d+\\s*,\\s*\\d+\\s*,\\s*\\d+\\s*,\\s*([\\d.]+)\\s*\\)/i);
+      const alpha = alphaMatch ? Number(alphaMatch[1]) : bg.startsWith('rgb(') ? 1 : 0;
+      isFilledStyle = alpha >= 0.75;
+    }
+
+    return { ariaNow, ariaMax, fillRatio, isFilledStyle };
+  }
+
   function detectStoryProgressBarState() {
     const card = findActiveStoryCardContainer();
     if (!card) return { activeIndex: -1, totalSlides: 0 };
     const cardRect = card.getBoundingClientRect();
-    const topBandBottom = cardRect.top + Math.min(90, cardRect.height * 0.16);
-
-    // 1. Prefer explicit role="progressbar" elements inside the active Story card top band
-    const progressBars = Array.from(card.querySelectorAll('[role="progressbar"]')).filter((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width >= 6 && r.height <= 12 && r.top >= cardRect.top - 6 && r.bottom <= topBandBottom;
-    });
+    const topBandMin = cardRect.top - 48;
+    const topBandMax = cardRect.top + Math.min(110, cardRect.height * 0.2);
+    const searchRoot = card.parentElement && card.parentElement.getBoundingClientRect().width <= Math.min(900, window.innerWidth * 0.8)
+      ? card.parentElement
+      : card;
 
     const sortByX = (list) =>
       list.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
 
+    // 1. Prefer explicit role="progressbar" elements inside the active Story card top band
+    const progressBars = Array.from(searchRoot.querySelectorAll('[role="progressbar"]')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return (
+        r.width >= 6 &&
+        r.height <= 14 &&
+        r.top >= topBandMin &&
+        r.bottom <= topBandMax &&
+        r.left >= cardRect.left - 18 &&
+        r.right <= cardRect.right + 18
+      );
+    });
+
     if (progressBars.length >= 1) {
       const sorted = sortByX(progressBars);
-      let activeIdx = -1;
-      for (let i = 0; i < sorted.length; i++) {
-        const el = sorted[i];
-        const val = Number(el.getAttribute('aria-valuenow'));
-        const max = Number(el.getAttribute('aria-valuemax')) || 100;
-        if (Number.isFinite(val) && val > 0 && val < max * 0.995) {
-          activeIdx = i;
-          break;
-        }
-      }
-      if (activeIdx === -1) {
-        for (let i = sorted.length - 1; i >= 0; i--) {
-          const val = Number(sorted[i].getAttribute('aria-valuenow'));
-          if (Number.isFinite(val) && val > 0) {
-            activeIdx = i;
-            break;
-          }
-        }
-      }
-      return { activeIndex: activeIdx >= 0 ? activeIdx : 0, totalSlides: sorted.length };
+      return resolveFacebookProgressBarIndex(sorted.map(measureProgressTrackSample));
     }
 
     // 2. Fallback: detect Facebook's horizontal row of thin progress tracks at the top of the Story card
-    const divs = Array.from(card.querySelectorAll('div'));
+    const divs = Array.from(searchRoot.querySelectorAll('div'));
     for (const container of divs) {
       const children = Array.from(container.children);
       if (children.length < 1 || children.length > 40) continue;
       const cr = container.getBoundingClientRect();
-      if (cr.top < cardRect.top - 6 || cr.bottom > topBandBottom || cr.width < cardRect.width * 0.55 || cr.height > 20) {
+      if (
+        cr.top < topBandMin ||
+        cr.bottom > topBandMax ||
+        cr.left < cardRect.left - 18 ||
+        cr.right > cardRect.right + 18 ||
+        cr.width < cardRect.width * 0.5 ||
+        cr.height > 24
+      ) {
         continue;
       }
       const tracks = children.filter((ch) => {
         const r = ch.getBoundingClientRect();
-        return r.height >= 1.5 && r.height <= 8 && r.width >= 8;
+        return r.height >= 1.5 && r.height <= 10 && r.width >= 6;
       });
       if (tracks.length !== children.length) continue;
 
       const sorted = sortByX(tracks);
-      let activeIdx = -1;
-      let lastFilled = -1;
-      for (let i = 0; i < sorted.length; i++) {
-        const tr = sorted[i];
-        const trRect = tr.getBoundingClientRect();
-        const inner = tr.firstElementChild;
-        if (!inner) continue;
-        const innerRect = inner.getBoundingClientRect();
-        const ratio = trRect.width > 0 ? innerRect.width / trRect.width : 0;
-        if (ratio > 0.01 && ratio < 0.97) {
-          activeIdx = i;
-          break;
-        }
-        if (ratio >= 0.97) {
-          lastFilled = i;
-        }
-      }
-      if (activeIdx === -1) {
-        if (lastFilled >= 0 && lastFilled + 1 < sorted.length) {
-          activeIdx = lastFilled + 1;
-        } else if (lastFilled >= 0) {
-          activeIdx = lastFilled;
-        } else {
-          activeIdx = 0;
-        }
-      }
-      return { activeIndex: activeIdx, totalSlides: sorted.length };
+      return resolveFacebookProgressBarIndex(sorted.map(measureProgressTrackSample));
     }
 
     return { activeIndex: -1, totalSlides: 0 };
@@ -2604,30 +2832,43 @@ export function generateExtraPlatformScripts(params: {
 
     const allRecords = Array.from(mediaIndex.values());
     const activeVideo = findActiveVisibleVideo();
+    const probeFiberIds = Array.isArray(probe?.fiberIds)
+      ? probe.fiberIds
+      : Array.isArray(probe?.ids)
+        ? probe.ids
+        : [];
+    const probePhotoUrl = probe?.photoUrl || probe?.directUrl || '';
+    const domProgress = route.mode === 'story' ? detectStoryProgressBarState() : { activeIndex: -1, totalSlides: 0 };
+    const effectiveSlideIndex =
+      domProgress.activeIndex >= 0 && domProgress.totalSlides > 1
+        ? domProgress.activeIndex
+        : typeof probe?.slideIndex === 'number' && probe.slideIndex >= 0
+          ? probe.slideIndex
+          : domProgress.activeIndex;
+
     addFbLog(
       'INFO',
       'fb_probe',
-      \`video=\${Boolean(activeVideo)} probeKind=\${probe?.kind || 'none'} probeIds=\${Array.isArray(probe?.ids) ? probe.ids.slice(0, 2).join(',') : '-'} author=\${probe?.author || '-'} indexed=\${allRecords.length}\`
+      \`video=\${Boolean(activeVideo)} probeKind=\${probe?.kind || 'none'} fiberIds=\${probeFiberIds.slice(0, 3).join(',') || '-'} probeUrl=\${Boolean(probe?.hdUrl || probe?.sdUrl || probePhotoUrl)} probeSlide=\${typeof probe?.slideIndex === 'number' ? probe.slideIndex : -1} domSlide=\${domProgress.activeIndex >= 0 ? \`\${domProgress.activeIndex + 1}/\${domProgress.totalSlides}\` : '-'} author=\${probe?.author || '-'} indexed=\${allRecords.length}\`
     );
 
     if (route.mode === 'story') {
-      const progress = detectStoryProgressBarState();
       const cardAuthor = sanitizePathSegment(probe?.author || '') || detectActiveStoryAuthor('');
-      const fiberIds = Array.isArray(probe?.ids) ? probe.ids : [];
+      const fiberIds = probeFiberIds;
       const urlTokens = [route.storyId, route.bucketId].filter(Boolean);
-      const slideTag = progress.activeIndex >= 0 ? \`_s\${progress.activeIndex + 1}\` : '';
+      const slideTag = effectiveSlideIndex >= 0 ? \`_s\${effectiveSlideIndex + 1}\` : '';
 
       // 1. Photo Story: ALWAYS prioritize the live centered visible <img> on screen so slide/person changes are instant
       if (!activeVideo) {
         const imgEl = findActiveStoryPhotoImg();
-        const visiblePhotoUrl = imgEl ? (imgEl.currentSrc || imgEl.src || '') : (probe?.kind === 'photo' ? probe.directUrl || '' : '');
+        const visiblePhotoUrl = imgEl ? (imgEl.currentSrc || imgEl.src || '') : (probe?.kind === 'photo' ? probePhotoUrl : '');
 
         // Upgrade from mediaIndex ONLY if record strictly matches active slide ID or exact same CDN asset fingerprint
         const matchedPhotoRec = pickActiveFacebookStorySlide(allRecords, {
           fiberIds,
           urlTokens,
           bucketId: probe?.bucketId || route.bucketId,
-          activeSlideIndex: progress.activeIndex,
+          activeSlideIndex: effectiveSlideIndex,
           activeAuthor: cardAuthor,
           preferredKind: 'photo',
           visiblePhotoUrl,
@@ -2635,6 +2876,7 @@ export function generateExtraPlatformScripts(params: {
 
         if (matchedPhotoRec?.url && matchedPhotoRec.kind === 'photo') {
           return {
+            source: 'index_photo',
             format: 'photo',
             url: matchedPhotoRec.url,
             author: sanitizePathSegment(matchedPhotoRec.author) || cardAuthor || detectAuthorFromDom(),
@@ -2649,6 +2891,7 @@ export function generateExtraPlatformScripts(params: {
             .replace(/^photo:(?:asset|path|id|raw):/i, '')
             .slice(0, 28);
           return {
+            source: 'dom_photo',
             format: 'photo',
             url: visiblePhotoUrl,
             author: cardAuthor || detectAuthorFromDom(),
@@ -2665,12 +2908,13 @@ export function generateExtraPlatformScripts(params: {
       }
 
       // 2. Video Story:
-      // Layer A — Direct progressive URL found right on the active <video>'s React Fiber!
-      if (probe?.kind === 'video' && (probe.hdUrl || probe.sdUrl || probe.directUrl)) {
-        const primaryUrl = probe.hdUrl || probe.directUrl || probe.sdUrl;
+      // Layer A — Direct progressive URL found right on the active <video>'s nearest React Fiber!
+      if (probe?.kind === 'video' && (probe.hdUrl || probe.sdUrl)) {
+        const primaryUrl = probe.hdUrl || probe.sdUrl;
         const fallbackUrl = probe.sdUrl && probe.sdUrl !== primaryUrl ? probe.sdUrl : '';
         if (primaryUrl && primaryUrl.startsWith('https://')) {
           return {
+            source: 'fiber_video',
             format: 'video',
             url: primaryUrl,
             fallbackUrl,
@@ -2682,13 +2926,16 @@ export function generateExtraPlatformScripts(params: {
         }
       }
 
-      // Layer B — Strict slide/person match against mediaIndex + inline scripts
-      const inlineMatches = route.storyId ? scanInlineScriptsForId(route.storyId) : [];
+      // Layer B — Strict slide/person match against mediaIndex (+ inline scripts ONLY on slide 0 when no Fiber IDs)
+      const inlineMatches =
+        route.storyId && effectiveSlideIndex <= 0 && fiberIds.length === 0
+          ? scanInlineScriptsForId(route.storyId)
+          : [];
       const strictVid = pickActiveFacebookStorySlide([...allRecords, ...inlineMatches], {
         fiberIds,
         urlTokens,
         bucketId: probe?.bucketId || route.bucketId,
-        activeSlideIndex: progress.activeIndex,
+        activeSlideIndex: effectiveSlideIndex,
         activeAuthor: cardAuthor,
         preferredKind: 'video',
       });
@@ -2696,6 +2943,7 @@ export function generateExtraPlatformScripts(params: {
       if (strictVid?.url) {
         const fallbackUrl = strictVid.sdUrl && strictVid.sdUrl !== strictVid.url ? strictVid.sdUrl : '';
         return {
+          source: 'index_video',
           format: 'video',
           url: strictVid.url,
           fallbackUrl,
@@ -2710,6 +2958,7 @@ export function generateExtraPlatformScripts(params: {
       const directSrc = activeVideo?.currentSrc || activeVideo?.src || '';
       if (directSrc.startsWith('https://') && !directSrc.startsWith('blob:')) {
         return {
+          source: 'dom_video',
           format: 'video',
           url: directSrc,
           fallbackUrl: '',
@@ -2733,8 +2982,8 @@ export function generateExtraPlatformScripts(params: {
 
     // Reel mode (/reel/<id>, /reels/, /share/r/, /watch/reels/)
     let reelId = route.reelId;
-    if (!reelId && Array.isArray(probe?.ids) && probe.ids.length > 0) {
-      reelId = probe.ids[0];
+    if (!reelId && probeFiberIds.length > 0) {
+      reelId = probeFiberIds[0];
     }
     if (!reelId && activeVideo) {
       let node = activeVideo.parentElement;
@@ -2753,11 +3002,12 @@ export function generateExtraPlatformScripts(params: {
       const primaryUrl = probe.hdUrl || probe.sdUrl;
       const fallbackUrl = probe.sdUrl && probe.sdUrl !== primaryUrl ? probe.sdUrl : '';
       return {
+        source: 'fiber_reel',
         format: 'video',
         url: primaryUrl,
         fallbackUrl,
         author: sanitizePathSegment(probe.author || '') || detectAuthorFromDom(),
-        shortcode: sanitizePathSegment(reelId || probe.ids?.[0] || \`reel_\${Date.now().toString(36)}\`),
+        shortcode: sanitizePathSegment(reelId || probeFiberIds[0] || \`reel_\${Date.now().toString(36)}\`),
         width: activeVideo?.videoWidth || 0,
         height: activeVideo?.videoHeight || 0,
       };
@@ -3225,7 +3475,7 @@ export function generateExtraPlatformScripts(params: {
         addFbLog(
           'INFO',
           'fb_resolved',
-          \`format=\${resolved.format} author=\${resolved.author || 'facebook_user'} code=\${resolved.shortcode} fp=\${assetFp.slice(0, 48)}\`
+          \`src=\${resolved.source || 'index'} format=\${resolved.format} author=\${resolved.author || 'facebook_user'} code=\${resolved.shortcode} fp=\${assetFp.slice(0, 48)}\`
         );
         const cooldown = checkRecentStashCooldown(recentStashes, assetFp, Date.now(), DUPLICATE_COOLDOWN_MS);
         if (cooldown.blocked) {

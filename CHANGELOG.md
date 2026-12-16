@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-16
+
+### Fixed
+- **Facebook Story multi-slide detection (Slide 2, Slide 3, ... when URL stays on Slide 1)**:
+  - Fixed a field-name mismatch between `fb_hook.js` (`fiberIds`/`photoUrl`/`slideIndex`) and `fb_content.js` (`ids`/`directUrl`), which had caused React Fiber IDs and active slide indices to be discarded during Story Stash.
+  - Upgraded `fb_hook.js` React Fiber probing to read `videoFBID`, `implementations[].data.{hdSrc,sdSrc,videoId}`, camelCase `hdSrc`/`sdSrc`, and React hook state (`memoizedState`), while strictly skipping multi-slide container arrays (`edges`/`nodes`/`unified_stories`) so ancestor bucket Fibers never leak Slide 1 onto Slide 2 or Slide 3.
+  - Prevented Facebook's unchanged Slide 1 URL token (`/stories/<bucket>/<slide1Token>/`) from overriding `activeSlideIndex > 0` or live React Fiber IDs in `pickActiveFacebookStorySlide`.
+  - Upgraded Story progress bar detection to compute visible intersection fill ratios (handling `width:%`, `scaleX()`, `translateX(-100%..0%)`, bright/dim tracks, and sibling progress bar containers) and added `elementsFromPoint` / visibility filtering when multiple `<video>` elements exist in the DOM.
+
 ## [1.13.0] - 2026-12-16
 
 ### Added
