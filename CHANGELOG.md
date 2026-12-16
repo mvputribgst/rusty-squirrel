@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
+### Added
+- **Optional WhatsApp Web Status Stash (`web.whatsapp.com`)**: Opt-in toggle in extension **Settings -> Optional Extra Platforms** (powered by MV3 `optional_host_permissions` and dynamic `chrome.scripting` registration) adds a draggable, collapsible **`Rusty · WA Status`** floating dock whenever you view a photo or video Status—capturing decrypted Status media via a `MAIN`-world blob cache hook and saving to `Downloads/RustySquirrel/WhatsApp/<Contact>/Status/` (with full Direct Folder Write & Standard Browser support).
+- **Optional Facebook Stories & Reels Stash (`facebook.com`)**: Separate opt-in toggle in extension **Settings** adds **`Rusty · FB Story`** and **`Rusty · FB Reels`** floating docks with a passive `MAIN`-world GraphQL/SSR media sniffer to Stash original-resolution Story photos and progressive MP4 Reels/Stories directly into `Downloads/RustySquirrel/Facebook/<Author>/Stories/` and `Reels/`.
+
 ## [1.10.0] - 2026-12-15
 
 ### Added

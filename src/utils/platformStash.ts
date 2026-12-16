@@ -1,0 +1,550 @@
+import { sanitizeFolderSegment, sanitizePathSegment, type FolderSettings } from './rustEngine';
+
+export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook';
+
+export const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'] as const;
+export const FB_HOST_ORIGINS = [
+  'https://www.facebook.com/*',
+  'https://m.facebook.com/*',
+] as const;
+
+export interface PlatformMediaPathInput {
+  platform?: SupportedPlatform;
+  username: string;
+  category: string;
+  format: 'photo' | 'video';
+  shortcode?: string;
+  id?: string;
+  takenAt?: string;
+  slideIndex?: number;
+  highlightName?: string;
+  width?: number;
+  height?: number;
+  ext?: string;
+}
+
+export interface WaStatusMediaCandidate {
+  tag: 'video' | 'img' | 'canvas';
+  src: string;
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
+  playing?: boolean;
+  insideStatusOverlay?: boolean;
+}
+
+export interface FacebookRouteTarget {
+  mode: 'story' | 'reel';
+  bucketId: string;
+  storyId: string;
+  reelId: string;
+}
+
+export interface FacebookExtractedMediaRecord {
+  id: string;
+  kind: 'video' | 'photo';
+  url: string;
+  hdUrl: string;
+  sdUrl: string;
+  quality: 'hd' | 'sd' | 'original';
+  author: string;
+  width: number;
+  height: number;
+  takenAt: string;
+  hasDashOnly?: boolean;
+}
+
+/**
+ * Converts a MIME type string (e.g., "image/webp", "video/mp4; codecs=...")
+ * into a clean file extension without leading dot.
+ */
+export function mimeTypeToExtension(
+  mimeType: string | null | undefined,
+  fallbackFormat: 'photo' | 'video' = 'photo'
+): string {
+  const clean = String(mimeType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (clean === 'video/mp4') return 'mp4';
+  if (clean === 'video/webm') return 'webm';
+  if (clean === 'video/quicktime') return 'mov';
+  if (clean === 'image/jpeg' || clean === 'image/jpg') return 'jpg';
+  if (clean === 'image/png') return 'png';
+  if (clean === 'image/webp') return 'webp';
+  if (clean === 'image/gif') return 'gif';
+  return fallbackFormat === 'video' ? 'mp4' : 'jpg';
+}
+
+/**
+ * Cleans a WhatsApp contact name or Facebook author label extracted from the DOM
+ * so it becomes a safe, readable folder & filename prefix.
+ */
+export function sanitizePlatformContactName(
+  raw: string | null | undefined,
+  fallback = 'contact'
+): string {
+  const firstLine = String(raw || '')
+    .split(/[\r\n]+/)
+    .map((s) => s.trim())
+    .find((s) => s.length > 0);
+  if (!firstLine) return fallback;
+  const withoutStatusMeta = firstLine
+    .replace(/\b(?:today|yesterday|hari ini|kemarin)\s+(?:at|pukul)?\s*\d{1,2}[:.]\d{2}.*$/i, '')
+    .replace(/\b\d+\s*(?:m|h|d|min|mins|hr|hrs|menit|jam|detik)\s*(?:ago|lalu)?\b.*$/i, '')
+    .replace(/[\s·•\-–—|,]+$/g, '')
+    .replace(/^@+/, '')
+    .trim();
+  const clean = sanitizePathSegment(withoutStatusMeta || firstLine);
+  return clean || fallback;
+}
+
+/**
+ * Mirrors background.js::buildPath for Instagram (unchanged), WhatsApp Web Status,
+ * and Facebook Stories & Reels.
+ */
+export function buildMultiPlatformSavePath(
+  item: PlatformMediaPathInput,
+  config: FolderSettings
+): string {
+  const folders = String(config.baseFolder || 'RustySquirrel')
+    .split(/[\\/]/)
+    .map(sanitizeFolderSegment)
+    .filter(Boolean);
+
+  if (folders.length === 0) folders.push('RustySquirrel');
+
+  const platform: SupportedPlatform = item.platform || 'instagram';
+  if (platform === 'whatsapp') {
+    folders.push('WhatsApp');
+  } else if (platform === 'facebook') {
+    folders.push('Facebook');
+  }
+
+  const defaultUser =
+    platform === 'whatsapp'
+      ? 'whatsapp_contact'
+      : platform === 'facebook'
+        ? 'facebook_user'
+        : 'instagram_user';
+  const cleanUser = sanitizePathSegment(item.username) || defaultUser;
+
+  if (config.groupByUsername) {
+    folders.push(cleanUser);
+  }
+
+  if (config.groupByCategory) {
+    const cat = String(item.category || '').toLowerCase();
+    if (cat === 'status' || platform === 'whatsapp') {
+      folders.push('Status');
+    } else if (cat === 'reel' || cat === 'reels') {
+      folders.push('Reels');
+    } else if (cat === 'story' || cat === 'stories') {
+      folders.push('Stories');
+    } else if (cat === 'highlight' || cat === 'highlights') {
+      folders.push('Highlights');
+    } else if (cat === 'saved') {
+      folders.push(item.format === 'video' ? 'Reels' : 'Posts');
+    } else {
+      folders.push('Posts');
+    }
+  }
+
+  if (
+    platform === 'instagram' &&
+    item.category === 'highlight' &&
+    config.groupHighlightSubfolder &&
+    item.highlightName
+  ) {
+    const cleanHl = sanitizePathSegment(item.highlightName);
+    if (cleanHl) folders.push(cleanHl);
+  }
+
+  const safeExt = sanitizePathSegment(item.ext || '').toLowerCase();
+  const ext = safeExt || (item.format === 'video' ? 'mp4' : 'jpg');
+  const date = sanitizePathSegment(item.takenAt || new Date().toISOString().slice(0, 10));
+  const code = sanitizePathSegment(item.shortcode || item.id || 'media');
+  const slideSuffix = item.slideIndex ? `_${String(item.slideIndex).padStart(2, '0')}` : '';
+  const res = item.width && item.height ? `${item.width}x${item.height}` : 'HD';
+
+  let filename = `${cleanUser}_${date}_${code}${slideSuffix}.${ext}`;
+  if (config.filenameTemplate === 'date_shortcode') {
+    filename = `${date}_${code}${slideSuffix}_${res}.${ext}`;
+  } else if (config.filenameTemplate === 'username_shortcode') {
+    filename = `${cleanUser}_${code}${slideSuffix}_${res}.${ext}`;
+  } else if (config.filenameTemplate === 'shortcode_only') {
+    filename = `${code}${slideSuffix}_${res}.${ext}`;
+  }
+
+  return `${folders.join('/')}/${filename}`;
+}
+
+/**
+ * Mirrors wa_content.js::pickActiveWaStatusMediaCandidate.
+ * Picks the primary visible media element inside the WhatsApp Web Status Viewer
+ * while rejecting small avatars (<120px), tiny UI icons, and off-center previews.
+ */
+export function pickActiveWaStatusMediaCandidate(
+  candidates: WaStatusMediaCandidate[],
+  viewport: { width: number; height: number }
+): number {
+  if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+  const vpW = Math.max(320, viewport.width || 1280);
+  const vpH = Math.max(320, viewport.height || 800);
+  const vpCx = vpW / 2;
+  const vpCy = vpH / 2;
+
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (c.width < 120 || c.height < 120) continue;
+    const src = String(c.src || '').trim();
+    if (c.tag !== 'canvas' && !src) continue;
+    if (c.tag === 'img' && /^(?:https?:\/\/.*(?:pps\.whatsapp\.net|static\.whatsapp\.net))/i.test(src)) {
+      // Profile avatars / static emoji sprites are served from pps.whatsapp.net or static.whatsapp.net
+      continue;
+    }
+
+    const area = c.width * c.height;
+    const dist = Math.hypot(c.centerX - vpCx, c.centerY - vpCy);
+    const maxDist = Math.hypot(vpCx, vpCy) || 1;
+    const centerBonus = (1 - Math.min(1, dist / maxDist)) * 200000;
+    const overlayBonus = c.insideStatusOverlay ? 300000 : 0;
+    const tagBonus =
+      c.tag === 'video' ? (c.playing ? 500000 : 350000) : c.tag === 'img' ? 180000 : 60000;
+    const blobBonus = src.startsWith('blob:') ? 120000 : src.startsWith('data:image/') ? 80000 : 0;
+
+    const score = overlayBonus + tagBonus + blobBonus + centerBonus + Math.min(area, 1_500_000);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  return bestIdx;
+}
+
+/**
+ * Mirrors fb_content.js::parseFacebookMediaUrl.
+ * Matches Facebook Story and Reel routes on www.facebook.com and m.facebook.com.
+ */
+export function parseFacebookMediaUrl(rawUrl: string): FacebookRouteTarget | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'www.facebook.com' && host !== 'm.facebook.com' && host !== 'web.facebook.com') {
+    return null;
+  }
+
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  const parts = pathname.split('/').filter(Boolean);
+
+  // /stories/<bucketId>/<storyId> or /stories/<bucketId>
+  if (parts[0]?.toLowerCase() === 'stories' && parts.length >= 2) {
+    const bucketId = decodeURIComponent(parts[1] || '');
+    const storyId = decodeURIComponent(parts[2] || parsed.searchParams.get('story_fbid') || '');
+    return {
+      mode: 'story',
+      bucketId,
+      storyId,
+      reelId: '',
+    };
+  }
+
+  // /reel/<reelId> or /reels/<reelId> or /reels (feed)
+  if (parts[0]?.toLowerCase() === 'reel' && parts[1]) {
+    const id = decodeURIComponent(parts[1]);
+    if (/^[A-Za-z0-9_-]{4,}$/.test(id)) {
+      return { mode: 'reel', bucketId: '', storyId: '', reelId: id };
+    }
+  }
+  if (parts[0]?.toLowerCase() === 'reels') {
+    const second = parts[1] ? decodeURIComponent(parts[1]) : '';
+    const reelId = second && !['create', 'audio', 'saved'].includes(second.toLowerCase()) ? second : '';
+    if (second && ['create', 'audio', 'saved'].includes(second.toLowerCase())) {
+      return null;
+    }
+    return { mode: 'reel', bucketId: '', storyId: '', reelId };
+  }
+
+  return null;
+}
+
+function normalizeFbUrl(raw: unknown): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  if (!/^https:\/\//i.test(str)) return '';
+  return str.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+}
+
+function extractProgressiveUrls(node: Record<string, unknown>): { hdUrl: string; sdUrl: string } {
+  let hdUrl = '';
+  let sdUrl = '';
+
+  const inspectList = (arr: unknown) => {
+    if (!Array.isArray(arr)) return;
+    for (const entry of arr) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const url = normalizeFbUrl(e.progressive_url || e.url || e.playable_url);
+      if (!url) continue;
+      const meta = (e.metadata && typeof e.metadata === 'object' ? e.metadata : {}) as Record<
+        string,
+        unknown
+      >;
+      const quality = String(meta.quality || e.quality || '').toLowerCase();
+      if (quality === 'hd' && !hdUrl) {
+        hdUrl = url;
+      } else if (quality === 'sd' && !sdUrl) {
+        sdUrl = url;
+      } else if (!hdUrl && /hd|720|1080/i.test(quality)) {
+        hdUrl = url;
+      } else if (!sdUrl) {
+        sdUrl = url;
+      }
+    }
+  };
+
+  // Modern Meta GraphQL shape: videoDeliveryResponseFragment.videoDeliveryResponseResult.progressive_urls
+  const frag = node.videoDeliveryResponseFragment as Record<string, unknown> | undefined;
+  const fragRes = frag?.videoDeliveryResponseResult as Record<string, unknown> | undefined;
+  inspectList(fragRes?.progressive_urls);
+
+  const directRes = node.videoDeliveryResponseResult as Record<string, unknown> | undefined;
+  inspectList(directRes?.progressive_urls);
+  inspectList(node.progressive_urls);
+
+  // Classic Meta GraphQL fields
+  const legacyHd = normalizeFbUrl(
+    node.browser_native_hd_url || node.playable_url_quality_hd || node.hd_src || node.hd_src_no_ratelimit
+  );
+  const legacySd = normalizeFbUrl(
+    node.browser_native_sd_url || node.playable_url || node.sd_src || node.sd_src_no_ratelimit
+  );
+  if (!hdUrl && legacyHd) hdUrl = legacyHd;
+  if (!sdUrl && legacySd) sdUrl = legacySd;
+
+  return { hdUrl, sdUrl };
+}
+
+function extractAuthorNameFromNode(node: Record<string, unknown>, inheritedAuthor: string): string {
+  const owner = node.owner as Record<string, unknown> | undefined;
+  const actor = Array.isArray(node.actors)
+    ? (node.actors[0] as Record<string, unknown> | undefined)
+    : undefined;
+  const candidate =
+    owner?.name ||
+    owner?.username ||
+    actor?.name ||
+    (node.story_bucket_owner as Record<string, unknown> | undefined)?.name ||
+    (node.author as Record<string, unknown> | undefined)?.name ||
+    '';
+  const clean = String(candidate || '').trim();
+  return clean || inheritedAuthor;
+}
+
+/**
+ * Mirrors fb_hook.js::extractFacebookMediaRecordsFromPayload.
+ * Recursively traverses parsed Facebook GraphQL or SSR <script type="application/json"> objects
+ * to collect downloadable progressive MP4 videos and high-res Story images without hardcoded doc_ids.
+ */
+export function extractFacebookMediaRecordsFromPayload(
+  payload: unknown,
+  maxNodes = 4000
+): FacebookExtractedMediaRecord[] {
+  const results: FacebookExtractedMediaRecord[] = [];
+  const seen = new Map<string, FacebookExtractedMediaRecord>();
+  const stack: Array<{ value: unknown; author: string; storyId: string }> = [
+    { value: payload, author: '', storyId: '' },
+  ];
+  let visited = 0;
+
+  while (stack.length > 0 && visited < maxNodes) {
+    const current = stack.pop();
+    if (!current || !current.value || typeof current.value !== 'object') continue;
+    visited++;
+
+    if (Array.isArray(current.value)) {
+      for (let i = current.value.length - 1; i >= 0; i--) {
+        stack.push({
+          value: current.value[i],
+          author: current.author,
+          storyId: current.storyId,
+        });
+      }
+      continue;
+    }
+
+    const obj = current.value as Record<string, unknown>;
+    const author = extractAuthorNameFromNode(obj, current.author);
+    const nodeId = String(obj.id || obj.video_id || obj.story_id || obj.legacy_id || '').trim();
+    const activeStoryId =
+      obj.__typename === 'Story' || obj.story_card_info || obj.unified_stories
+        ? nodeId || current.storyId
+        : current.storyId;
+
+    // 1. Video detection (progressive_urls + legacy browser_native_* fields)
+    const { hdUrl, sdUrl } = extractProgressiveUrls(obj);
+    const dashManifests =
+      (obj.videoDeliveryResponseFragment as Record<string, unknown> | undefined)
+        ?.videoDeliveryResponseResult &&
+      ((obj.videoDeliveryResponseFragment as Record<string, unknown>)
+        .videoDeliveryResponseResult as Record<string, unknown>).dash_manifests;
+    const hasDash = Boolean(
+      obj.dash_manifest ||
+        obj.dash_manifest_xml_string ||
+        (Array.isArray(dashManifests) && dashManifests.length > 0)
+    );
+
+    if (hdUrl || sdUrl || (hasDash && nodeId)) {
+      const id = nodeId || activeStoryId || `fb_vid_${results.length + 1}`;
+      const bestUrl = hdUrl || sdUrl;
+      const quality: 'hd' | 'sd' = hdUrl ? 'hd' : 'sd';
+      const width = Number(obj.width || obj.original_width || 0) || 0;
+      const height = Number(obj.height || obj.original_height || 0) || 0;
+      const ts = Number(obj.publish_time || obj.creation_time || 0);
+      const takenAt =
+        ts > 1_000_000_000 ? new Date(ts * 1000).toISOString().slice(0, 10) : '';
+
+      const record: FacebookExtractedMediaRecord = {
+        id,
+        kind: 'video',
+        url: bestUrl,
+        hdUrl,
+        sdUrl,
+        quality,
+        author,
+        width,
+        height,
+        takenAt,
+        hasDashOnly: !bestUrl && hasDash,
+      };
+      const prev = seen.get(`video:${id}`);
+      if (!prev || (!prev.hdUrl && record.hdUrl) || (!prev.url && record.url) || (!prev.author && record.author)) {
+        seen.set(`video:${id}`, {
+          ...(prev || record),
+          ...record,
+          author: record.author || prev?.author || '',
+          hdUrl: record.hdUrl || prev?.hdUrl || '',
+          sdUrl: record.sdUrl || prev?.sdUrl || '',
+          url: record.hdUrl || prev?.hdUrl || record.sdUrl || prev?.sdUrl || '',
+          quality: record.hdUrl || prev?.hdUrl ? 'hd' : 'sd',
+          hasDashOnly: Boolean(!(record.hdUrl || prev?.hdUrl || record.sdUrl || prev?.sdUrl) && (record.hasDashOnly || prev?.hasDashOnly)),
+        });
+      }
+      // Also index under storyId if distinct so /stories/<bucket>/<storyId> lookup hits immediately
+      if (activeStoryId && activeStoryId !== id && bestUrl) {
+        seen.set(`video:${activeStoryId}`, {
+          ...seen.get(`video:${id}`)!,
+          id: activeStoryId,
+        });
+      }
+    }
+
+    // 2. Story Photo detection (Photo / GenericAttachmentMedia with image.uri)
+    const typename = String(obj.__typename || '');
+    const imgObj = (obj.full_width_image || obj.photo_image || obj.image) as
+      | Record<string, unknown>
+      | undefined;
+    const imgUri = normalizeFbUrl(imgObj?.uri);
+    const imgW = Number(imgObj?.width || obj.width || 0) || 0;
+    const imgH = Number(imgObj?.height || obj.height || 0) || 0;
+    const looksLikeMediaPhoto =
+      Boolean(imgUri) &&
+      !hdUrl &&
+      !sdUrl &&
+      (typename === 'Photo' ||
+        typename === 'StoryPhoto' ||
+        Boolean(obj.is_playable === false) ||
+        (imgW >= 400 && imgH >= 400)) &&
+      /fbcdn\.net/i.test(imgUri);
+
+    if (looksLikeMediaPhoto) {
+      const id = nodeId || activeStoryId || `fb_img_${results.length + 1}`;
+      const record: FacebookExtractedMediaRecord = {
+        id,
+        kind: 'photo',
+        url: imgUri,
+        hdUrl: imgUri,
+        sdUrl: '',
+        quality: 'original',
+        author,
+        width: imgW,
+        height: imgH,
+        takenAt: '',
+      };
+      const prev = seen.get(`photo:${id}`);
+      const prevArea = prev ? prev.width * prev.height : 0;
+      if (!prev || imgW * imgH >= prevArea) {
+        seen.set(`photo:${id}`, {
+          ...record,
+          author: record.author || prev?.author || '',
+        });
+      }
+      if (activeStoryId && activeStoryId !== id) {
+        seen.set(`photo:${activeStoryId}`, { ...seen.get(`photo:${id}`)!, id: activeStoryId });
+      }
+    }
+
+    // Push child objects
+    const keys = Object.keys(obj);
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const k = keys[i];
+      const v = obj[k];
+      if (v && typeof v === 'object') {
+        stack.push({ value: v, author, storyId: activeStoryId });
+      }
+    }
+  }
+
+  for (const rec of seen.values()) {
+    results.push(rec);
+  }
+  return results;
+}
+
+/**
+ * Picks the best matching Facebook media record for the active Story or Reel ID.
+ */
+export function pickBestFacebookMediaRecord(
+  records: FacebookExtractedMediaRecord[],
+  targetId: string,
+  preferredKind?: 'video' | 'photo'
+): FacebookExtractedMediaRecord | null {
+  if (!Array.isArray(records) || records.length === 0) return null;
+  const cleanTarget = String(targetId || '').trim();
+
+  const scoreRecord = (r: FacebookExtractedMediaRecord): number => {
+    let score = 0;
+    if (cleanTarget && r.id === cleanTarget) score += 100_000;
+    if (r.url) score += 50_000;
+    if (preferredKind && r.kind === preferredKind) score += 20_000;
+    if (r.quality === 'hd') score += 5_000;
+    if (r.quality === 'original') score += 4_000;
+    score += Math.min(r.width * r.height, 4_000_000) / 1000;
+    return score;
+  };
+
+  let best: FacebookExtractedMediaRecord | null = null;
+  let bestScore = -Infinity;
+
+  for (const r of records) {
+    if (cleanTarget && r.id !== cleanTarget && records.some((x) => x.id === cleanTarget && x.url)) {
+      continue;
+    }
+    const s = scoreRecord(r);
+    if (s > bestScore) {
+      bestScore = s;
+      best = r;
+    }
+  }
+
+  return best;
+}

@@ -1944,6 +1944,67 @@ ${savedSkipCollection ? '[UNSAVE] Post 2/' + savedTargetPosts + ' SKIPPED (in co
               </div>
             </div>
           </div>
+
+          <div
+            data-testid="extra-platforms-card"
+            className="md:col-span-12 liquid-glass rounded-3xl p-6 grid grid-cols-1 md:grid-cols-12 gap-5 items-start"
+          >
+            <div className="md:col-span-4 space-y-1.5">
+              <div className="font-mono text-xs font-semibold text-[#E1306C]">
+                {isEn ? '05. Optional Extra Platforms' : '05. Platform Tambahan Opsional'}
+              </div>
+              <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+                {isEn
+                  ? 'Stash WhatsApp Statuses & Facebook Stories/Reels'
+                  : 'Stash Status WhatsApp & Story/Reel Facebook'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {isEn
+                  ? 'Opt in per site inside extension Settings—Instagram-only users are never asked for extra permissions.'
+                  : 'Aktifkan terpisah di Pengaturan ekstensi—pengguna khusus Instagram tidak diminta izin tambahan.'}
+              </p>
+            </div>
+            <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <div className="min-w-0 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  WhatsApp Web Status (web.whatsapp.com)
+                </div>
+                <p>
+                  {isEn ? (
+                    <>
+                      Opens a draggable <strong>Rusty · WA Status</strong> dock when viewing photo or video Statuses and saves straight to:
+                    </>
+                  ) : (
+                    <>
+                      Memunculkan dock <strong>Rusty · WA Status</strong> saat membuka Status foto/video dan menyimpan otomatis ke:
+                    </>
+                  )}
+                </p>
+                <code className="block font-mono text-[11px] leading-relaxed break-all text-slate-700 dark:text-slate-300">
+                  Downloads/{settings.baseFolder || 'RustySquirrel'}/WhatsApp/&lt;{isEn ? 'Contact' : 'Kontak'}&gt;/Status/
+                </code>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Facebook Stories &amp; Reels (facebook.com)
+                </div>
+                <p>
+                  {isEn ? (
+                    <>
+                      Shows <strong>Rusty · FB Story</strong> or <strong>Rusty · FB Reels</strong> to Stash original photos and progressive MP4 videos into:
+                    </>
+                  ) : (
+                    <>
+                      Menampilkan <strong>Rusty · FB Story</strong> atau <strong>Rusty · FB Reels</strong> untuk Stash foto asli &amp; video MP4 ke:
+                    </>
+                  )}
+                </p>
+                <code className="block font-mono text-[11px] leading-relaxed break-all text-slate-700 dark:text-slate-300">
+                  Downloads/{settings.baseFolder || 'RustySquirrel'}/Facebook/&lt;{isEn ? 'Author' : 'Akun'}&gt;/Stories|Reels/
+                </code>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

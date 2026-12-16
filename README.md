@@ -27,8 +27,11 @@ Rusty Squirrel uses three squirrel-inspired actions across Instagram:
   Downloads/RustySquirrel/<username>/Reels/
   Downloads/RustySquirrel/<username>/Stories/
   Downloads/RustySquirrel/<username>/Highlights/<Highlight_Title>/
+  Downloads/RustySquirrel/WhatsApp/<Contact>/Status/        (optional opt-in)
+  Downloads/RustySquirrel/Facebook/<Author>/Stories|Reels/  (optional opt-in)
   ```
   Items archived from **Saved** automatically route into their true Instagram category (`Posts` or `Reels`) instead of creating a redundant `saved` folder.
+- **Optional Extra Platforms (Stash Only)**: Enable **WhatsApp Web Status** (`web.whatsapp.com`) and/or **Facebook Stories & Reels** (`facebook.com`) individually inside extension **Settings** via MV3 `optional_host_permissions`—Instagram-only users are never prompted for extra site access at install time.
 - **Unified Floating Docks & Acorn Mode**: Compact, draggable floating docks tailored to **Saved** (top-center default), **Profile**, **Reel**, and **Story/Highlight** pages—with collapsible advanced options, live per-file byte/percentage progress, and one-click collapse into a tiny **Acorn** icon.
 - **Forage Mode on Saved & Profile Pages**:
   - Open any `/saved/` page or Instagram profile (`/<username>/`, `/reels/`, `/tagged/`) and click **Forage** on the floating dock to sift posts with your keyboard (automatically opens the first post if no modal is open):
@@ -104,7 +107,7 @@ Alternatively, **Standard Browser** and **Single `.zip` Bundle** modes work out 
 | `npm run build` | Build the companion web app to `dist/` |
 | `npm run build:extension` | Generate unpacked MV3 extension files and `.zip` packages in `release-dist/` |
 | `npm run version:bump` | Bump the Semantic Version in `package.json` (`patch`, `minor`, or `major`) and promote `## [Unreleased]` in `CHANGELOG.md` |
-| `npm test` | Run the Node.js unit test suite (`src/utils/rustEngine.test.ts`) |
+| `npm test` | Run the Node.js unit test suites (`rustEngine.test.ts` & `platformStash.test.ts`) |
 | `npm run lint` | Run TypeScript type-checking (`tsc --noEmit`) |
 | `npm run clean` | Remove `dist/` and `release-dist/` build artifacts |
 
@@ -150,7 +153,9 @@ Rusty Squirrel only requests the minimum Manifest V3 permissions required to fun
 - **`downloads`** — Save media files and `.zip` bundles into your browser's Downloads directory.
 - **`storage`** — Persist your settings, local download history, and diagnostic logs in `chrome.storage.local`.
 - **`activeTab`** — Detect the active Instagram tab when opening the extension popup.
-- **Host Permissions** (`https://www.instagram.com/*`, `https://*.cdninstagram.com/*`, `https://*.fbcdn.net/*`) — Read media URLs on Instagram and fetch original-quality image/video bytes directly from Instagram's CDNs.
+- **`scripting`** — Dynamically register or unregister the optional WhatsApp Web and Facebook Stash scripts only when enabled by the user in Settings.
+- **Host Permissions** (`https://www.instagram.com/*`, `https://*.cdninstagram.com/*`, `https://*.fbcdn.net/*`) — Read media URLs on Instagram and fetch original-quality image/video bytes directly from Meta CDNs.
+- **Optional Host Permissions** (`https://web.whatsapp.com/*`, `https://www.facebook.com/*`, `https://m.facebook.com/*`) — Never requested at install; granted or revoked individually in extension Settings for optional Stash docks.
 
 No external domains are contacted, and no cookies, tokens, or downloaded media ever leave your device.
 

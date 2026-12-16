@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.10.0",
+  "version": "1.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist release-dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/rustEngine.test.ts",
+    "test": "tsx --test src/utils/rustEngine.test.ts src/utils/platformStash.test.ts",
     "build:extension": "tsx scripts/build-extension.ts",
     "version:bump": "tsx scripts/bump-version.ts"
   },

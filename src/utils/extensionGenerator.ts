@@ -1,5 +1,6 @@
 import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
 import { getActiveExtensionVersion } from './extensionVersion';
+import { generateExtraPlatformScripts } from './extraPlatformsExtension';
 import type { FolderSettings } from './rustEngine';
 import type { ZipFileEntry } from './zipBuilder';
 
@@ -58,11 +59,16 @@ export function generateExtensionFiles(
       version: extensionVersion,
       description:
         'Stash & Hoard Instagram photos, Reels, Stories, Highlights, and Saved posts locally in original quality.',
-      permissions: ['downloads', 'storage', 'activeTab'],
+      permissions: ['downloads', 'storage', 'activeTab', 'scripting'],
       host_permissions: [
         'https://www.instagram.com/*',
         'https://*.cdninstagram.com/*',
         'https://*.fbcdn.net/*',
+      ],
+      optional_host_permissions: [
+        'https://web.whatsapp.com/*',
+        'https://www.facebook.com/*',
+        'https://m.facebook.com/*',
       ],
       action: {
         default_popup: 'popup.html',
@@ -458,6 +464,154 @@ echo "Selesai! Artefak WASM siap di folder ../wasm/"
 // Antrean berjeda 350ms untuk keamanan rate-limit anti HTTP 429.
 
 const DEFAULT_CONFIG = ${defaultConfigJson};
+const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
+const FB_HOST_ORIGINS = ['https://www.facebook.com/*', 'https://m.facebook.com/*'];
+
+async function hasOriginsPermission(origins) {
+  try {
+    if (!chrome.permissions?.contains) return false;
+    return await chrome.permissions.contains({ origins });
+  } catch {
+    return false;
+  }
+}
+
+async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile) {
+  if (!chrome.tabs?.query || !chrome.scripting?.executeScript) return 0;
+  let injected = 0;
+  try {
+    const tabs = await chrome.tabs.query({ url: origins });
+    for (const tab of tabs || []) {
+      if (typeof tab?.id !== 'number') continue;
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: [hookFile],
+          world: 'MAIN',
+        });
+      } catch {
+        // Ignore restricted or unloaded tabs
+      }
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: [contentFile],
+          world: 'ISOLATED',
+        });
+        injected++;
+      } catch {
+        // Ignore restricted or unloaded tabs
+      }
+    }
+  } catch {
+    // Ignore tabs query errors
+  }
+  return injected;
+}
+
+async function syncExtraPlatformScripts(options = {}) {
+  const waGranted = await hasOriginsPermission(WA_HOST_ORIGINS);
+  const fbGranted = await hasOriginsPermission(FB_HOST_ORIGINS);
+
+  if (!chrome.scripting?.registerContentScripts) {
+    return { ok: false, waGranted, fbGranted, error: 'scripting_unavailable' };
+  }
+
+  const managedIds = [
+    'rusty-wa-hook',
+    'rusty-wa-content',
+    'rusty-fb-hook',
+    'rusty-fb-content',
+  ];
+
+  try {
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: managedIds });
+    const existingIds = new Set((existing || []).map((s) => s.id));
+    const toUnregister = [];
+    const toRegister = [];
+
+    if (waGranted) {
+      if (!existingIds.has('rusty-wa-hook')) {
+        toRegister.push({
+          id: 'rusty-wa-hook',
+          matches: WA_HOST_ORIGINS,
+          js: ['wa_hook.js'],
+          runAt: 'document_start',
+          world: 'MAIN',
+          persistAcrossSessions: true,
+        });
+      }
+      if (!existingIds.has('rusty-wa-content')) {
+        toRegister.push({
+          id: 'rusty-wa-content',
+          matches: WA_HOST_ORIGINS,
+          js: ['wa_content.js'],
+          runAt: 'document_idle',
+          world: 'ISOLATED',
+          persistAcrossSessions: true,
+        });
+      }
+    } else {
+      if (existingIds.has('rusty-wa-hook')) toUnregister.push('rusty-wa-hook');
+      if (existingIds.has('rusty-wa-content')) toUnregister.push('rusty-wa-content');
+    }
+
+    if (fbGranted) {
+      if (!existingIds.has('rusty-fb-hook')) {
+        toRegister.push({
+          id: 'rusty-fb-hook',
+          matches: FB_HOST_ORIGINS,
+          js: ['fb_hook.js'],
+          runAt: 'document_start',
+          world: 'MAIN',
+          persistAcrossSessions: true,
+        });
+      }
+      if (!existingIds.has('rusty-fb-content')) {
+        toRegister.push({
+          id: 'rusty-fb-content',
+          matches: FB_HOST_ORIGINS,
+          js: ['fb_content.js'],
+          runAt: 'document_idle',
+          world: 'ISOLATED',
+          persistAcrossSessions: true,
+        });
+      }
+    } else {
+      if (existingIds.has('rusty-fb-hook')) toUnregister.push('rusty-fb-hook');
+      if (existingIds.has('rusty-fb-content')) toUnregister.push('rusty-fb-content');
+    }
+
+    if (toUnregister.length > 0) {
+      await chrome.scripting.unregisterContentScripts({ ids: toUnregister });
+    }
+    if (toRegister.length > 0) {
+      await chrome.scripting.registerContentScripts(toRegister);
+    }
+
+    let injectedTabs = 0;
+    if (options.injectExistingTabs) {
+      if (waGranted && (!options.platform || options.platform === 'whatsapp')) {
+        injectedTabs += await injectScriptsIntoMatchingTabs(
+          WA_HOST_ORIGINS,
+          'wa_hook.js',
+          'wa_content.js'
+        );
+      }
+      if (fbGranted && (!options.platform || options.platform === 'facebook')) {
+        injectedTabs += await injectScriptsIntoMatchingTabs(
+          FB_HOST_ORIGINS,
+          'fb_hook.js',
+          'fb_content.js'
+        );
+      }
+    }
+
+    return { ok: true, waGranted, fbGranted, injectedTabs };
+  } catch (err) {
+    return { ok: false, waGranted, fbGranted, error: err?.message || 'sync_failed' };
+  }
+}
 
 chrome.runtime.onInstalled.addListener(async () => {
   const existing = await chrome.storage.local.get('rustySquirrelConfig');
@@ -468,6 +622,19 @@ chrome.runtime.onInstalled.addListener(async () => {
       rustySquirrelConfig: { ...existing.rustySquirrelConfig, baseFolder: 'RustySquirrel' },
     });
   }
+  await syncExtraPlatformScripts();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  syncExtraPlatformScripts().catch(() => {});
+});
+
+chrome.permissions?.onAdded?.addListener(() => {
+  syncExtraPlatformScripts().catch(() => {});
+});
+
+chrome.permissions?.onRemoved?.addListener(() => {
+  syncExtraPlatformScripts().catch(() => {});
 });
 
 function sanitizeSegment(input) {
@@ -491,6 +658,7 @@ function sanitizeFolderSegment(input) {
 
 function resolveCategoryFolder(category, format) {
   const cat = String(category || '').toLowerCase();
+  if (cat === 'status') return 'Status';
   if (cat === 'reel' || cat === 'reels') return 'Reels';
   if (cat === 'story' || cat === 'stories') return 'Stories';
   if (cat === 'highlight' || cat === 'highlights') return 'Highlights';
@@ -505,18 +673,31 @@ function buildPath(item, config) {
     .filter(Boolean);
 
   if (folders.length === 0) folders.push('RustySquirrel');
-  if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || 'instagram_user');
+
+  const platform = String(item.platform || '').toLowerCase();
+  if (platform === 'whatsapp') folders.push('WhatsApp');
+  else if (platform === 'facebook') folders.push('Facebook');
+
+  const fallbackUser =
+    platform === 'whatsapp'
+      ? 'whatsapp_contact'
+      : platform === 'facebook'
+        ? 'facebook_user'
+        : 'instagram_user';
+
+  if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || fallbackUser);
   if (config.groupByCategory) folders.push(resolveCategoryFolder(item.category, item.format));
   if (item.category === 'highlight' && config.groupHighlightSubfolder && item.highlightName) {
     const cleanHl = sanitizeSegment(item.highlightName);
     if (cleanHl) folders.push(cleanHl);
   }
 
-  const ext = item.format === 'video' ? 'mp4' : 'jpg';
+  const rawExt = String(item.ext || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const ext = rawExt || (item.format === 'video' ? 'mp4' : 'jpg');
   const date = sanitizeSegment(item.takenAt || new Date().toISOString().slice(0, 10));
   const code = sanitizeSegment(item.shortcode || item.id || 'media');
   const slideSuffix = item.slideIndex ? \`_\${String(item.slideIndex).padStart(2, '0')}\` : '';
-  const user = sanitizeSegment(item.username || 'ig');
+  const user = sanitizeSegment(item.username || (platform === 'whatsapp' ? 'wa' : platform === 'facebook' ? 'fb' : 'ig'));
   const res = item.width && item.height ? \`\${item.width}x\${item.height}\` : 'HD';
 
   let filename = \`\${user}_\${date}_\${code}\${slideSuffix}.\${ext}\`;
@@ -1438,8 +1619,130 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
   };
 }
 
+function decodeDataUrlToUint8Array(dataUrl) {
+  const raw = String(dataUrl || '');
+  const commaIdx = raw.indexOf(',');
+  if (!raw.startsWith('data:') || commaIdx < 0) {
+    throw new Error('Invalid media data URL');
+  }
+  const meta = raw.slice(5, commaIdx);
+  const body = raw.slice(commaIdx + 1);
+  if (meta.includes(';base64')) {
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  const decoded = decodeURIComponent(body);
+  return new TextEncoder().encode(decoded);
+}
+
+async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
+  if (!dataUrl || !String(dataUrl).startsWith('data:')) {
+    return { ok: false, error: 'Missing media data' };
+  }
+  const stored = await chrome.storage.local.get('rustySquirrelConfig');
+  const config = { ...DEFAULT_CONFIG, ...(stored.rustySquirrelConfig || {}) };
+  const relPath = buildPath(item || {}, config);
+
+  if (config.downloadMode === 'direct_folder') {
+    try {
+      const handle = await loadExtensionDirHandle();
+      const perm = await handle?.queryPermission?.({ mode: 'readwrite' });
+      if (handle && perm === 'granted') {
+        const bytes = decodeDataUrlToUint8Array(dataUrl);
+        const { dirs, filename } = normalizeRelativeFolderPartsBg(relPath, handle.name);
+        let curDir = handle;
+        for (const seg of dirs) {
+          curDir = await curDir.getDirectoryHandle(seg, { create: true });
+        }
+        const { fileHandle, finalName } = await resolveUniqueFileHandleBg(
+          curDir,
+          filename,
+          config.conflictAction || 'uniquify'
+        );
+        const writable = await fileHandle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        const displayPath = [handle.name, ...dirs, finalName].filter(Boolean).join('/');
+        await recordDownloadHistoryAndStats([
+          {
+            id: \`data_direct_\${Date.now()}\`,
+            timestamp: new Date().toISOString(),
+            username: String(item?.username || 'whatsapp_contact'),
+            category: String(item?.category || 'status'),
+            shortcode: String(item?.shortcode || ''),
+            parentMediaId: String(item?.id || ''),
+            format: item?.format === 'video' ? 'video' : 'photo',
+            filename: displayPath,
+            source: \`\${source}:direct\`,
+            unsaved: false,
+          },
+        ]);
+        return {
+          ok: true,
+          filename: displayPath,
+          folderName: handle.name || '',
+          mode: 'direct_folder',
+        };
+      }
+    } catch {
+      // Fall through to standard chrome.downloads
+    }
+  }
+
+  const downloadId = await chrome.downloads.download({
+    url: dataUrl,
+    filename: relPath,
+    conflictAction: config.conflictAction || 'uniquify',
+    saveAs: false,
+  });
+  const waitRes = await waitForDownloadComplete(downloadId, 45000);
+  const completed = Boolean(waitRes?.ok);
+  if (completed) {
+    await recordDownloadHistoryAndStats([
+      {
+        id: \`data_\${Date.now()}_\${downloadId}\`,
+        timestamp: new Date().toISOString(),
+        username: String(item?.username || 'whatsapp_contact'),
+        category: String(item?.category || 'status'),
+        shortcode: String(item?.shortcode || ''),
+        parentMediaId: String(item?.id || ''),
+        format: item?.format === 'video' ? 'video' : 'photo',
+        filename: relPath,
+        source,
+        unsaved: false,
+      },
+    ]);
+  }
+  return {
+    ok: completed,
+    downloadId,
+    filename: relPath,
+    mode: 'browser',
+    error: completed ? '' : 'download_failed',
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const tabId = sender?.tab?.id ?? null;
+  if (message?.type === 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS') {
+    syncExtraPlatformScripts({
+      injectExistingTabs: Boolean(message.injectExistingTabs),
+      platform: message.platform || '',
+    })
+      .then((payload) => sendResponse(payload))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === 'RUSTY_SQUIRREL_SAVE_DATA_ITEM') {
+    saveDataUrlItem(message.item, message.dataUrl, message.source || 'wa_status')
+      .then((payload) => sendResponse(payload))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (message?.type === 'RUSTY_SQUIRREL_DOWNLOAD_BATCH') {
     downloadMediaList(message.items || [], message.options || {}, tabId)
       .then((payload) => sendResponse({ ok: true, ...payload }))
@@ -9469,6 +9772,28 @@ themeToggle.addEventListener('click', async () => {
       </form>
 
       <div class="card-stack records-stack">
+        <section class="glass-card" id="extraPlatformsCard">
+          <h2 data-i18n="extraPlatformsSection">Platform Tambahan Opsional (Khusus Stash)</h2>
+          <p class="section-sub" data-i18n="extraPlatformsSub" style="margin-bottom: 12px;">Aktifkan izin situs secara terpisah agar Rusty tetap 100% minimal untuk pengguna Instagram saja. Izin dapat dicabut kapan saja.</p>
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="waStatusTitle">WhatsApp Web Status (web.whatsapp.com)</strong>
+                <small data-i18n="waStatusDesc">Tampilkan dock Rusty · WA Status saat membuka Status foto/video — tersimpan ke Downloads/RustySquirrel/WhatsApp/&lt;Kontak&gt;/Status/</small>
+              </span>
+              <input id="toggleWaStatus" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="fbMediaTitle">Facebook Stories &amp; Reels (facebook.com)</strong>
+                <small data-i18n="fbMediaDesc">Tampilkan dock Rusty · FB Story &amp; FB Reels untuk Stash foto/video asli — tersimpan ke Downloads/RustySquirrel/Facebook/&lt;Akun&gt;/Stories|Reels/</small>
+              </span>
+              <input id="toggleFbMedia" type="checkbox" />
+            </label>
+          </div>
+          <p id="extraPlatformsStatus" class="hint-text" role="status" aria-live="polite" style="margin-top: 10px;"></p>
+        </section>
+
         <section class="glass-card" id="dupScannerCard">
           <div class="section-head">
             <div>
@@ -10420,6 +10745,18 @@ const OPTIONS_I18N = {
     dupClearSel: 'Batal Pilih',
     dupCancel: 'Batal',
     dupConfirmOk: 'Ya, Hapus Permanen',
+    extraPlatformsSection: 'Platform Tambahan Opsional (Khusus Stash)',
+    extraPlatformsSub: 'Aktifkan izin situs secara terpisah agar Rusty tetap minimal untuk pengguna Instagram saja. Izin bisa dicabut kapan saja.',
+    waStatusTitle: 'WhatsApp Web Status (web.whatsapp.com)',
+    waStatusDesc: 'Tampilkan dock Rusty · WA Status saat membuka Status foto/video — tersimpan ke Downloads/RustySquirrel/WhatsApp/<Kontak>/Status/',
+    fbMediaTitle: 'Facebook Stories & Reels (facebook.com)',
+    fbMediaDesc: 'Tampilkan dock Rusty · FB Story & FB Reels untuk Stash foto/video asli — tersimpan ke Downloads/RustySquirrel/Facebook/<Akun>/Stories|Reels/',
+    extraWaEnabled: '✓ WhatsApp Web Status aktif. Buka atau refresh tab web.whatsapp.com lalu klik Status untuk memunculkan dock Rusty · WA Status.',
+    extraWaDisabled: 'Izin WhatsApp Web dicabut. Rusty tidak lagi berjalan di web.whatsapp.com.',
+    extraFbEnabled: '✓ Facebook Stories & Reels aktif. Buka Story atau Reel di facebook.com untuk memunculkan dock Rusty · FB Story / FB Reels.',
+    extraFbDisabled: 'Izin Facebook dicabut. Rusty tidak lagi berjalan di facebook.com.',
+    extraDenied: 'Izin situs ditolak oleh browser — fitur tetap nonaktif.',
+    extraUnsupported: 'API izin opsional tidak tersedia pada browser ini.',
   },
   en: {
     pageTitle: 'Settings — Rusty Squirrel',
@@ -10524,6 +10861,18 @@ const OPTIONS_I18N = {
     dupClearSel: 'Clear',
     dupCancel: 'Cancel',
     dupConfirmOk: 'Confirm Delete',
+    extraPlatformsSection: 'Optional Extra Platforms (Stash Only)',
+    extraPlatformsSub: 'Opt in per site so Rusty stays minimal for Instagram-only users. You can revoke site permissions anytime.',
+    waStatusTitle: 'WhatsApp Web Status (web.whatsapp.com)',
+    waStatusDesc: 'Show the Rusty · WA Status dock when viewing photo/video Statuses — saves to Downloads/RustySquirrel/WhatsApp/<Contact>/Status/',
+    fbMediaTitle: 'Facebook Stories & Reels (facebook.com)',
+    fbMediaDesc: 'Show the Rusty · FB Story & FB Reels dock to Stash original photos/videos — saves to Downloads/RustySquirrel/Facebook/<Author>/Stories|Reels/',
+    extraWaEnabled: '✓ WhatsApp Web Status enabled. Open or reload web.whatsapp.com and view a Status to see the Rusty · WA Status dock.',
+    extraWaDisabled: 'WhatsApp Web permission removed. Rusty no longer runs on web.whatsapp.com.',
+    extraFbEnabled: '✓ Facebook Stories & Reels enabled. Open any Story or Reel on facebook.com to see the Rusty · FB Story / FB Reels dock.',
+    extraFbDisabled: 'Facebook permission removed. Rusty no longer runs on facebook.com.',
+    extraDenied: 'Browser permission prompt was declined — feature remains off.',
+    extraUnsupported: 'Optional permissions API is unavailable in this browser.',
   },
 };
 
@@ -10890,11 +11239,85 @@ resetDirectFolderBtn?.addEventListener('click', async () => {
   saveStatus.textContent = t('directFolderResetNote');
 });
 
+const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
+const FB_HOST_ORIGINS = ['https://www.facebook.com/*', 'https://m.facebook.com/*'];
+const toggleWaStatusInput = document.getElementById('toggleWaStatus');
+const toggleFbMediaInput = document.getElementById('toggleFbMedia');
+const extraPlatformsStatus = document.getElementById('extraPlatformsStatus');
+
+async function refreshExtraPlatformToggles() {
+  if (!chrome.permissions?.contains) return;
+  try {
+    const [waGranted, fbGranted] = await Promise.all([
+      chrome.permissions.contains({ origins: WA_HOST_ORIGINS }),
+      chrome.permissions.contains({ origins: FB_HOST_ORIGINS }),
+    ]);
+    if (toggleWaStatusInput) toggleWaStatusInput.checked = Boolean(waGranted);
+    if (toggleFbMediaInput) toggleFbMediaInput.checked = Boolean(fbGranted);
+  } catch {
+    // Ignore permissions read errors
+  }
+}
+
+async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
+  if (!inputEl) return;
+  if (!chrome.permissions?.request || !chrome.permissions?.remove) {
+    inputEl.checked = !inputEl.checked;
+    if (extraPlatformsStatus) extraPlatformsStatus.textContent = t('extraUnsupported');
+    return;
+  }
+  const wantEnable = Boolean(inputEl.checked);
+  try {
+    if (wantEnable) {
+      const granted = await chrome.permissions.request({ origins });
+      if (!granted) {
+        inputEl.checked = false;
+        if (extraPlatformsStatus) extraPlatformsStatus.textContent = t('extraDenied');
+        return;
+      }
+      await chrome.runtime.sendMessage({
+        type: 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS',
+        injectExistingTabs: true,
+        platform: platformKey,
+      });
+      if (extraPlatformsStatus) {
+        extraPlatformsStatus.textContent =
+          platformKey === 'whatsapp' ? t('extraWaEnabled') : t('extraFbEnabled');
+      }
+    } else {
+      await chrome.permissions.remove({ origins });
+      await chrome.runtime.sendMessage({
+        type: 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS',
+        injectExistingTabs: false,
+        platform: platformKey,
+      });
+      if (extraPlatformsStatus) {
+        extraPlatformsStatus.textContent =
+          platformKey === 'whatsapp' ? t('extraWaDisabled') : t('extraFbDisabled');
+      }
+    }
+  } catch (err) {
+    await refreshExtraPlatformToggles();
+    if (extraPlatformsStatus) {
+      extraPlatformsStatus.textContent = err?.message || t('extraDenied');
+    }
+  }
+}
+
+toggleWaStatusInput?.addEventListener('change', () => {
+  handleExtraPlatformToggle(toggleWaStatusInput, WA_HOST_ORIGINS, 'whatsapp');
+});
+
+toggleFbMediaInput?.addEventListener('change', () => {
+  handleExtraPlatformToggle(toggleFbMediaInput, FB_HOST_ORIGINS, 'facebook');
+});
+
 async function init() {
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const merged = { ...DEFAULT_CONFIG, ...(stored?.rustySquirrelConfig || {}) };
   applyConfigToForm(merged);
   await refreshDirectFolderState();
+  await refreshExtraPlatformToggles();
 }
 
 languageSelect?.addEventListener('change', () => {
@@ -12165,14 +12588,25 @@ dupScanOtherBtn?.addEventListener('click', async () => {
 init().then(() => loadLocalRecords());
 `;
 
+  const extraScripts = generateExtraPlatformScripts({
+    extensionVersion,
+    embeddedRustyIconDataUrl,
+    defaultConfigJson,
+  });
+
   const readmeMd = isEn
     ? `# Rusty Squirrel v${extensionVersion} — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
 ## Stash, Hoard & Forage
 - **Stash** (single save): Save 1 post, 1 reel, or 1 active Story/Highlight slide in highest native quality.
 - **Hoard** (bulk archive): Collect many posts at once from Profiles, Saved Posts, or all Story/Highlight slides (default limit: **30** posts, \`0\` = all).
-- **Forage** (sift one by one on Saved & Profile): Click **Forage** on either the \`Rusty · Saved\` or \`Rusty · Profile\` dock, then press **Y** (Stash + Next post — plus Auto-unsave on Saved), **N** (Skip -> Next post), or **Esc** to exit.
+- **Forage** (sift one by one on Saved & Profile): Click **Forage** on either the \`Rusty · Saved\` or \`Rusty · Profile\` dock, then press **Y** (Stash + Next post — plus Auto-unsave on Saved), **H** (Next carousel slide), **N** (Skip -> Next post), or **Esc** to exit.
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
+
+## Optional Extra Platforms (Stash Only)
+Enable either site opt-in anytime in extension **Settings -> Optional Extra Platforms** (uses MV3 \`optional_host_permissions\`, so Instagram-only users are never prompted at install):
+- **WhatsApp Web Status** (\`web.whatsapp.com\`): Opens a draggable \`Rusty · WA Status\` dock when viewing photo or video Statuses and saves to \`Downloads/RustySquirrel/WhatsApp/<Contact>/Status/\`.
+- **Facebook Stories & Reels** (\`facebook.com\`): Opens a draggable \`Rusty · FB Story\` or \`Rusty · FB Reels\` dock to Stash original photos and progressive MP4 videos to \`Downloads/RustySquirrel/Facebook/<Author>/Stories|Reels/\`.
 
 ## Verified Features
 - **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Keep collections, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
@@ -12180,11 +12614,11 @@ init().then(() => loadLocalRecords());
 - **Optional Download Modes to Bypass Save As Dialogs**: Keeps standard Chrome/Brave downloads as default, with two optional modes in **Settings**:
   - **Direct Folder Write**: Uses the File System Access API to write files directly into a user-chosen folder with zero browser Save As popups.
   - **Single .zip Bundle**: Combines multi-slide or Hoard batches into 1 \`.zip\` archive (auto-splitting around 40 MB if very large) so Save As prompts only once per batch.
-- **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates Popup, Settings, and all 4 floating docks immediately.
+- **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates Popup, Settings, and all floating docks immediately.
 - **Sequential Stash Queue & Persistent ✓ Stashed Badges**: Clicking **Stash** on multiple posts adds them to a rate-limit-safe FIFO queue (with a live mini queue bar & cancel button), waits for verified completion, and marks each post permanently as **✓ Stashed** across scrolling and reloads.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
 - **Verified Local Duplicate Scanner (Settings Page)**: Scans your \`RustySquirrel\` folder 100% locally using SHA-256 + direct byte-for-byte verification for exact duplicates, and visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates listed separately.
-- **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only \`host_permissions\`.
+- **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only default \`host_permissions\`.
 
 ## How to Install in Google Chrome / Brave
 1. Extract this ZIP archive to a permanent folder on your computer.
@@ -12209,8 +12643,13 @@ chmod +x build-wasm.sh
 ## Kamus si Rusty: Stash, Hoard & Forage
 - **Stash** (*memungut* — satuan): Mengunduh cepat 1 post, 1 reel, atau 1 slide Story/Highlight dalam kualitas asli tertinggi.
 - **Hoard** (*mengumpulkan / mengoleksi* — massal): Mengunduh banyak konten sekaligus dari Profil, Saved, atau seluruh slide Story/Highlight (batas default **30** post, \`0\` = semua).
-- **Forage** (*memilah* — satu per satu di Saved & Profil): Klik **Forage** di dock \`Rusty · Saved\` atau \`Rusty · Profile\`, lalu tekan **Y** (Stash + Next post — plus Unsave otomatis di Saved), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
+- **Forage** (*memilah* — satu per satu di Saved & Profil): Klik **Forage** di dock \`Rusty · Saved\` atau \`Rusty · Profile\`, lalu tekan **Y** (Stash + Next post — plus Unsave otomatis di Saved), **H** (Slide carousel berikutnya), **N** (Lewati -> Next post), atau **Esc** untuk keluar.
 - **Struktur Folder Rapi**: Seluruh file tersimpan di \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Konten dari Saved otomatis masuk ke kategori Instagram aslinya (\`Posts\` atau \`Reels\`) tanpa folder \`saved\` terpisah.
+
+## Platform Tambahan Opsional (Khusus Stash)
+Aktifkan kapan saja di halaman **Pengaturan ekstensi -> Platform Tambahan Opsional** (menggunakan \`optional_host_permissions\` MV3, jadi pengguna khusus Instagram tidak diminta izin tambahan saat memasang):
+- **WhatsApp Web Status** (\`web.whatsapp.com\`): Memunculkan dock \`Rusty · WA Status\` saat membuka Status foto/video lalu menyimpannya ke \`Downloads/RustySquirrel/WhatsApp/<Kontak>/Status/\`.
+- **Facebook Stories & Reels** (\`facebook.com\`): Memunculkan dock \`Rusty · FB Story\` atau \`Rusty · FB Reels\` untuk Stash foto asli & video MP4 ke \`Downloads/RustySquirrel/Facebook/<Akun>/Stories|Reels/\`.
 
 ## Fitur Terverifikasi
 - **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Pertahankan koleksi, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
@@ -12218,7 +12657,7 @@ chmod +x build-wasm.sh
 - **Mode Unduhan Opsional untuk Melewati Dialog Save As**: Mempertahankan unduhan standar Chrome/Brave sebagai bawaan, ditambah dua mode opsional di halaman **Pengaturan**:
   - **Tulis Langsung ke Folder**: Memakai File System Access API untuk menulis file langsung ke folder pilihan Anda tanpa dialog Save As sama sekali.
   - **Bundel 1 File .zip**: Menggabungkan banyak slide atau batch Hoard ke 1 arsip \`.zip\` (otomatis terpecah per ~40 MB jika sangat besar) agar dialog Save As hanya muncul sekali per batch.
-- **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, Pengaturan, dan seluruh 4 dock mengambang di Instagram.
+- **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, Pengaturan, dan seluruh dock mengambang.
 - **Antrean Stash Berurutan & Penanda ✓ Stashed Persisten**: Klik **Stash** di beberapa postingan berurutan untuk masuk antrean FIFO anti rate-limit lengkap dengan bilah antrean mini & penanda **✓ Stashed** yang tetap utuh lintas scroll dan reload.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
 - **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Pengaturan)**: Memindai folder \`RustySquirrel\` secara 100% lokal dengan SHA-256 + byte-per-byte untuk duplikat identik, serta dHash/aHash + piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi yang didaftarkan terpisah.
@@ -12324,6 +12763,42 @@ chmod +x build-wasm.sh
         ? 'Bilingual ID/EN content script for Posts, Stories/Highlights, Fullscreen Reels & Saved Posts'
         : 'Skrip konten dwibahasa ID/EN untuk Postingan, Story/Highlight, Reels layar penuh & Tersimpan',
       content: contentJs,
+    },
+    {
+      path: 'wa_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional MAIN-world blob cache hook for WhatsApp Web Status media (opt-in)'
+        : 'Hook cache blob MAIN-world opsional untuk media WhatsApp Web Status (opt-in)',
+      content: extraScripts.waHookJs,
+    },
+    {
+      path: 'wa_content.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional bilingual Rusty · WA Status floating Stash dock for web.whatsapp.com (opt-in)'
+        : 'Dock Stash mengambang dwibahasa Rusty · WA Status opsional untuk web.whatsapp.com (opt-in)',
+      content: extraScripts.waContentJs,
+    },
+    {
+      path: 'fb_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional MAIN-world GraphQL/SSR media sniffer for Facebook Stories & Reels (opt-in)'
+        : 'Sniffer media GraphQL/SSR MAIN-world opsional untuk Facebook Stories & Reels (opt-in)',
+      content: extraScripts.fbHookJs,
+    },
+    {
+      path: 'fb_content.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional bilingual Rusty · FB Story & FB Reels floating Stash dock for facebook.com (opt-in)'
+        : 'Dock Stash mengambang dwibahasa Rusty · FB Story & FB Reels opsional untuk facebook.com (opt-in)',
+      content: extraScripts.fbContentJs,
     },
     {
       path: 'popup.html',
