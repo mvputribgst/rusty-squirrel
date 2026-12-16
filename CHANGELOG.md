@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-16
+
+### Fixed
+- **Comprehensive error handling & recovery for WhatsApp Web & Facebook Stash**:
+  - Added extension reload (`context_invalidated`), IPC timeout (`AbortController` / 45–50s guards), revoked blob, buffering video, tainted canvas (`SecurityError`), Facebook DASH-only stream, unindexed media, and expired CDN (`403`/`410`) detection with clear bilingual (ID/EN) actionable messages.
+  - Added automatic **direct in-page download** for oversized WhatsApp Status videos (>35 MB) to avoid Chrome's 64 MB IPC limit and base64 RAM spikes, plus a 60 MB blob cache cap.
+  - Enabled verified download completion (`verifyCompletion: true`) and automatic **HD → SD fallback retry** for Facebook Stories & Reels whenever a primary HD CDN URL fails or expires.
+  - Serialized dynamic content-script registration (`syncExtraPlatformScripts`) with a promise mutex to prevent `chrome.permissions.onAdded` race conditions, hardened `saveDataUrlItem` with 0-byte checks, `writable.abort()` on write failure, and honest Direct Folder fallback reporting, and routed WA/FB errors into Settings' **Saved Diagnostic Log**.
+  - Locked optional platform toggles in Settings during async permission/sync operations and surfaced registration errors cleanly instead of showing false success.
+
 ## [1.11.0] - 2026-12-16
 
 ### Added

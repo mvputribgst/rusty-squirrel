@@ -548,3 +548,231 @@ export function pickBestFacebookMediaRecord(
 
   return best;
 }
+
+export type PlatformStashErrorCode =
+  | 'context_invalidated'
+  | 'timeout'
+  | 'wa_no_media'
+  | 'wa_video_buffering'
+  | 'wa_blob_revoked'
+  | 'wa_tainted_canvas'
+  | 'wa_oversized_direct'
+  | 'fb_dash_only'
+  | 'fb_not_indexed'
+  | 'cdn_expired'
+  | 'rate_limited'
+  | 'network_error'
+  | 'disk_or_download_error'
+  | 'permission_denied'
+  | 'unknown';
+
+export interface PlatformStashErrorReport {
+  code: PlatformStashErrorCode;
+  retryable: boolean;
+  needsReload: boolean;
+  message: string;
+}
+
+/**
+ * Classifies raw runtime/network/DOM errors from WhatsApp Web or Facebook Stash
+ * into structured codes and actionable bilingual (ID/EN) messages.
+ */
+export function classifyPlatformStashError(
+  rawError: unknown,
+  platform: 'whatsapp' | 'facebook',
+  lang: 'id' | 'en' = 'id'
+): PlatformStashErrorReport {
+  const raw =
+    typeof rawError === 'string'
+      ? rawError
+      : rawError && typeof rawError === 'object' && 'message' in rawError
+        ? String((rawError as { message?: unknown }).message || '')
+        : String(rawError || '');
+  const lower = raw.trim().toLowerCase();
+  const isEn = lang === 'en';
+
+  if (
+    lower.includes('extension context invalidated') ||
+    lower.includes('context_invalidated') ||
+    lower.includes('receiving end does not exist')
+  ) {
+    return {
+      code: 'context_invalidated',
+      retryable: false,
+      needsReload: true,
+      message: isEn
+        ? 'Extension was reloaded — refresh this tab (F5) and click Stash again.'
+        : 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
+    };
+  }
+
+  if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('abort')) {
+    return {
+      code: 'timeout',
+      retryable: true,
+      needsReload: false,
+      message: isEn
+        ? 'Request timed out while preparing media — wait a moment and try Stash again.'
+        : 'Waktu habis saat mengambil media — tunggu sebentar lalu klik Stash lagi.',
+    };
+  }
+
+  if (platform === 'whatsapp') {
+    if (lower.includes('wa_no_media') || lower.includes('no_media')) {
+      return {
+        code: 'wa_no_media',
+        retryable: false,
+        needsReload: false,
+        message: isEn
+          ? 'This Status is text-only or media has not finished loading.'
+          : 'Status ini berupa teks atau media belum termuat penuh.',
+      };
+    }
+    if (lower.includes('wa_video_buffering') || lower.includes('video_not_ready')) {
+      return {
+        code: 'wa_video_buffering',
+        retryable: true,
+        needsReload: false,
+        message: isEn
+          ? 'Status video is still buffering — let it play 1–2 seconds, then click Stash.'
+          : 'Video Status masih buffering — biarkan berputar 1–2 detik lalu klik Stash lagi.',
+      };
+    }
+    if (lower.includes('wa_blob_revoked') || lower.includes('not_cached')) {
+      return {
+        code: 'wa_blob_revoked',
+        retryable: false,
+        needsReload: true,
+        message: isEn
+          ? 'WhatsApp already cleared this temporary media buffer — reload web.whatsapp.com once, then reopen the Status.'
+          : 'Buffer media sementara sudah dihapus WhatsApp — refresh web.whatsapp.com sekali lalu buka ulang Status-nya.',
+      };
+    }
+    if (lower.includes('wa_tainted_canvas') || lower.includes('securityerror') || lower.includes('tainted')) {
+      return {
+        code: 'wa_tainted_canvas',
+        retryable: false,
+        needsReload: true,
+        message: isEn
+          ? 'Browser blocked reading this Status image — reload web.whatsapp.com and try again.'
+          : 'Browser memblokir pembacaan gambar Status ini — muat ulang web.whatsapp.com lalu coba lagi.',
+      };
+    }
+    if (lower.includes('wa_oversized_direct')) {
+      return {
+        code: 'wa_oversized_direct',
+        retryable: false,
+        needsReload: false,
+        message: isEn
+          ? 'Large Status video saved directly via browser download.'
+          : 'Video Status berukuran besar disimpan langsung lewat unduhan browser.',
+      };
+    }
+  }
+
+  if (platform === 'facebook') {
+    if (lower.includes('dash_only') || lower.includes('fb_dash_only')) {
+      return {
+        code: 'fb_dash_only',
+        retryable: false,
+        needsReload: false,
+        message: isEn
+          ? 'This video only exposes a split DASH stream (no single progressive MP4 available).'
+          : 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif tunggal).',
+      };
+    }
+    if (lower.includes('not_found') || lower.includes('fb_not_indexed')) {
+      return {
+        code: 'fb_not_indexed',
+        retryable: true,
+        needsReload: true,
+        message: isEn
+          ? 'Media URL not captured yet — let it play briefly or refresh this tab, then click Stash.'
+          : 'URL media belum tertangkap — putar sebentar atau muat ulang halaman lalu klik Stash lagi.',
+      };
+    }
+  }
+
+  if (/\b(403|410|forbidden|expired|url signature)\b/i.test(lower)) {
+    return {
+      code: 'cdn_expired',
+      retryable: false,
+      needsReload: true,
+      message: isEn
+        ? 'Media link expired or rejected by CDN (HTTP 403/410) — refresh this page and try again.'
+        : 'Tautan media kedaluwarsa atau ditolak CDN (HTTP 403/410) — muat ulang halaman lalu coba lagi.',
+    };
+  }
+
+  if (/\b(429|too many requests|rate.?limit)\b/i.test(lower)) {
+    return {
+      code: 'rate_limited',
+      retryable: true,
+      needsReload: false,
+      message: isEn
+        ? 'Temporarily rate-limited (HTTP 429) — wait a few seconds before trying Stash again.'
+        : 'Sementara dibatasi server (HTTP 429) — tunggu beberapa detik lalu coba Stash lagi.',
+    };
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('err_internet_disconnected') ||
+    lower.includes('err_network') ||
+    lower.includes('offline')
+  ) {
+    return {
+      code: 'network_error',
+      retryable: true,
+      needsReload: false,
+      message: isEn
+        ? 'Network connection interrupted — check your internet and click Stash again.'
+        : 'Koneksi internet terganggu — periksa jaringan Anda lalu klik Stash lagi.',
+    };
+  }
+
+  if (
+    lower.includes('permission') ||
+    lower.includes('notallowederror') ||
+    lower.includes('denied')
+  ) {
+    return {
+      code: 'permission_denied',
+      retryable: false,
+      needsReload: false,
+      message: isEn
+        ? 'Site or folder permission was denied — check Rusty Squirrel Settings.'
+        : 'Izin situs atau folder ditolak — periksa halaman Pengaturan Rusty Squirrel.',
+    };
+  }
+
+  if (
+    lower.includes('download_failed') ||
+    lower.includes('interrupted') ||
+    lower.includes('disk') ||
+    lower.includes('quota') ||
+    lower.includes('write error') ||
+    lower.includes('invalid media data')
+  ) {
+    return {
+      code: 'disk_or_download_error',
+      retryable: true,
+      needsReload: false,
+      message: isEn
+        ? 'Could not write file to disk — check browser download permissions or free disk space.'
+        : 'Gagal menyimpan file ke disk — periksa izin unduhan browser atau ruang penyimpanan.',
+    };
+  }
+
+  const snippet = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return {
+    code: 'unknown',
+    retryable: true,
+    needsReload: false,
+    message: isEn
+      ? `Stash failed${snippet ? ` (${snippet})` : ''}. Try again or check Diagnostic Log in Settings.`
+      : `Gagal melakukan Stash${snippet ? ` (${snippet})` : ''}. Coba lagi atau cek Log Diagnostik di Pengaturan.`,
+  };
+}
+

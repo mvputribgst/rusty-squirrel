@@ -28,13 +28,16 @@ export function generateExtraPlatformScripts(params: {
   window.__rustyWaHookInstalled = true;
 
   const MAX_CACHE = 28;
+  const MAX_CACHE_BYTES = 60 * 1024 * 1024;
+  const MAX_IPC_BYTES = 35 * 1024 * 1024;
   const blobCache = new Map();
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
   const origCreateObjectURL = URL.createObjectURL.bind(URL);
 
   URL.createObjectURL = function (obj) {
     const url = origCreateObjectURL(obj);
     try {
-      if (obj instanceof Blob) {
+      if (typeof Blob !== 'undefined' && obj instanceof Blob && obj.size > 0 && obj.size <= MAX_CACHE_BYTES) {
         const mime = String(obj.type || '').toLowerCase();
         const isMedia =
           mime.startsWith('image/') ||
@@ -58,12 +61,78 @@ export function generateExtraPlatformScripts(params: {
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const data = event.data;
-    if (!data || data.type !== 'RUSTY_WA_READ_BLOB_REQ' || !data.reqId) return;
+    if (!data || !data.reqId) return;
+
+    if (data.type === 'RUSTY_WA_DIRECT_SAVE_BLOB_REQ') {
+      const blob = blobCache.get(String(data.url || ''));
+      if (!blob) {
+        window.postMessage(
+          { type: 'RUSTY_WA_DIRECT_SAVE_BLOB_RES', reqId: data.reqId, ok: false, error: 'wa_blob_revoked' },
+          '*'
+        );
+        return;
+      }
+      try {
+        const tempUrl = origCreateObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = tempUrl;
+        a.download = String(data.filename || 'whatsapp_status.mp4');
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => {
+          try {
+            URL.revokeObjectURL(tempUrl);
+          } catch {
+            // Ignore revoke error
+          }
+        }, 12000);
+        window.postMessage(
+          {
+            type: 'RUSTY_WA_DIRECT_SAVE_BLOB_RES',
+            reqId: data.reqId,
+            ok: true,
+            mimeType: blob.type || '',
+            size: blob.size || 0,
+          },
+          '*'
+        );
+      } catch (err) {
+        window.postMessage(
+          {
+            type: 'RUSTY_WA_DIRECT_SAVE_BLOB_RES',
+            reqId: data.reqId,
+            ok: false,
+            error: err?.message || 'direct_save_failed',
+          },
+          '*'
+        );
+      }
+      return;
+    }
+
+    if (data.type !== 'RUSTY_WA_READ_BLOB_REQ') return;
 
     const blob = blobCache.get(String(data.url || ''));
     if (!blob) {
       window.postMessage(
-        { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'not_cached' },
+        { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'wa_blob_revoked' },
+        '*'
+      );
+      return;
+    }
+
+    if (blob.size > MAX_IPC_BYTES) {
+      window.postMessage(
+        {
+          type: 'RUSTY_WA_READ_BLOB_RES',
+          reqId: data.reqId,
+          ok: false,
+          error: 'wa_oversized_ipc',
+          mimeType: blob.type || '',
+          size: blob.size || 0,
+        },
         '*'
       );
       return;
@@ -72,14 +141,16 @@ export function generateExtraPlatformScripts(params: {
     try {
       const reader = new FileReader();
       reader.onloadend = () => {
+        const ok = typeof reader.result === 'string' && reader.result.length > 0;
         window.postMessage(
           {
             type: 'RUSTY_WA_READ_BLOB_RES',
             reqId: data.reqId,
-            ok: typeof reader.result === 'string',
-            dataUrl: typeof reader.result === 'string' ? reader.result : '',
+            ok,
+            dataUrl: ok ? reader.result : '',
             mimeType: blob.type || '',
             size: blob.size || 0,
+            error: ok ? '' : 'read_empty',
           },
           '*'
         );
@@ -87,6 +158,12 @@ export function generateExtraPlatformScripts(params: {
       reader.onerror = () => {
         window.postMessage(
           { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'read_failed' },
+          '*'
+        );
+      };
+      reader.onabort = () => {
+        window.postMessage(
+          { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'read_aborted' },
           '*'
         );
       };
@@ -118,6 +195,10 @@ export function generateExtraPlatformScripts(params: {
   const DOCK_POS_KEY = 'rusty_squirrel_wa_dock_pos_v1';
   const DOCK_COLLAPSED_KEY = 'rusty_squirrel_wa_dock_collapsed_v1';
 
+  const MAX_IPC_BYTES = 35 * 1024 * 1024;
+  const FETCH_TIMEOUT_MS = 15000;
+  const IPC_TIMEOUT_MS = 45000;
+
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let stashBusy = false;
@@ -133,7 +214,18 @@ export function generateExtraPlatformScripts(params: {
       noMedia: 'Status ini berupa teks atau media belum termuat penuh.',
       stashedOk: 'Rusty memungut Status dari {contact}.',
       stashedDirect: 'Rusty memungut Status dari {contact} ke "{folder}".',
+      stashedFallbackDirect: 'Tersimpan ke Downloads standar (izin Direct Folder perlu diperbarui di Pengaturan).',
+      stashedOversized: 'Video Status besar dari {contact} disimpan langsung lewat unduhan browser.',
+      stashedLocalFallback: 'Status dari {contact} disimpan lewat unduhan lokal browser.',
       stashErr: 'Gagal memungut Status: {error}',
+      errContextInvalidated: 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
+      errTimeout: 'Waktu habis saat mengambil media — tunggu sebentar lalu klik Stash lagi.',
+      errVideoBuffering: 'Video Status masih buffering — biarkan berputar 1–2 detik lalu klik Stash lagi.',
+      errBlobRevoked: 'Buffer media sementara sudah dihapus WhatsApp — refresh web.whatsapp.com sekali lalu buka ulang Status-nya.',
+      errTaintedCanvas: 'Browser memblokir pembacaan gambar Status ini — muat ulang web.whatsapp.com lalu coba lagi.',
+      errNetwork: 'Koneksi internet terganggu — periksa jaringan Anda lalu klik Stash lagi.',
+      errDisk: 'Gagal menyimpan file ke disk — periksa izin unduhan browser atau ruang penyimpanan.',
+      errPermission: 'Izin situs atau folder ditolak — periksa halaman Pengaturan Rusty Squirrel.',
       collapseTitle: 'Kecilkan dock jadi ikon buah ek',
       expandTitle: 'Buka dock Rusty · WA Status',
       dragTitle: 'Geser untuk memindahkan posisi dock',
@@ -148,7 +240,18 @@ export function generateExtraPlatformScripts(params: {
       noMedia: 'This Status is text-only or media has not finished loading.',
       stashedOk: 'Rusty stashed Status from {contact}.',
       stashedDirect: 'Rusty stashed Status from {contact} into "{folder}".',
+      stashedFallbackDirect: 'Saved to standard Downloads (Direct Folder permission needs re-confirming in Settings).',
+      stashedOversized: 'Large Status video from {contact} saved directly via browser download.',
+      stashedLocalFallback: 'Status from {contact} saved via local browser download.',
       stashErr: 'Could not stash Status: {error}',
+      errContextInvalidated: 'Extension was reloaded — refresh this tab (F5) and click Stash again.',
+      errTimeout: 'Request timed out while preparing media — wait a moment and try Stash again.',
+      errVideoBuffering: 'Status video is still buffering — let it play 1–2 seconds, then click Stash.',
+      errBlobRevoked: 'WhatsApp already cleared this temporary media buffer — reload web.whatsapp.com once, then reopen the Status.',
+      errTaintedCanvas: 'Browser blocked reading this Status image — reload web.whatsapp.com and try again.',
+      errNetwork: 'Network connection interrupted — check your internet and click Stash again.',
+      errDisk: 'Could not write file to disk — check browser download permissions or free disk space.',
+      errPermission: 'Site or folder permission was denied — check Rusty Squirrel Settings.',
       collapseTitle: 'Collapse dock to acorn icon',
       expandTitle: 'Expand Rusty · WA Status dock',
       dragTitle: 'Drag to reposition dock',
@@ -162,6 +265,101 @@ export function generateExtraPlatformScripts(params: {
       str = str.replace(new RegExp(\`\\\\{\${k}\\\\}\`, 'g'), String(v));
     }
     return str;
+  }
+
+  function safeStorageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function safeStorageSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  function sendRuntimeMessageSafe(payload, timeoutMs = IPC_TIMEOUT_MS) {
+    return new Promise((resolve) => {
+      try {
+        if (!chrome?.runtime?.id) {
+          resolve({ ok: false, code: 'context_invalidated', error: 'Extension context invalidated' });
+          return;
+        }
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolve({ ok: false, code: 'timeout', error: 'timeout' });
+        }, timeoutMs);
+        chrome.runtime.sendMessage(payload, (response) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (chrome.runtime.lastError) {
+            const msg = chrome.runtime.lastError.message || 'runtime_error';
+            const code = /invalidated|receiving end/i.test(msg) ? 'context_invalidated' : 'runtime_error';
+            resolve({ ok: false, code, error: msg });
+          } else {
+            resolve(response || { ok: false, code: 'no_response', error: 'no_response' });
+          }
+        });
+      } catch (err) {
+        const msg = err?.message || String(err);
+        const code = /invalidated/i.test(msg) ? 'context_invalidated' : 'runtime_error';
+        resolve({ ok: false, code, error: msg });
+      }
+    });
+  }
+
+  function reportWaDiag(level, code, detail) {
+    sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
+        platform: 'WA',
+        level,
+        code,
+        detail: String(detail || '').slice(0, 220),
+      },
+      4000
+    ).catch(() => {});
+  }
+
+  function formatWaError(rawErr) {
+    const raw = typeof rawErr === 'string' ? rawErr : rawErr?.message || String(rawErr || '');
+    const lower = raw.toLowerCase();
+    if (lower.includes('context_invalidated') || lower.includes('extension context invalidated') || lower.includes('receiving end')) {
+      return t('errContextInvalidated');
+    }
+    if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('abort')) {
+      return t('errTimeout');
+    }
+    if (lower.includes('wa_no_media') || lower.includes('no_media')) {
+      return t('noMedia');
+    }
+    if (lower.includes('wa_video_buffering') || lower.includes('video_not_ready')) {
+      return t('errVideoBuffering');
+    }
+    if (lower.includes('wa_blob_revoked') || lower.includes('not_cached')) {
+      return t('errBlobRevoked');
+    }
+    if (lower.includes('wa_tainted_canvas') || lower.includes('securityerror') || lower.includes('tainted')) {
+      return t('errTaintedCanvas');
+    }
+    if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('offline')) {
+      return t('errNetwork');
+    }
+    if (lower.includes('permission') || lower.includes('denied') || lower.includes('notallowederror')) {
+      return t('errPermission');
+    }
+    if (lower.includes('download_failed') || lower.includes('interrupted') || lower.includes('disk') || lower.includes('write error')) {
+      return t('errDisk');
+    }
+    return t('stashErr', { error: raw.slice(0, 80) || 'unknown' });
   }
 
   function sanitizePathSegment(input) {
@@ -367,49 +565,116 @@ export function generateExtraPlatformScripts(params: {
       const reqId = \`wa_\${Date.now()}_\${Math.random().toString(36).slice(2, 8)}\`;
       const timer = setTimeout(() => {
         window.removeEventListener('message', onMsg);
-        resolve(null);
-      }, 4500);
+        resolve({ ok: false, error: 'timeout' });
+      }, 6000);
       const onMsg = (event) => {
         if (event.source !== window) return;
         const d = event.data;
         if (!d || d.type !== 'RUSTY_WA_READ_BLOB_RES' || d.reqId !== reqId) return;
         clearTimeout(timer);
         window.removeEventListener('message', onMsg);
-        resolve(d.ok ? d : null);
+        resolve(d);
       };
       window.addEventListener('message', onMsg);
       window.postMessage({ type: 'RUSTY_WA_READ_BLOB_REQ', reqId, url: blobUrl }, '*');
     });
   }
 
+  function requestDirectBlobSaveFromMainHook(blobUrl, filename) {
+    return new Promise((resolve) => {
+      const reqId = \`wa_save_\${Date.now()}_\${Math.random().toString(36).slice(2, 8)}\`;
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMsg);
+        resolve({ ok: false, error: 'timeout' });
+      }, 6000);
+      const onMsg = (event) => {
+        if (event.source !== window) return;
+        const d = event.data;
+        if (!d || d.type !== 'RUSTY_WA_DIRECT_SAVE_BLOB_RES' || d.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMsg);
+        resolve(d);
+      };
+      window.addEventListener('message', onMsg);
+      window.postMessage({ type: 'RUSTY_WA_DIRECT_SAVE_BLOB_REQ', reqId, url: blobUrl, filename }, '*');
+    });
+  }
+
+  function triggerLocalBlobAnchorDownload(blob, filename) {
+    const tempUrl = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = tempUrl;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(tempUrl);
+        } catch {
+          // Ignore revoke error
+        }
+      }, 12000);
+    }
+  }
+
   function blobToDataUrl(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () =>
-        typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('empty dataUrl'));
+        typeof reader.result === 'string' && reader.result.length > 0
+          ? resolve(reader.result)
+          : reject(new Error('empty dataUrl'));
       reader.onerror = () => reject(new Error('FileReader error'));
+      reader.onabort = () => reject(new Error('FileReader aborted'));
       reader.readAsDataURL(blob);
     });
+  }
+
+  async function fetchWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(url, controller ? { signal: controller.signal } : undefined);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function extractStatusMediaPayload(found) {
     const { el, meta } = found;
     if (meta.tag === 'canvas') {
-      const dataUrl = el.toDataURL('image/png');
-      return {
-        dataUrl,
-        format: 'photo',
-        ext: 'png',
-        width: el.width || Math.round(meta.width),
-        height: el.height || Math.round(meta.height),
-      };
+      try {
+        const dataUrl = el.toDataURL('image/png');
+        if (!dataUrl || dataUrl === 'data:,') {
+          throw new Error('wa_no_media');
+        }
+        return {
+          dataUrl,
+          format: 'photo',
+          ext: 'png',
+          width: el.width || Math.round(meta.width),
+          height: el.height || Math.round(meta.height),
+        };
+      } catch (err) {
+        if (err?.name === 'SecurityError') throw new Error('wa_tainted_canvas');
+        throw err;
+      }
     }
 
     const fallbackFormat = meta.tag === 'video' ? 'video' : 'photo';
     const src = meta.src;
 
+    if (meta.tag === 'video' && el.readyState < 1 && !src) {
+      throw new Error('wa_video_buffering');
+    }
+
     if (src.startsWith('data:')) {
-      const mime = src.slice(5, src.indexOf(';'));
+      const semiIdx = src.indexOf(';');
+      const mime = semiIdx > 5 ? src.slice(5, semiIdx) : '';
       return {
         dataUrl: src,
         format: fallbackFormat,
@@ -419,30 +684,42 @@ export function generateExtraPlatformScripts(params: {
       };
     }
 
-    // 1. Direct fetch on blob: or https: inside the web.whatsapp.com tab
+    let lastFetchErr = '';
+    // 1. Direct fetch on blob: or https: inside the web.whatsapp.com tab (with timeout)
     try {
-      const res = await fetch(src);
+      const res = await fetchWithTimeout(src, FETCH_TIMEOUT_MS);
       if (res.ok) {
         const blob = await res.blob();
         if (blob && blob.size > 0) {
+          const ext = mimeTypeToExtension(blob.type, fallbackFormat);
+          const width = el.naturalWidth || el.videoWidth || Math.round(meta.width);
+          const height = el.naturalHeight || el.videoHeight || Math.round(meta.height);
+          // Avoid Chrome's 64MB IPC limit & base64 RAM spike for huge Status videos
+          if (blob.size > MAX_IPC_BYTES) {
+            return {
+              blob,
+              oversized: true,
+              format: fallbackFormat,
+              ext,
+              width,
+              height,
+            };
+          }
           const dataUrl = await blobToDataUrl(blob);
-          return {
-            dataUrl,
-            format: fallbackFormat,
-            ext: mimeTypeToExtension(blob.type, fallbackFormat),
-            width: el.naturalWidth || el.videoWidth || Math.round(meta.width),
-            height: el.naturalHeight || el.videoHeight || Math.round(meta.height),
-          };
+          return { dataUrl, blob, format: fallbackFormat, ext, width, height };
         }
+      } else {
+        lastFetchErr = \`HTTP \${res.status}\`;
       }
-    } catch {
-      // Fall through to MAIN-world hook cache or canvas fallback
+    } catch (err) {
+      lastFetchErr = err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch_failed';
     }
 
     // 2. MAIN-world URL.createObjectURL cache (survives immediate URL.revokeObjectURL)
+    let hookError = '';
     if (src.startsWith('blob:')) {
       const cached = await requestBlobFromMainHook(src);
-      if (cached?.dataUrl) {
+      if (cached?.ok && cached?.dataUrl) {
         return {
           dataUrl: cached.dataUrl,
           format: fallbackFormat,
@@ -451,27 +728,51 @@ export function generateExtraPlatformScripts(params: {
           height: el.naturalHeight || el.videoHeight || Math.round(meta.height),
         };
       }
+      if (cached?.error === 'wa_oversized_ipc') {
+        return {
+          oversizedInMainHook: true,
+          blobUrl: src,
+          format: fallbackFormat,
+          ext: mimeTypeToExtension(cached.mimeType, fallbackFormat),
+          width: el.naturalWidth || el.videoWidth || Math.round(meta.width),
+          height: el.naturalHeight || el.videoHeight || Math.round(meta.height),
+        };
+      }
+      hookError = cached?.error || '';
     }
 
     // 3. Last-resort canvas render for loaded <img> elements
     if (meta.tag === 'img' && el.complete && el.naturalWidth > 0) {
-      const canvas = document.createElement('canvas');
-      canvas.width = el.naturalWidth;
-      canvas.height = el.naturalHeight;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(el, 0, 0);
-        return {
-          dataUrl: canvas.toDataURL('image/jpeg', 0.96),
-          format: 'photo',
-          ext: 'jpg',
-          width: el.naturalWidth,
-          height: el.naturalHeight,
-        };
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = el.naturalWidth;
+        canvas.height = el.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(el, 0, 0);
+          return {
+            dataUrl: canvas.toDataURL('image/jpeg', 0.96),
+            format: 'photo',
+            ext: 'jpg',
+            width: el.naturalWidth,
+            height: el.naturalHeight,
+          };
+        }
+      } catch (err) {
+        if (err?.name === 'SecurityError') throw new Error('wa_tainted_canvas');
       }
     }
 
-    throw new Error('media_unavailable');
+    if (meta.tag === 'video' && el.readyState < 2) {
+      throw new Error('wa_video_buffering');
+    }
+    if (hookError === 'wa_blob_revoked' || src.startsWith('blob:')) {
+      throw new Error('wa_blob_revoked');
+    }
+    if (lastFetchErr === 'timeout') {
+      throw new Error('timeout');
+    }
+    throw new Error(lastFetchErr || 'wa_no_media');
   }
 
   function createAcornSvg(size = 18) {
@@ -562,7 +863,7 @@ export function generateExtraPlatformScripts(params: {
       'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));box-sizing:border-box;';
     applySavedDockPos(dock);
 
-    const isCollapsedInit = localStorage.getItem(DOCK_COLLAPSED_KEY) === '1';
+    const isCollapsedInit = safeStorageGet(DOCK_COLLAPSED_KEY) === '1';
 
     const mainRow = document.createElement('div');
     mainRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
@@ -604,6 +905,8 @@ export function generateExtraPlatformScripts(params: {
       'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
 
     const statusLine = document.createElement('div');
+    statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
       'display:none;font-size:11px;color:#6ee7b7;line-height:1.35;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);';
 
@@ -624,11 +927,7 @@ export function generateExtraPlatformScripts(params: {
       acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
       dock.style.padding = collapsed ? '3px' : '7px 9px';
       dock.style.borderRadius = collapsed ? '999px' : '16px';
-      try {
-        localStorage.setItem(DOCK_COLLAPSED_KEY, collapsed ? '1' : '0');
-      } catch {
-        // Ignore
-      }
+      safeStorageSet(DOCK_COLLAPSED_KEY, collapsed ? '1' : '0');
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
@@ -640,6 +939,7 @@ export function generateExtraPlatformScripts(params: {
       const found = findActiveStatusMedia(overlay);
       if (!found) {
         setStatus(t('noMedia'), true);
+        reportWaDiag('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
         return;
       }
 
@@ -653,6 +953,7 @@ export function generateExtraPlatformScripts(params: {
         const payload = await extractStatusMediaPayload(found);
         const takenAt = new Date().toISOString().slice(0, 10);
         const code = \`wa_\${Date.now().toString(36)}\`;
+        const fallbackFilename = \`\${contactName}_\${takenAt}_\${code}.\${payload.ext}\`;
         const item = {
           id: code,
           platform: 'whatsapp',
@@ -666,48 +967,97 @@ export function generateExtraPlatformScripts(params: {
           height: payload.height,
         };
 
-        const res = await new Promise((resolve) => {
-          chrome.runtime.sendMessage(
+        // Handle oversized (>35MB) Status videos safely without hitting Chrome's 64MB IPC limit
+        if (payload.oversized && payload.blob) {
+          triggerLocalBlobAnchorDownload(payload.blob, fallbackFilename);
+          await sendRuntimeMessageSafe(
             {
-              type: 'RUSTY_SQUIRREL_SAVE_DATA_ITEM',
-              item,
-              dataUrl: payload.dataUrl,
-              source: 'wa_status',
+              type: 'RUSTY_SQUIRREL_RECORD_LOCAL_DOWNLOAD',
+              entries: [
+                {
+                  id: \`wa_oversized_\${Date.now()}\`,
+                  timestamp: new Date().toISOString(),
+                  username: contactName,
+                  category: 'status',
+                  shortcode: code,
+                  parentMediaId: code,
+                  format: payload.format,
+                  filename: fallbackFilename,
+                  source: 'wa_status:oversized',
+                  unsaved: false,
+                },
+              ],
             },
-            (response) => {
-              if (chrome.runtime.lastError) {
-                resolve({ ok: false, error: chrome.runtime.lastError.message });
-              } else {
-                resolve(response || { ok: false, error: 'no_response' });
-              }
-            }
+            4000
           );
-        });
+          if (labelSpan) labelSpan.textContent = t('stashed');
+          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+          setStatus(t('stashedOversized', { contact: contactName }), false);
+          return;
+        }
+
+        if (payload.oversizedInMainHook && payload.blobUrl) {
+          const directRes = await requestDirectBlobSaveFromMainHook(payload.blobUrl, fallbackFilename);
+          if (!directRes?.ok) {
+            throw new Error(directRes?.error || 'wa_blob_revoked');
+          }
+          if (labelSpan) labelSpan.textContent = t('stashed');
+          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+          setStatus(t('stashedOversized', { contact: contactName }), false);
+          return;
+        }
+
+        const res = await sendRuntimeMessageSafe(
+          {
+            type: 'RUSTY_SQUIRREL_SAVE_DATA_ITEM',
+            item,
+            dataUrl: payload.dataUrl,
+            source: 'wa_status',
+          },
+          IPC_TIMEOUT_MS
+        );
 
         if (res?.ok) {
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(
-            res.folderName
-              ? t('stashedDirect', { contact: contactName, folder: res.folderName })
-              : t('stashedOk', { contact: contactName }),
-            false
-          );
-        } else {
-          // Graceful local fallback if service worker message exceeded size or failed
-          const a = document.createElement('a');
-          a.href = payload.dataUrl;
-          a.download = \`\${contactName}_\${takenAt}_\${code}.\${payload.ext}\`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          if (res.fallbackFromDirect) {
+            setStatus(t('stashedFallbackDirect'), false);
+          } else {
+            setStatus(
+              res.folderName
+                ? t('stashedDirect', { contact: contactName, folder: res.folderName })
+                : t('stashedOk', { contact: contactName }),
+              false
+            );
+          }
+        } else if (res?.code === 'context_invalidated') {
+          if (labelSpan) labelSpan.textContent = t('failed');
+          setStatus(t('errContextInvalidated'), true);
+        } else if (payload.blob || payload.dataUrl) {
+          // Verified fallback to in-tab download if service worker IPC failed or timed out
+          reportWaDiag('WARN', res?.code || 'sw_fallback', res?.error || 'Fell back to local anchor download');
+          if (payload.blob) {
+            triggerLocalBlobAnchorDownload(payload.blob, fallbackFilename);
+          } else {
+            const a = document.createElement('a');
+            a.href = payload.dataUrl;
+            a.download = fallbackFilename;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(t('stashedOk', { contact: contactName }), false);
+          setStatus(t('stashedLocalFallback', { contact: contactName }), false);
+        } else {
+          throw new Error(res?.error || 'download_failed');
         }
       } catch (err) {
+        const errCode = err?.message || 'unknown';
+        reportWaDiag('ERR', 'wa_stash_fail', errCode);
         if (labelSpan) labelSpan.textContent = t('failed');
-        setStatus(t('stashErr', { error: err?.message || 'unknown' }), true);
+        setStatus(formatWaError(err), true);
       } finally {
         stashBusy = false;
         stashBtn.style.opacity = '1';
@@ -715,7 +1065,7 @@ export function generateExtraPlatformScripts(params: {
           const sp = stashBtn.querySelector('span');
           if (sp && !stashBusy) sp.textContent = t('stashBtn');
           stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
-        }, 2200);
+        }, 2600);
       }
     });
 
@@ -731,34 +1081,43 @@ export function generateExtraPlatformScripts(params: {
   }
 
   function syncDockVisibility() {
-    const overlay = findActiveStatusOverlay();
-    const existing = document.getElementById(DOCK_ID);
-    if (overlay) {
-      renderDock();
-    } else if (existing && !stashBusy) {
-      existing.remove();
+    try {
+      const overlay = findActiveStatusOverlay();
+      const existing = document.getElementById(DOCK_ID);
+      if (overlay) {
+        renderDock();
+      } else if (existing && !stashBusy) {
+        existing.remove();
+      }
+    } catch {
+      // Never throw inside observer/interval callbacks
     }
   }
 
-  chrome.storage.local.get('rustySquirrelConfig', (data) => {
-    if (data?.rustySquirrelConfig) {
-      activeConfig = { ...DEFAULT_CONFIG, ...data.rustySquirrelConfig };
-      activeLang = activeConfig.language === 'en' ? 'en' : 'id';
-    }
-    syncDockVisibility();
-  });
-
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.rustySquirrelConfig?.newValue) {
-      activeConfig = { ...DEFAULT_CONFIG, ...changes.rustySquirrelConfig.newValue };
-      const nextLang = activeConfig.language === 'en' ? 'en' : 'id';
-      if (nextLang !== activeLang) {
-        activeLang = nextLang;
-        document.getElementById(DOCK_ID)?.remove();
-        syncDockVisibility();
+  try {
+    chrome.storage.local.get('rustySquirrelConfig', (data) => {
+      if (chrome.runtime.lastError) return;
+      if (data?.rustySquirrelConfig) {
+        activeConfig = { ...DEFAULT_CONFIG, ...data.rustySquirrelConfig };
+        activeLang = activeConfig.language === 'en' ? 'en' : 'id';
       }
-    }
-  });
+      syncDockVisibility();
+    });
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.rustySquirrelConfig?.newValue) {
+        activeConfig = { ...DEFAULT_CONFIG, ...changes.rustySquirrelConfig.newValue };
+        const nextLang = activeConfig.language === 'en' ? 'en' : 'id';
+        if (nextLang !== activeLang) {
+          activeLang = nextLang;
+          document.getElementById(DOCK_ID)?.remove();
+          syncDockVisibility();
+        }
+      }
+    });
+  } catch {
+    // Ignore if extension context is unavailable during teardown
+  }
 
   let syncTimer = null;
   const scheduleSync = () => {
@@ -939,88 +1298,116 @@ export function generateExtraPlatformScripts(params: {
     return Array.from(seen.values());
   }
 
+  const MAX_PAYLOAD_CHARS = 5 * 1024 * 1024;
+
   function ingestTextPayload(rawText) {
-    if (!rawText || typeof rawText !== 'string') return;
-    if (
-      !rawText.includes('progressive_url') &&
-      !rawText.includes('browser_native_') &&
-      !rawText.includes('playable_url') &&
-      !rawText.includes('StoryPhoto') &&
-      !rawText.includes('story_bucket_owner')
-    ) {
-      return;
-    }
-    const cleaned = rawText.replace(/^for\\s*\\(;;\\);\\s*/, '');
-    const lines = cleaned.split('\\n');
-    const batch = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) continue;
-      try {
-        const parsed = JSON.parse(trimmed);
-        const found = extractFacebookMediaRecordsFromPayload(parsed);
-        if (found.length > 0) batch.push(...found);
-      } catch {
-        // Ignore partial/non-JSON lines
+    try {
+      if (!rawText || typeof rawText !== 'string' || rawText.length > MAX_PAYLOAD_CHARS) return;
+      if (
+        !rawText.includes('progressive_url') &&
+        !rawText.includes('browser_native_') &&
+        !rawText.includes('playable_url') &&
+        !rawText.includes('StoryPhoto') &&
+        !rawText.includes('story_bucket_owner')
+      ) {
+        return;
       }
-    }
-    if (batch.length > 0) {
-      window.postMessage({ type: 'RUSTY_FB_MEDIA_INDEX', records: batch }, '*');
+      const cleaned = rawText.replace(/^for\\s*\\(;;\\);\\s*/, '');
+      const lines = cleaned.split('\\n');
+      const batch = [];
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) continue;
+        try {
+          const parsed = JSON.parse(trimmed);
+          const found = extractFacebookMediaRecordsFromPayload(parsed);
+          if (found.length > 0) batch.push(...found);
+        } catch {
+          // Ignore partial/non-JSON lines
+        }
+      }
+      if (batch.length > 0) {
+        window.postMessage({ type: 'RUSTY_FB_MEDIA_INDEX', records: batch }, '*');
+      }
+    } catch {
+      // Never interfere with Facebook page scripts
     }
   }
 
   function scanPageJsonScripts() {
-    const scripts = document.querySelectorAll('script[type="application/json"]');
-    for (const sc of scripts) {
-      if (sc.dataset.rustyFbScanned === '1') continue;
-      const txt = sc.textContent || '';
-      if (txt.length > 200) {
-        ingestTextPayload(txt);
+    try {
+      const scripts = document.querySelectorAll('script[type="application/json"]');
+      for (const sc of scripts) {
+        if (sc.dataset.rustyFbScanned === '1') continue;
+        const txt = sc.textContent || '';
+        if (txt.length > 200 && txt.length <= MAX_PAYLOAD_CHARS) {
+          ingestTextPayload(txt);
+        }
+        sc.dataset.rustyFbScanned = '1';
       }
-      sc.dataset.rustyFbScanned = '1';
+    } catch {
+      // Ignore DOM scan errors
     }
   }
 
   // Passive fetch hook (clones response asynchronously, never blocks Facebook)
-  const origFetch = window.fetch.bind(window);
-  window.fetch = function (...args) {
-    const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
-    const promise = origFetch(...args);
-    if (/\\/(?:api\\/graphql|stories|reel)/i.test(reqUrl)) {
-      promise
-        .then((res) => {
-          try {
-            res.clone().text().then(ingestTextPayload).catch(() => {});
-          } catch {
-            // Ignore clone failures
-          }
-        })
-        .catch(() => {});
-    }
-    return promise;
-  };
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (...args) {
+      let reqUrl = '';
+      try {
+        const first = args[0];
+        if (typeof first === 'string') reqUrl = first;
+        else if (first instanceof URL) reqUrl = first.href;
+        else if (first && typeof first.url === 'string') reqUrl = first.url;
+      } catch {
+        reqUrl = '';
+      }
+      const promise = origFetch(...args);
+      if (/\\/(?:api\\/graphql|stories|reel)/i.test(reqUrl)) {
+        promise
+          .then((res) => {
+            try {
+              const ct = String(res?.headers?.get?.('content-type') || '').toLowerCase();
+              if (ct && !/json|text|javascript/.test(ct)) return;
+              res.clone().text().then(ingestTextPayload).catch(() => {});
+            } catch {
+              // Ignore clone failures
+            }
+          })
+          .catch(() => {});
+      }
+      return promise;
+    };
+  }
 
   // Passive XHR hook
-  const origOpen = XMLHttpRequest.prototype.open;
-  const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    this.__rustyFbUrl = String(url || '');
-    return origOpen.call(this, method, url, ...rest);
-  };
-  XMLHttpRequest.prototype.send = function (...args) {
-    if (/\\/(?:api\\/graphql|stories|reel)/i.test(this.__rustyFbUrl || '')) {
-      this.addEventListener('load', () => {
-        try {
-          if (typeof this.responseText === 'string' && this.responseText.length > 100) {
-            ingestTextPayload(this.responseText);
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      try {
+        this.__rustyFbUrl = url instanceof URL ? url.href : String(url || '');
+      } catch {
+        this.__rustyFbUrl = '';
+      }
+      return origOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function (...args) {
+      if (/\\/(?:api\\/graphql|stories|reel)/i.test(this.__rustyFbUrl || '')) {
+        this.addEventListener('load', () => {
+          try {
+            if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string' && this.responseText.length > 100) {
+              ingestTextPayload(this.responseText);
+            }
+          } catch {
+            // Ignore non-text XHR responses
           }
-        } catch {
-          // Ignore non-text XHR responses
-        }
-      });
-    }
-    return origSend.apply(this, args);
-  };
+        });
+      }
+      return origSend.apply(this, args);
+    };
+  }
 
   window.addEventListener('message', (event) => {
     if (event.source === window && event.data?.type === 'RUSTY_FB_RESCAN_SCRIPTS') {
@@ -1048,6 +1435,7 @@ export function generateExtraPlatformScripts(params: {
   const DOCK_POS_PREFIX = 'rusty_squirrel_fb_dock_pos_v1_';
   const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_fb_dock_collapsed_v1_';
   const MAX_INDEX = 220;
+  const IPC_TIMEOUT_MS = 50000;
 
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
@@ -1067,9 +1455,18 @@ export function generateExtraPlatformScripts(params: {
       stashReelTitle: 'Stash — memungut video Reel Facebook aktif',
       stashedOk: 'Rusty memungut {kind} dari {author}.',
       stashedDirect: 'Rusty memungut {kind} dari {author} ke "{folder}".',
-      dashOnlyErr: 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif).',
-      notFoundErr: 'Media belum terdeteksi — coba putar sebentar atau muat ulang halaman lalu klik Stash.',
+      stashedSdFallback: 'Rusty memungut {kind} (SD cadangan) dari {author}.',
+      stashedFallbackDirect: 'Tersimpan ke Downloads standar (izin Direct Folder perlu diperbarui di Pengaturan).',
+      dashOnlyErr: 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif tunggal).',
+      notFoundErr: 'URL media belum tertangkap — putar sebentar atau muat ulang halaman lalu klik Stash lagi.',
       stashErr: 'Gagal memungut: {error}',
+      errContextInvalidated: 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
+      errTimeout: 'Waktu habis saat mengunduh media — tunggu sebentar lalu coba Stash lagi.',
+      errCdnExpired: 'Tautan media kedaluwarsa atau ditolak CDN (HTTP 403/410) — muat ulang halaman lalu coba lagi.',
+      errRateLimit: 'Sementara dibatasi server (HTTP 429) — tunggu beberapa detik lalu coba Stash lagi.',
+      errNetwork: 'Koneksi internet terganggu — periksa jaringan Anda lalu klik Stash lagi.',
+      errDisk: 'Gagal menyimpan file ke disk — periksa izin unduhan browser atau ruang penyimpanan.',
+      errPermission: 'Izin situs atau folder ditolak — periksa halaman Pengaturan Rusty Squirrel.',
       collapseTitle: 'Kecilkan dock jadi ikon buah ek',
       expandTitle: 'Buka dock Rusty · Facebook',
       dragTitle: 'Geser untuk memindahkan posisi dock',
@@ -1085,9 +1482,18 @@ export function generateExtraPlatformScripts(params: {
       stashReelTitle: 'Stash — save the active Facebook Reel video',
       stashedOk: 'Rusty stashed {kind} from {author}.',
       stashedDirect: 'Rusty stashed {kind} from {author} into "{folder}".',
-      dashOnlyErr: 'This video only exposes a split DASH stream (no progressive MP4 available).',
-      notFoundErr: 'Media not indexed yet — play briefly or refresh this tab, then click Stash.',
+      stashedSdFallback: 'Rusty stashed {kind} (SD fallback) from {author}.',
+      stashedFallbackDirect: 'Saved to standard Downloads (Direct Folder permission needs re-confirming in Settings).',
+      dashOnlyErr: 'This video only exposes a split DASH stream (no single progressive MP4 available).',
+      notFoundErr: 'Media URL not captured yet — let it play briefly or refresh this tab, then click Stash.',
       stashErr: 'Stash failed: {error}',
+      errContextInvalidated: 'Extension was reloaded — refresh this tab (F5) and click Stash again.',
+      errTimeout: 'Request timed out while downloading media — wait a moment and try Stash again.',
+      errCdnExpired: 'Media link expired or rejected by CDN (HTTP 403/410) — refresh this page and try again.',
+      errRateLimit: 'Temporarily rate-limited (HTTP 429) — wait a few seconds before trying Stash again.',
+      errNetwork: 'Network connection interrupted — check your internet and click Stash again.',
+      errDisk: 'Could not write file to disk — check browser download permissions or free disk space.',
+      errPermission: 'Site or folder permission was denied — check Rusty Squirrel Settings.',
       collapseTitle: 'Collapse dock to acorn icon',
       expandTitle: 'Expand Rusty · Facebook dock',
       dragTitle: 'Drag to reposition dock',
@@ -1101,6 +1507,93 @@ export function generateExtraPlatformScripts(params: {
       str = str.replace(new RegExp(\`\\\\{\${k}\\\\}\`, 'g'), String(v));
     }
     return str;
+  }
+
+  function safeStorageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function safeStorageSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  function sendRuntimeMessageSafe(payload, timeoutMs = IPC_TIMEOUT_MS) {
+    return new Promise((resolve) => {
+      try {
+        if (!chrome?.runtime?.id) {
+          resolve({ ok: false, code: 'context_invalidated', error: 'Extension context invalidated' });
+          return;
+        }
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolve({ ok: false, code: 'timeout', error: 'timeout' });
+        }, timeoutMs);
+        chrome.runtime.sendMessage(payload, (response) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (chrome.runtime.lastError) {
+            const msg = chrome.runtime.lastError.message || 'runtime_error';
+            const code = /invalidated|receiving end/i.test(msg) ? 'context_invalidated' : 'runtime_error';
+            resolve({ ok: false, code, error: msg });
+          } else {
+            resolve(response || { ok: false, code: 'no_response', error: 'no_response' });
+          }
+        });
+      } catch (err) {
+        const msg = err?.message || String(err);
+        const code = /invalidated/i.test(msg) ? 'context_invalidated' : 'runtime_error';
+        resolve({ ok: false, code, error: msg });
+      }
+    });
+  }
+
+  function reportFbDiag(level, code, detail) {
+    sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
+        platform: 'FB',
+        level,
+        code,
+        detail: String(detail || '').slice(0, 220),
+      },
+      4000
+    ).catch(() => {});
+  }
+
+  function formatFbError(rawErr) {
+    const raw = typeof rawErr === 'string' ? rawErr : rawErr?.message || String(rawErr || '');
+    const lower = raw.toLowerCase();
+    if (lower.includes('context_invalidated') || lower.includes('extension context invalidated') || lower.includes('receiving end')) {
+      return t('errContextInvalidated');
+    }
+    if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('abort')) {
+      return t('errTimeout');
+    }
+    if (lower.includes('dash_only')) return t('dashOnlyErr');
+    if (lower.includes('not_found')) return t('notFoundErr');
+    if (/\\b(403|410|forbidden|expired|url signature)\\b/i.test(lower)) return t('errCdnExpired');
+    if (/\\b(429|too many requests|rate.?limit)\\b/i.test(lower)) return t('errRateLimit');
+    if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('offline')) {
+      return t('errNetwork');
+    }
+    if (lower.includes('permission') || lower.includes('denied') || lower.includes('notallowederror')) {
+      return t('errPermission');
+    }
+    if (lower.includes('download_failed') || lower.includes('interrupted') || lower.includes('disk') || lower.includes('write error')) {
+      return t('errDisk');
+    }
+    return t('stashErr', { error: raw.slice(0, 80) || 'unknown' });
   }
 
   function sanitizePathSegment(input) {
@@ -1346,9 +1839,11 @@ export function generateExtraPlatformScripts(params: {
       const inlineMatches = targetId ? scanInlineScriptsForId(targetId) : [];
       const bestVid = pickBestFacebookMediaRecord([...allRecords, ...inlineMatches], targetId, 'video');
       if (bestVid?.url) {
+        const fallbackUrl = bestVid.sdUrl && bestVid.sdUrl !== bestVid.url ? bestVid.sdUrl : '';
         return {
           format: 'video',
           url: bestVid.url,
+          fallbackUrl,
           author: sanitizePathSegment(bestVid.author) || detectAuthorFromDom(),
           shortcode: sanitizePathSegment(bestVid.id || targetId || \`story_\${Date.now().toString(36)}\`),
           width: bestVid.width || activeVideo?.videoWidth || 0,
@@ -1360,6 +1855,7 @@ export function generateExtraPlatformScripts(params: {
         return {
           format: 'video',
           url: directSrc,
+          fallbackUrl: '',
           author: detectAuthorFromDom(),
           shortcode: sanitizePathSegment(targetId || \`story_\${Date.now().toString(36)}\`),
           width: activeVideo?.videoWidth || 0,
@@ -1390,9 +1886,11 @@ export function generateExtraPlatformScripts(params: {
     const inlineMatches = reelId ? scanInlineScriptsForId(reelId) : [];
     const bestReel = pickBestFacebookMediaRecord([...allRecords, ...inlineMatches], reelId, 'video');
     if (bestReel?.url) {
+      const fallbackUrl = bestReel.sdUrl && bestReel.sdUrl !== bestReel.url ? bestReel.sdUrl : '';
       return {
         format: 'video',
         url: bestReel.url,
+        fallbackUrl,
         author: sanitizePathSegment(bestReel.author) || detectAuthorFromDom(),
         shortcode: sanitizePathSegment(bestReel.id || reelId || \`reel_\${Date.now().toString(36)}\`),
         width: bestReel.width || activeVideo?.videoWidth || 0,
@@ -1404,6 +1902,7 @@ export function generateExtraPlatformScripts(params: {
       return {
         format: 'video',
         url: directSrc,
+        fallbackUrl: '',
         author: detectAuthorFromDom(),
         shortcode: sanitizePathSegment(reelId || \`reel_\${Date.now().toString(36)}\`),
         width: activeVideo?.videoWidth || 0,
@@ -1504,7 +2003,7 @@ export function generateExtraPlatformScripts(params: {
       'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));box-sizing:border-box;';
     applySavedPos(dock, mode);
 
-    const isCollapsedInit = localStorage.getItem(DOCK_COLLAPSED_PREFIX + mode) === '1';
+    const isCollapsedInit = safeStorageGet(DOCK_COLLAPSED_PREFIX + mode) === '1';
 
     const mainRow = document.createElement('div');
     mainRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
@@ -1546,6 +2045,8 @@ export function generateExtraPlatformScripts(params: {
       'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
 
     const statusLine = document.createElement('div');
+    statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
       'display:none;font-size:11px;color:#6ee7b7;line-height:1.35;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);';
 
@@ -1566,15 +2067,67 @@ export function generateExtraPlatformScripts(params: {
       acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
       dock.style.padding = collapsed ? '3px' : '7px 9px';
       dock.style.borderRadius = collapsed ? '999px' : '16px';
-      try {
-        localStorage.setItem(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
-      } catch {
-        // Ignore
-      }
+      safeStorageSet(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
     acornBtn.addEventListener('click', () => setCollapsed(false));
+
+    const dispatchSingleFbItem = async (itemObj, sourceTag) => {
+      const useDirect = activeConfig.downloadMode === 'direct_folder';
+      let fallbackFromDirect = false;
+      if (useDirect) {
+        const extCheck = await sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE' }, 8000);
+        if (extCheck?.code === 'context_invalidated') return extCheck;
+        if (extCheck?.granted) {
+          const directRes = await sendRuntimeMessageSafe(
+            {
+              type: 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH',
+              items: [itemObj],
+              options: { source: sourceTag },
+            },
+            IPC_TIMEOUT_MS
+          );
+          if (directRes?.ok && (directRes?.succeededCount ?? 1) > 0) {
+            return directRes;
+          }
+          if (directRes?.code === 'context_invalidated') return directRes;
+          if (directRes?.needsPermission) {
+            fallbackFromDirect = true;
+          } else {
+            const firstErr = directRes?.results?.[0]?.error || directRes?.error || 'write_error';
+            return { ok: false, error: firstErr };
+          }
+        } else {
+          fallbackFromDirect = true;
+        }
+      }
+
+      const browserRes = await sendRuntimeMessageSafe(
+        {
+          type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+          items: [itemObj],
+          options: {
+            verifyCompletion: true,
+            source: sourceTag,
+            downloadMode: 'browser',
+          },
+        },
+        IPC_TIMEOUT_MS
+      );
+      if (browserRes?.code === 'context_invalidated' || browserRes?.code === 'timeout') {
+        return browserRes;
+      }
+      const firstResult = Array.isArray(browserRes?.results) ? browserRes.results[0] : null;
+      const completed = Boolean(browserRes?.ok && (firstResult ? firstResult.completed : true));
+      if (!completed) {
+        return {
+          ok: false,
+          error: firstResult?.error || browserRes?.error || 'download_failed',
+        };
+      }
+      return { ...browserRes, ok: true, fallbackFromDirect };
+    };
 
     stashBtn.addEventListener('click', async () => {
       if (stashBusy) return;
@@ -1589,17 +2142,20 @@ export function generateExtraPlatformScripts(params: {
       try {
         const resolved = await resolveCurrentFacebookMedia(route);
         if (resolved?.error === 'dash_only') {
+          reportFbDiag('WARN', 'fb_dash_only', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('dashOnlyErr'), true);
           return;
         }
         if (!resolved?.url) {
+          reportFbDiag('WARN', 'fb_not_indexed', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
           if (labelSpan) labelSpan.textContent = t('failed');
           setStatus(t('notFoundErr'), true);
           return;
         }
 
-        const item = {
+        const sourceTag = route.mode === 'story' ? 'fb_story' : 'fb_reel';
+        const baseItem = {
           id: resolved.shortcode,
           platform: 'facebook',
           username: resolved.author || 'facebook_user',
@@ -1612,62 +2168,45 @@ export function generateExtraPlatformScripts(params: {
           height: resolved.height || 0,
         };
 
-        const useDirect = activeConfig.downloadMode === 'direct_folder';
-        let res = null;
-        if (useDirect) {
-          const extCheck = await new Promise((resolve) => {
-            chrome.runtime.sendMessage({ type: 'RUSTY_SQUIRREL_CHECK_EXT_DIR_HANDLE' }, (r) => {
-              resolve(chrome.runtime.lastError ? { granted: false } : r);
-            });
-          });
-          if (extCheck?.granted) {
-            res = await new Promise((resolve) => {
-              chrome.runtime.sendMessage(
-                {
-                  type: 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH',
-                  items: [item],
-                  options: { source: route.mode === 'story' ? 'fb_story' : 'fb_reel' },
-                },
-                (r) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : r)
-              );
-            });
-          }
-        }
+        let res = await dispatchSingleFbItem(baseItem, sourceTag);
+        let usedSdFallback = false;
 
-        if (!res) {
-          res = await new Promise((resolve) => {
-            chrome.runtime.sendMessage(
-              {
-                type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
-                items: [item],
-                options: {
-                  verifyCompletion: false,
-                  source: route.mode === 'story' ? 'fb_story' : 'fb_reel',
-                  downloadMode: 'browser',
-                },
-              },
-              (r) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : r)
-            );
-          });
+        // Automatic HD -> SD retry if primary video URL failed (e.g. expired HD CDN URL)
+        if (!res?.ok && res?.code !== 'context_invalidated' && resolved.fallbackUrl) {
+          reportFbDiag('WARN', 'fb_retry_sd', \`Primary URL failed (\${res?.error || 'err'}), retrying SD fallback\`);
+          const sdRes = await dispatchSingleFbItem({ ...baseItem, url: resolved.fallbackUrl }, sourceTag);
+          if (sdRes?.ok) {
+            res = sdRes;
+            usedSdFallback = true;
+          }
         }
 
         if (res?.ok) {
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           const kindLabel = route.mode === 'story' ? 'Story' : 'Reel';
-          setStatus(
-            res.folderName
-              ? t('stashedDirect', { kind: kindLabel, author: item.username, folder: res.folderName })
-              : t('stashedOk', { kind: kindLabel, author: item.username }),
-            false
-          );
+          if (res.fallbackFromDirect) {
+            setStatus(t('stashedFallbackDirect'), false);
+          } else if (usedSdFallback) {
+            setStatus(t('stashedSdFallback', { kind: kindLabel, author: baseItem.username }), false);
+          } else {
+            setStatus(
+              res.folderName
+                ? t('stashedDirect', { kind: kindLabel, author: baseItem.username, folder: res.folderName })
+                : t('stashedOk', { kind: kindLabel, author: baseItem.username }),
+              false
+            );
+          }
         } else {
+          const errDetail = res?.error || res?.code || 'download_failed';
+          reportFbDiag('ERR', 'fb_stash_fail', errDetail);
           if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('stashErr', { error: res?.error || 'download_error' }), true);
+          setStatus(formatFbError(errDetail), true);
         }
       } catch (err) {
+        reportFbDiag('ERR', 'fb_stash_exc', err?.message || 'unknown');
         if (labelSpan) labelSpan.textContent = t('failed');
-        setStatus(t('stashErr', { error: err?.message || 'unknown' }), true);
+        setStatus(formatFbError(err), true);
       } finally {
         stashBusy = false;
         stashBtn.style.opacity = '1';
@@ -1675,7 +2214,7 @@ export function generateExtraPlatformScripts(params: {
           const sp = stashBtn.querySelector('span');
           if (sp && !stashBusy) sp.textContent = t('stashBtn');
           stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
-        }, 2200);
+        }, 2600);
       }
     });
 
@@ -1691,36 +2230,45 @@ export function generateExtraPlatformScripts(params: {
   }
 
   function syncRouteDock() {
-    const route = parseFacebookMediaUrl(window.location.href);
-    const existing = document.getElementById(DOCK_ID);
-    if (route) {
-      renderDock(route.mode);
-    } else if (existing && !stashBusy) {
-      existing.remove();
-      currentDockMode = '';
+    try {
+      const route = parseFacebookMediaUrl(window.location.href);
+      const existing = document.getElementById(DOCK_ID);
+      if (route) {
+        renderDock(route.mode);
+      } else if (existing && !stashBusy) {
+        existing.remove();
+        currentDockMode = '';
+      }
+    } catch {
+      // Never throw inside route polling
     }
   }
 
-  chrome.storage.local.get('rustySquirrelConfig', (data) => {
-    if (data?.rustySquirrelConfig) {
-      activeConfig = { ...DEFAULT_CONFIG, ...data.rustySquirrelConfig };
-      activeLang = activeConfig.language === 'en' ? 'en' : 'id';
-    }
-    syncRouteDock();
-  });
-
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.rustySquirrelConfig?.newValue) {
-      activeConfig = { ...DEFAULT_CONFIG, ...changes.rustySquirrelConfig.newValue };
-      const nextLang = activeConfig.language === 'en' ? 'en' : 'id';
-      if (nextLang !== activeLang) {
-        activeLang = nextLang;
-        document.getElementById(DOCK_ID)?.remove();
-        currentDockMode = '';
-        syncRouteDock();
+  try {
+    chrome.storage.local.get('rustySquirrelConfig', (data) => {
+      if (chrome.runtime.lastError) return;
+      if (data?.rustySquirrelConfig) {
+        activeConfig = { ...DEFAULT_CONFIG, ...data.rustySquirrelConfig };
+        activeLang = activeConfig.language === 'en' ? 'en' : 'id';
       }
-    }
-  });
+      syncRouteDock();
+    });
+
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes.rustySquirrelConfig?.newValue) {
+        activeConfig = { ...DEFAULT_CONFIG, ...changes.rustySquirrelConfig.newValue };
+        const nextLang = activeConfig.language === 'en' ? 'en' : 'id';
+        if (nextLang !== activeLang) {
+          activeLang = nextLang;
+          document.getElementById(DOCK_ID)?.remove();
+          currentDockMode = '';
+          syncRouteDock();
+        }
+      }
+    });
+  } catch {
+    // Ignore if extension context unavailable
+  }
 
   let lastHref = window.location.href;
   setInterval(() => {

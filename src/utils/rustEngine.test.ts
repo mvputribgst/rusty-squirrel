@@ -1590,7 +1590,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.11.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.11.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1974,10 +1974,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.11.0'), '1.11.0');
-  assert.equal(normalizeSemverTriplet('v1.11.0'), '1.11.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.11.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.11.0');
+  assert.equal(normalizeSemverTriplet('1.11.1'), '1.11.1');
+  assert.equal(normalizeSemverTriplet('v1.11.1'), '1.11.1');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.11.1');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.11.1');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');

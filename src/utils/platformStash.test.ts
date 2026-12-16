@@ -7,6 +7,7 @@ import {
   FB_HOST_ORIGINS,
   WA_HOST_ORIGINS,
   buildMultiPlatformSavePath,
+  classifyPlatformStashError,
   extractFacebookMediaRecordsFromPayload,
   mimeTypeToExtension,
   parseFacebookMediaUrl,
@@ -318,7 +319,14 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
     'Facebook must stay opt-in via optional_host_permissions'
   );
 
-  for (const scriptName of ['wa_hook.js', 'wa_content.js', 'fb_hook.js', 'fb_content.js']) {
+  for (const scriptName of [
+    'wa_hook.js',
+    'wa_content.js',
+    'fb_hook.js',
+    'fb_content.js',
+    'background.js',
+    'options.js',
+  ]) {
     const entry = files.find((f) => f.path === scriptName);
     assert.ok(entry, `Expected generated file ${scriptName}`);
     assert.doesNotThrow(
@@ -327,11 +335,42 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
     );
   }
 
+  const waHook = files.find((f) => f.path === 'wa_hook.js')!.content;
+  assert.ok(waHook.includes('MAX_IPC_BYTES'));
+  assert.ok(waHook.includes('MAX_CACHE_BYTES'));
+  assert.ok(waHook.includes('RUSTY_WA_DIRECT_SAVE_BLOB_REQ'));
+  assert.ok(waHook.includes('wa_oversized_ipc'));
+  assert.ok(waHook.includes('wa_blob_revoked'));
+
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+  assert.ok(waContent.includes('sendRuntimeMessageSafe'));
+  assert.ok(waContent.includes('reportWaDiag'));
+  assert.ok(waContent.includes('formatWaError'));
+  assert.ok(waContent.includes('fetchWithTimeout'));
+  assert.ok(waContent.includes('wa_video_buffering'));
+  assert.ok(waContent.includes('wa_tainted_canvas'));
+  assert.ok(waContent.includes('fallbackFromDirect'));
+
+  const fbHook = files.find((f) => f.path === 'fb_hook.js')!.content;
+  assert.ok(fbHook.includes('MAX_PAYLOAD_CHARS'));
+
+  const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
+  assert.ok(fbContent.includes('sendRuntimeMessageSafe'));
+  assert.ok(fbContent.includes('reportFbDiag'));
+  assert.ok(fbContent.includes('formatFbError'));
+  assert.ok(fbContent.includes('verifyCompletion: true'));
+  assert.ok(fbContent.includes('fallbackFromDirect'));
+
   const bgJs = files.find((f) => f.path === 'background.js')!.content;
   assert.ok(bgJs.includes('syncExtraPlatformScripts'));
+  assert.ok(bgJs.includes('extraPlatformSyncChain'));
+  assert.ok(bgJs.includes('appendExtraDiagLog'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_LOG_PLATFORM_EVENT'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS'));
   assert.ok(bgJs.includes('RUSTY_SQUIRREL_SAVE_DATA_ITEM'));
   assert.ok(bgJs.includes('saveDataUrlItem'));
+  assert.ok(bgJs.includes('writable.abort?.()'));
+  assert.ok(bgJs.includes('fallbackFromDirect'));
   assert.ok(bgJs.includes("if (platform === 'whatsapp') folders.push('WhatsApp');"));
   assert.ok(bgJs.includes("else if (platform === 'facebook') folders.push('Facebook');"));
 
@@ -343,4 +382,78 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   const optionsJs = files.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('refreshExtraPlatformToggles'));
   assert.ok(optionsJs.includes('RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS'));
+  assert.ok(optionsJs.includes('extraSyncFailed'));
+  assert.ok(optionsJs.includes('setExtraPlatformsMessage'));
+});
+
+test('classifyPlatformStashError classifies WhatsApp, Facebook, network, and runtime errors cleanly in ID and EN', () => {
+  const reloaded = classifyPlatformStashError(
+    new Error('Extension context invalidated.'),
+    'whatsapp',
+    'id'
+  );
+  assert.equal(reloaded.code, 'context_invalidated');
+  assert.equal(reloaded.needsReload, true);
+  assert.equal(reloaded.retryable, false);
+  assert.match(reloaded.message, /refresh/i);
+
+  const timeout = classifyPlatformStashError('IPC timeout after 45s', 'facebook', 'en');
+  assert.equal(timeout.code, 'timeout');
+  assert.equal(timeout.retryable, true);
+  assert.equal(timeout.needsReload, false);
+
+  const waNoMedia = classifyPlatformStashError('wa_no_media', 'whatsapp', 'id');
+  assert.equal(waNoMedia.code, 'wa_no_media');
+  assert.equal(waNoMedia.retryable, false);
+
+  const waBuffering = classifyPlatformStashError('wa_video_buffering', 'whatsapp', 'en');
+  assert.equal(waBuffering.code, 'wa_video_buffering');
+  assert.equal(waBuffering.retryable, true);
+
+  const waRevoked = classifyPlatformStashError('wa_blob_revoked', 'whatsapp', 'id');
+  assert.equal(waRevoked.code, 'wa_blob_revoked');
+  assert.equal(waRevoked.needsReload, true);
+
+  const waTainted = classifyPlatformStashError('SecurityError: tainted canvas', 'whatsapp', 'en');
+  assert.equal(waTainted.code, 'wa_tainted_canvas');
+  assert.equal(waTainted.needsReload, true);
+
+  const waOversized = classifyPlatformStashError('wa_oversized_direct', 'whatsapp', 'id');
+  assert.equal(waOversized.code, 'wa_oversized_direct');
+  assert.equal(waOversized.retryable, false);
+
+  const fbDash = classifyPlatformStashError('fb_dash_only', 'facebook', 'id');
+  assert.equal(fbDash.code, 'fb_dash_only');
+  assert.equal(fbDash.retryable, false);
+  assert.match(fbDash.message, /DASH/);
+
+  const fbNotIndexed = classifyPlatformStashError('fb_not_indexed', 'facebook', 'en');
+  assert.equal(fbNotIndexed.code, 'fb_not_indexed');
+  assert.equal(fbNotIndexed.retryable, true);
+  assert.equal(fbNotIndexed.needsReload, true);
+
+  const cdnExpired = classifyPlatformStashError('HTTP 403 Forbidden URL signature expired', 'facebook', 'id');
+  assert.equal(cdnExpired.code, 'cdn_expired');
+  assert.equal(cdnExpired.needsReload, true);
+
+  const rateLimited = classifyPlatformStashError('HTTP 429 Too Many Requests', 'facebook', 'en');
+  assert.equal(rateLimited.code, 'rate_limited');
+  assert.equal(rateLimited.retryable, true);
+
+  const netErr = classifyPlatformStashError('TypeError: Failed to fetch', 'whatsapp', 'id');
+  assert.equal(netErr.code, 'network_error');
+  assert.equal(netErr.retryable, true);
+
+  const permErr = classifyPlatformStashError('NotAllowedError: permission denied', 'whatsapp', 'en');
+  assert.equal(permErr.code, 'permission_denied');
+  assert.equal(permErr.retryable, false);
+
+  const diskErr = classifyPlatformStashError('download_failed: DISK_FULL', 'facebook', 'id');
+  assert.equal(diskErr.code, 'disk_or_download_error');
+  assert.equal(diskErr.retryable, true);
+
+  const unknown = classifyPlatformStashError('Unexpected glitch xyz', 'facebook', 'en');
+  assert.equal(unknown.code, 'unknown');
+  assert.equal(unknown.retryable, true);
+  assert.match(unknown.message, /Unexpected glitch xyz/);
 });

@@ -466,6 +466,26 @@ echo "Selesai! Artefak WASM siap di folder ../wasm/"
 const DEFAULT_CONFIG = ${defaultConfigJson};
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://www.facebook.com/*', 'https://m.facebook.com/*'];
+const BG_DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
+const MAX_BG_DIAG_LOGS = 1500;
+let extraPlatformSyncChain = Promise.resolve();
+
+async function appendExtraDiagLog(platform, level, code, detail) {
+  try {
+    const tag = String(platform || 'EXT').toUpperCase().slice(0, 12);
+    const lvl = String(level || 'INFO').toUpperCase().slice(0, 8);
+    const errCode = String(code || 'event').replace(/\\s+/g, '_').slice(0, 40);
+    const msg = String(detail || '').replace(/\\s+/g, ' ').trim().slice(0, 220);
+    const time = new Date().toTimeString().slice(0, 8);
+    const line = \`[\${time}] [\${lvl}] [\${tag}:\${errCode}]\${msg ? ' ' + msg : ''}\`;
+    const stored = await chrome.storage.local.get(BG_DIAG_LOG_KEY);
+    const prev = Array.isArray(stored?.[BG_DIAG_LOG_KEY]) ? stored[BG_DIAG_LOG_KEY] : [];
+    const next = [...prev, line].slice(-MAX_BG_DIAG_LOGS);
+    await chrome.storage.local.set({ [BG_DIAG_LOG_KEY]: next });
+  } catch {
+    // Never break downloads or UI on diagnostic storage errors
+  }
+}
 
 async function hasOriginsPermission(origins) {
   try {
@@ -509,11 +529,12 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile) {
   return injected;
 }
 
-async function syncExtraPlatformScripts(options = {}) {
+async function syncExtraPlatformScriptsInternal(options = {}) {
   const waGranted = await hasOriginsPermission(WA_HOST_ORIGINS);
   const fbGranted = await hasOriginsPermission(FB_HOST_ORIGINS);
 
   if (!chrome.scripting?.registerContentScripts) {
+    await appendExtraDiagLog('SYS', 'ERR', 'scripting_unavailable', 'chrome.scripting API unavailable');
     return { ok: false, waGranted, fbGranted, error: 'scripting_unavailable' };
   }
 
@@ -609,18 +630,30 @@ async function syncExtraPlatformScripts(options = {}) {
 
     return { ok: true, waGranted, fbGranted, injectedTabs };
   } catch (err) {
-    return { ok: false, waGranted, fbGranted, error: err?.message || 'sync_failed' };
+    const errMsg = err?.message || 'sync_failed';
+    await appendExtraDiagLog('SYS', 'ERR', 'script_sync', errMsg);
+    return { ok: false, waGranted, fbGranted, error: errMsg };
   }
 }
 
+function syncExtraPlatformScripts(options = {}) {
+  const run = extraPlatformSyncChain.then(() => syncExtraPlatformScriptsInternal(options));
+  extraPlatformSyncChain = run.catch(() => {});
+  return run;
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
-  const existing = await chrome.storage.local.get('rustySquirrelConfig');
-  if (!existing.rustySquirrelConfig) {
-    await chrome.storage.local.set({ rustySquirrelConfig: DEFAULT_CONFIG });
-  } else if (existing.rustySquirrelConfig.baseFolder === 'Rusty Squirrel') {
-    await chrome.storage.local.set({
-      rustySquirrelConfig: { ...existing.rustySquirrelConfig, baseFolder: 'RustySquirrel' },
-    });
+  try {
+    const existing = await chrome.storage.local.get('rustySquirrelConfig');
+    if (!existing.rustySquirrelConfig) {
+      await chrome.storage.local.set({ rustySquirrelConfig: DEFAULT_CONFIG });
+    } else if (existing.rustySquirrelConfig.baseFolder === 'Rusty Squirrel') {
+      await chrome.storage.local.set({
+        rustySquirrelConfig: { ...existing.rustySquirrelConfig, baseFolder: 'RustySquirrel' },
+      });
+    }
+  } catch (err) {
+    await appendExtraDiagLog('SYS', 'ERR', 'init_config', err?.message || 'config_init_failed');
   }
   await syncExtraPlatformScripts();
 });
@@ -1627,32 +1660,43 @@ function decodeDataUrlToUint8Array(dataUrl) {
   }
   const meta = raw.slice(5, commaIdx);
   const body = raw.slice(commaIdx + 1);
+  if (!body) {
+    throw new Error('Invalid media data: empty payload');
+  }
+  let bytes;
   if (meta.includes(';base64')) {
     const binary = atob(body);
-    const bytes = new Uint8Array(binary.length);
+    bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return bytes;
+  } else {
+    const decoded = decodeURIComponent(body);
+    bytes = new TextEncoder().encode(decoded);
   }
-  const decoded = decodeURIComponent(body);
-  return new TextEncoder().encode(decoded);
+  if (!bytes || bytes.byteLength === 0) {
+    throw new Error('Invalid media data: 0 bytes');
+  }
+  return bytes;
 }
 
 async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
-  if (!dataUrl || !String(dataUrl).startsWith('data:')) {
-    return { ok: false, error: 'Missing media data' };
+  const rawUrl = String(dataUrl || '');
+  if (!rawUrl.startsWith('data:') || rawUrl.indexOf(',') < 0 || rawUrl.length < 20) {
+    await appendExtraDiagLog('WA', 'ERR', 'invalid_data_url', 'Missing or empty media data URL');
+    return { ok: false, code: 'invalid_data', error: 'Invalid media data' };
   }
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
   const config = { ...DEFAULT_CONFIG, ...(stored.rustySquirrelConfig || {}) };
   const relPath = buildPath(item || {}, config);
+  let fallbackFromDirect = false;
 
   if (config.downloadMode === 'direct_folder') {
     try {
       const handle = await loadExtensionDirHandle();
       const perm = await handle?.queryPermission?.({ mode: 'readwrite' });
       if (handle && perm === 'granted') {
-        const bytes = decodeDataUrlToUint8Array(dataUrl);
+        const bytes = decodeDataUrlToUint8Array(rawUrl);
         const { dirs, filename } = normalizeRelativeFolderPartsBg(relPath, handle.name);
         let curDir = handle;
         for (const seg of dirs) {
@@ -1664,8 +1708,17 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
           config.conflictAction || 'uniquify'
         );
         const writable = await fileHandle.createWritable();
-        await writable.write(bytes);
-        await writable.close();
+        try {
+          await writable.write(bytes);
+          await writable.close();
+        } catch (writeErr) {
+          try {
+            await writable.abort?.();
+          } catch {
+            // Ignore abort errors
+          }
+          throw writeErr;
+        }
         const displayPath = [handle.name, ...dirs, finalName].filter(Boolean).join('/');
         await recordDownloadHistoryAndStats([
           {
@@ -1686,48 +1739,94 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
           filename: displayPath,
           folderName: handle.name || '',
           mode: 'direct_folder',
+          fallbackFromDirect: false,
         };
       }
-    } catch {
-      // Fall through to standard chrome.downloads
+      fallbackFromDirect = true;
+    } catch (err) {
+      fallbackFromDirect = true;
+      await appendExtraDiagLog(
+        'WA',
+        'WARN',
+        'direct_write_fallback',
+        err?.message || 'Direct folder write failed, falling back to browser download'
+      );
     }
   }
 
-  const downloadId = await chrome.downloads.download({
-    url: dataUrl,
-    filename: relPath,
-    conflictAction: config.conflictAction || 'uniquify',
-    saveAs: false,
-  });
-  const waitRes = await waitForDownloadComplete(downloadId, 45000);
-  const completed = Boolean(waitRes?.ok);
-  if (completed) {
-    await recordDownloadHistoryAndStats([
-      {
-        id: \`data_\${Date.now()}_\${downloadId}\`,
-        timestamp: new Date().toISOString(),
-        username: String(item?.username || 'whatsapp_contact'),
-        category: String(item?.category || 'status'),
-        shortcode: String(item?.shortcode || ''),
-        parentMediaId: String(item?.id || ''),
-        format: item?.format === 'video' ? 'video' : 'photo',
+  try {
+    const downloadId = await chrome.downloads.download({
+      url: rawUrl,
+      filename: relPath,
+      conflictAction: config.conflictAction || 'uniquify',
+      saveAs: false,
+    });
+    if (typeof downloadId !== 'number') {
+      await appendExtraDiagLog('WA', 'ERR', 'download_no_id', 'chrome.downloads.download returned no ID');
+      return {
+        ok: false,
+        code: 'download_failed',
         filename: relPath,
-        source,
-        unsaved: false,
-      },
-    ]);
+        mode: 'browser',
+        fallbackFromDirect,
+        error: 'download_failed',
+      };
+    }
+    const waitRes = await waitForDownloadComplete(downloadId, 45000);
+    const completed = Boolean(waitRes?.ok);
+    if (completed) {
+      await recordDownloadHistoryAndStats([
+        {
+          id: \`data_\${Date.now()}_\${downloadId}\`,
+          timestamp: new Date().toISOString(),
+          username: String(item?.username || 'whatsapp_contact'),
+          category: String(item?.category || 'status'),
+          shortcode: String(item?.shortcode || ''),
+          parentMediaId: String(item?.id || ''),
+          format: item?.format === 'video' ? 'video' : 'photo',
+          filename: relPath,
+          source,
+          unsaved: false,
+        },
+      ]);
+    } else {
+      await appendExtraDiagLog(
+        'WA',
+        'ERR',
+        'download_interrupted',
+        waitRes?.error || 'Download did not complete'
+      );
+    }
+    return {
+      ok: completed,
+      downloadId,
+      filename: relPath,
+      mode: 'browser',
+      fallbackFromDirect,
+      error: completed ? '' : waitRes?.error || 'download_failed',
+    };
+  } catch (err) {
+    const errMsg = err?.message || 'download_failed';
+    await appendExtraDiagLog('WA', 'ERR', 'download_exception', errMsg);
+    return {
+      ok: false,
+      code: 'download_failed',
+      filename: relPath,
+      mode: 'browser',
+      fallbackFromDirect,
+      error: errMsg,
+    };
   }
-  return {
-    ok: completed,
-    downloadId,
-    filename: relPath,
-    mode: 'browser',
-    error: completed ? '' : 'download_failed',
-  };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const tabId = sender?.tab?.id ?? null;
+  if (message?.type === 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT') {
+    appendExtraDiagLog(message.platform, message.level, message.code, message.detail)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   if (message?.type === 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS') {
     syncExtraPlatformScripts({
       injectExistingTabs: Boolean(message.injectExistingTabs),
@@ -10757,6 +10856,7 @@ const OPTIONS_I18N = {
     extraFbDisabled: 'Izin Facebook dicabut. Rusty tidak lagi berjalan di facebook.com.',
     extraDenied: 'Izin situs ditolak oleh browser — fitur tetap nonaktif.',
     extraUnsupported: 'API izin opsional tidak tersedia pada browser ini.',
+    extraSyncFailed: 'Izin diberikan, tetapi gagal mendaftarkan skrip ({error}). Coba muat ulang ekstensi.',
   },
   en: {
     pageTitle: 'Settings — Rusty Squirrel',
@@ -10873,6 +10973,7 @@ const OPTIONS_I18N = {
     extraFbDisabled: 'Facebook permission removed. Rusty no longer runs on facebook.com.',
     extraDenied: 'Browser permission prompt was declined — feature remains off.',
     extraUnsupported: 'Optional permissions API is unavailable in this browser.',
+    extraSyncFailed: 'Permission updated, but script registration failed ({error}). Try reloading the extension.',
   },
 };
 
@@ -11259,48 +11360,75 @@ async function refreshExtraPlatformToggles() {
   }
 }
 
+function setExtraPlatformsMessage(text, tone = 'info') {
+  if (!extraPlatformsStatus) return;
+  extraPlatformsStatus.textContent = text || '';
+  if (tone === 'error') {
+    extraPlatformsStatus.style.color = '#f43f5e';
+  } else if (tone === 'success') {
+    extraPlatformsStatus.style.color = '#10b981';
+  } else {
+    extraPlatformsStatus.style.color = '';
+  }
+}
+
 async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
-  if (!inputEl) return;
+  if (!inputEl || inputEl.disabled) return;
   if (!chrome.permissions?.request || !chrome.permissions?.remove) {
     inputEl.checked = !inputEl.checked;
-    if (extraPlatformsStatus) extraPlatformsStatus.textContent = t('extraUnsupported');
+    setExtraPlatformsMessage(t('extraUnsupported'), 'error');
     return;
   }
   const wantEnable = Boolean(inputEl.checked);
+  inputEl.disabled = true;
   try {
     if (wantEnable) {
       const granted = await chrome.permissions.request({ origins });
       if (!granted) {
         inputEl.checked = false;
-        if (extraPlatformsStatus) extraPlatformsStatus.textContent = t('extraDenied');
+        setExtraPlatformsMessage(t('extraDenied'), 'error');
         return;
       }
-      await chrome.runtime.sendMessage({
+      const syncRes = await chrome.runtime.sendMessage({
         type: 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS',
         injectExistingTabs: true,
         platform: platformKey,
       });
-      if (extraPlatformsStatus) {
-        extraPlatformsStatus.textContent =
-          platformKey === 'whatsapp' ? t('extraWaEnabled') : t('extraFbEnabled');
+      if (!syncRes?.ok) {
+        setExtraPlatformsMessage(
+          t('extraSyncFailed').replace('{error}', syncRes?.error || 'sync_failed'),
+          'error'
+        );
+        return;
       }
+      setExtraPlatformsMessage(
+        platformKey === 'whatsapp' ? t('extraWaEnabled') : t('extraFbEnabled'),
+        'success'
+      );
     } else {
       await chrome.permissions.remove({ origins });
-      await chrome.runtime.sendMessage({
+      const syncRes = await chrome.runtime.sendMessage({
         type: 'RUSTY_SQUIRREL_SYNC_EXTRA_PLATFORMS',
         injectExistingTabs: false,
         platform: platformKey,
       });
-      if (extraPlatformsStatus) {
-        extraPlatformsStatus.textContent =
-          platformKey === 'whatsapp' ? t('extraWaDisabled') : t('extraFbDisabled');
+      if (syncRes && syncRes.ok === false) {
+        setExtraPlatformsMessage(
+          t('extraSyncFailed').replace('{error}', syncRes?.error || 'sync_failed'),
+          'error'
+        );
+        return;
       }
+      setExtraPlatformsMessage(
+        platformKey === 'whatsapp' ? t('extraWaDisabled') : t('extraFbDisabled'),
+        'info'
+      );
     }
   } catch (err) {
     await refreshExtraPlatformToggles();
-    if (extraPlatformsStatus) {
-      extraPlatformsStatus.textContent = err?.message || t('extraDenied');
-    }
+    setExtraPlatformsMessage(err?.message || t('extraDenied'), 'error');
+  } finally {
+    inputEl.disabled = false;
   }
 }
 
