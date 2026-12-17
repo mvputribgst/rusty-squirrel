@@ -839,10 +839,13 @@ test('generated fb_hook.js and fb_content.js align probe field names, prevent bu
   assert.ok(fbHook.includes('SKIP_COLLECTION_KEYS'));
   assert.ok(fbHook.includes('out.ids = idArr;'));
   assert.ok(fbHook.includes('out.fiberIds = idArr;'));
+  assert.ok(fbHook.includes('out.domFiberHop = domHop;'));
   assert.ok(fbHook.includes('node.hdSrc'));
   assert.ok(fbContent.includes('canTrustUrlStoryId'));
   assert.ok(fbContent.includes('resolveFacebookProgressBarIndex'));
   assert.ok(fbContent.includes('probe?.fiberIds'));
+  assert.ok(fbContent.includes('bestMultiTracks'));
+  assert.ok(fbContent.includes('domHop='));
   assert.doesNotThrow(() => new vm.Script(fbHook, { filename: 'fb_hook.js' }));
   assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
 });

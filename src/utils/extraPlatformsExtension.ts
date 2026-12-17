@@ -1640,6 +1640,7 @@ export function generateExtraPlatformScripts(params: {
       photoUrl: '',
       directUrl: '',
       slideIndex: -1,
+      domFiberHop: -1,
     };
     try {
       const found = findPrimaryVisibleElementMain();
@@ -1788,19 +1789,38 @@ export function generateExtraPlatformScripts(params: {
         }
       };
 
-      const el = found.el;
-      const ownKeys = Object.keys(el);
-      const fiberKey = ownKeys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-      const propsKey = ownKeys.find((k) => k.startsWith('__reactProps$'));
-      if (propsKey && el[propsKey]) {
-        scanPropsObj(el[propsKey], true);
+      // Facebook's CometVideoPlayer / OzPlayer creates <video> imperatively via document.createElement('video'),
+      // so the <video> node itself has NO __reactFiber$ key — walk up DOM ancestors to find the nearest React Fiber!
+      let domNode = found.el;
+      let fiber = null;
+      let domHop = 0;
+      while (domNode && domNode !== document.body && domHop < 12) {
+        if (domNode.getAttribute) {
+          const dataVidId = domNode.getAttribute('data-video-id') || domNode.getAttribute('data-media-id');
+          if (dataVidId) addId(dataVidId);
+        }
+        const ownKeys = Object.keys(domNode);
+        const propsKey = ownKeys.find((k) => k.startsWith('__reactProps$'));
+        if (propsKey && domNode[propsKey]) {
+          scanPropsObj(domNode[propsKey], true);
+        }
+        const fiberKey = ownKeys.find(
+          (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
+        );
+        if (fiberKey && domNode[fiberKey]) {
+          fiber = domNode[fiberKey];
+          out.domFiberHop = domHop;
+          break;
+        }
+        domNode = domNode.parentElement;
+        domHop++;
       }
-      let fiber = fiberKey ? el[fiberKey] : null;
+
       let hop = 0;
-      while (fiber && hop < 44) {
-        // Only capture media URLs/IDs from the closest 26 Fiber hops (VideoPlayer -> StoryCard);
+      while (fiber && hop < 48) {
+        // Only capture media URLs/IDs from the closest 28 Fiber hops (VideoPlayer -> StoryCard);
         // higher hops may belong to the multi-slide BucketViewer and are only inspected for slideIndex/bucketId.
-        const allowMedia = hop <= 26;
+        const allowMedia = hop <= 28;
         if (fiber.memoizedProps && typeof fiber.memoizedProps === 'object') {
           scanPropsObj(fiber.memoizedProps, allowMedia);
         }
@@ -2699,13 +2719,41 @@ export function generateExtraPlatformScripts(params: {
       );
     });
 
-    if (progressBars.length >= 1) {
+    if (progressBars.length >= 2) {
       const sorted = sortByX(progressBars);
       return resolveFacebookProgressBarIndex(sorted.map(measureProgressTrackSample));
     }
 
-    // 2. Fallback: detect Facebook's horizontal row of thin progress tracks at the top of the Story card
+    // If Facebook only places role="progressbar" on the CURRENTLY ACTIVE slide's bar (1 element),
+    // walk up 1..5 ancestors to find the horizontal multi-slide row and identify which sibling contains it!
+    if (progressBars.length === 1) {
+      const activePb = progressBars[0];
+      let anc = activePb.parentElement;
+      for (let up = 0; up < 5 && anc && anc !== searchRoot.parentElement; up++) {
+        const kids = Array.from(anc.children);
+        if (kids.length >= 2 && kids.length <= 40) {
+          const validKids = kids.filter((ch) => {
+            const r = ch.getBoundingClientRect();
+            return r.height >= 1.5 && r.height <= 18 && r.width >= 6 && r.top >= topBandMin && r.bottom <= topBandMax;
+          });
+          if (validKids.length === kids.length) {
+            const sortedKids = sortByX(validKids);
+            const activeIdx = sortedKids.findIndex((k) => k === activePb || k.contains(activePb));
+            if (activeIdx >= 0) {
+              return { activeIndex: activeIdx, totalSlides: sortedKids.length };
+            }
+          }
+        }
+        anc = anc.parentElement;
+      }
+    }
+
+    // 2. Fallback: detect Facebook's horizontal row of thin progress tracks at the top of the Story card.
+    // Scan ALL candidate containers and pick the row with the MOST horizontal tracks (>= 2 preferred),
+    // so an outer 1-child wrapper div never prematurely shadows the inner multi-slide flex row!
     const divs = Array.from(searchRoot.querySelectorAll('div'));
+    let bestMultiTracks = null;
+    let bestSingleTracks = null;
     for (const container of divs) {
       const children = Array.from(container.children);
       if (children.length < 1 || children.length > 40) continue;
@@ -2722,12 +2770,33 @@ export function generateExtraPlatformScripts(params: {
       }
       const tracks = children.filter((ch) => {
         const r = ch.getBoundingClientRect();
-        return r.height >= 1.5 && r.height <= 10 && r.width >= 6;
+        return r.height >= 1.5 && r.height <= 12 && r.width >= 6;
       });
       if (tracks.length !== children.length) continue;
 
-      const sorted = sortByX(tracks);
-      return resolveFacebookProgressBarIndex(sorted.map(measureProgressTrackSample));
+      if (tracks.length >= 2) {
+        // Confirm tracks are arranged horizontally (increasing X, not stacked vertically)
+        const sorted = sortByX(tracks);
+        const isHorizontalRow = sorted.every((tr, idx) => {
+          if (idx === 0) return true;
+          return tr.getBoundingClientRect().left > sorted[idx - 1].getBoundingClientRect().left + 2;
+        });
+        if (isHorizontalRow && (!bestMultiTracks || sorted.length > bestMultiTracks.length)) {
+          bestMultiTracks = sorted;
+        }
+      } else if (!bestSingleTracks) {
+        bestSingleTracks = tracks;
+      }
+    }
+
+    if (bestMultiTracks) {
+      return resolveFacebookProgressBarIndex(bestMultiTracks.map(measureProgressTrackSample));
+    }
+    if (progressBars.length === 1) {
+      return resolveFacebookProgressBarIndex(progressBars.map(measureProgressTrackSample));
+    }
+    if (bestSingleTracks) {
+      return resolveFacebookProgressBarIndex(bestSingleTracks.map(measureProgressTrackSample));
     }
 
     return { activeIndex: -1, totalSlides: 0 };
@@ -2849,7 +2918,7 @@ export function generateExtraPlatformScripts(params: {
     addFbLog(
       'INFO',
       'fb_probe',
-      \`video=\${Boolean(activeVideo)} probeKind=\${probe?.kind || 'none'} fiberIds=\${probeFiberIds.slice(0, 3).join(',') || '-'} probeUrl=\${Boolean(probe?.hdUrl || probe?.sdUrl || probePhotoUrl)} probeSlide=\${typeof probe?.slideIndex === 'number' ? probe.slideIndex : -1} domSlide=\${domProgress.activeIndex >= 0 ? \`\${domProgress.activeIndex + 1}/\${domProgress.totalSlides}\` : '-'} author=\${probe?.author || '-'} indexed=\${allRecords.length}\`
+      \`video=\${Boolean(activeVideo)} probeKind=\${probe?.kind || 'none'} domHop=\${typeof probe?.domFiberHop === 'number' ? probe.domFiberHop : -1} fiberIds=\${probeFiberIds.slice(0, 3).join(',') || '-'} probeUrl=\${Boolean(probe?.hdUrl || probe?.sdUrl || probePhotoUrl)} probeSlide=\${typeof probe?.slideIndex === 'number' ? probe.slideIndex : -1} domSlide=\${domProgress.activeIndex >= 0 ? \`\${domProgress.activeIndex + 1}/\${domProgress.totalSlides}\` : '-'} author=\${probe?.author || '-'} indexed=\${allRecords.length}\`
     );
 
     if (route.mode === 'story') {

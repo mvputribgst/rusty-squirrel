@@ -1939,3 +1939,141 @@ export function extractInstagramHighlightReelItems(
   return results;
 }
 
+export interface LiveSlideProgress {
+  done: number;
+  total: number;
+}
+
+export interface FileProgressEventLike {
+  source?: string;
+  phase?: string;
+  fileIndex?: number;
+  totalFiles?: number;
+  completedCount?: number;
+  processedCount?: number;
+  completedParentsCount?: number;
+  parentCompleted?: boolean;
+}
+
+/**
+ * Mirrors content.js::reduceLiveSlideProgress.
+ * Advances per-slide / per-file `{ done, total }` monotonically from live
+ * RUSTY_SQUIRREL_FILE_PROGRESS events across Direct Folder, Browser, and ZIP modes
+ * so queued post buttons and queue bars never freeze at `0/X`.
+ */
+export function reduceLiveSlideProgress(
+  prev: LiveSlideProgress | null | undefined,
+  event: FileProgressEventLike | null | undefined
+): LiveSlideProgress | null {
+  if (!event) return prev ? { ...prev } : null;
+  const prevTotal = Math.max(0, Math.floor(prev?.total || 0));
+  const evTotal = Math.max(0, Math.floor(event.totalFiles || 0));
+  const total = Math.max(prevTotal, evTotal);
+  if (total <= 0) return prev ? { ...prev } : null;
+
+  const prevDone = Math.min(total, Math.max(0, Math.floor(prev?.done || 0)));
+  const phase = String(event.phase || '');
+  const evFileIdx = Math.max(0, Math.floor(event.fileIndex || 0));
+  const hasProcessed =
+    typeof event.processedCount === 'number' && Number.isFinite(event.processedCount);
+  const hasCompleted =
+    typeof event.completedCount === 'number' && Number.isFinite(event.completedCount);
+  const evProcessed = hasProcessed ? Math.max(0, Math.floor(event.processedCount!)) : 0;
+  const evCompleted = hasCompleted ? Math.max(0, Math.floor(event.completedCount!)) : 0;
+
+  let nextDone = prevDone;
+  if (phase === 'complete' || phase === 'error') {
+    const inferred = Math.max(
+      evProcessed,
+      evCompleted,
+      evFileIdx > 0 ? evFileIdx : prevDone + 1
+    );
+    nextDone = Math.max(prevDone, inferred);
+  } else if (phase === 'zip_pack') {
+    nextDone = Math.max(prevDone, evCompleted || evProcessed || total);
+  } else if (phase === 'downloading' || phase === 'zip_fetch') {
+    // Self-heal if an earlier completion event was missed when moving to file 2+
+    const completedBeforeCurrent = Math.max(
+      evProcessed,
+      evCompleted,
+      evFileIdx > 1 ? evFileIdx - 1 : 0
+    );
+    nextDone = Math.max(prevDone, completedBeforeCurrent);
+  }
+
+  return {
+    done: Math.min(total, Math.max(0, nextDone)),
+    total,
+  };
+}
+
+export interface HoardLiveSummaryState {
+  targetPosts: number;
+  targetFiles: number;
+  baseDoneFiles: number;
+  baseDonePosts: number;
+  doneFiles: number;
+  donePosts: number;
+}
+
+/**
+ * Mirrors content.js::reduceHoardLiveSummary.
+ * Computes live `{ doneFiles, donePosts }` for Saved & Profile Hoarding summary bars
+ * without double-counting across Direct Folder, Browser, and ZIP Bundle batches.
+ */
+export function reduceHoardLiveSummary(
+  state: HoardLiveSummaryState,
+  event: FileProgressEventLike | null | undefined
+): { doneFiles: number; donePosts: number } {
+  const targetFiles = Math.max(0, Math.floor(state.targetFiles || 0));
+  const targetPosts = Math.max(0, Math.floor(state.targetPosts || 0));
+  const baseDoneFiles = Math.max(0, Math.floor(state.baseDoneFiles || 0));
+  const baseDonePosts = Math.max(0, Math.floor(state.baseDonePosts || 0));
+  const currentDoneFiles = Math.min(targetFiles, Math.max(baseDoneFiles, Math.floor(state.doneFiles || 0)));
+  const currentDonePosts = Math.min(targetPosts, Math.max(baseDonePosts, Math.floor(state.donePosts || 0)));
+
+  if (!event) {
+    return { doneFiles: currentDoneFiles, donePosts: currentDonePosts };
+  }
+
+  const phase = String(event.phase || '');
+  const hasCompletedCount =
+    typeof event.completedCount === 'number' && Number.isFinite(event.completedCount);
+  const hasCompletedParents =
+    typeof event.completedParentsCount === 'number' &&
+    Number.isFinite(event.completedParentsCount);
+
+  let nextDoneFiles = currentDoneFiles;
+  let nextDonePosts = currentDonePosts;
+
+  if (phase === 'complete') {
+    if (hasCompletedCount) {
+      nextDoneFiles = Math.max(currentDoneFiles, baseDoneFiles + Math.max(0, Math.floor(event.completedCount!)));
+    } else {
+      nextDoneFiles = currentDoneFiles + 1;
+    }
+    if (hasCompletedParents) {
+      nextDonePosts = Math.max(
+        currentDonePosts,
+        baseDonePosts + Math.max(0, Math.floor(event.completedParentsCount!))
+      );
+    } else if (event.parentCompleted) {
+      nextDonePosts = currentDonePosts + 1;
+    }
+  } else if (phase === 'downloading' || phase === 'zip_fetch' || phase === 'zip_pack') {
+    if (hasCompletedCount) {
+      nextDoneFiles = Math.max(currentDoneFiles, baseDoneFiles + Math.max(0, Math.floor(event.completedCount!)));
+    }
+    if (hasCompletedParents) {
+      nextDonePosts = Math.max(
+        currentDonePosts,
+        baseDonePosts + Math.max(0, Math.floor(event.completedParentsCount!))
+      );
+    }
+  }
+
+  return {
+    doneFiles: Math.min(targetFiles, Math.max(0, nextDoneFiles)),
+    donePosts: Math.min(targetPosts, Math.max(0, nextDonePosts)),
+  };
+}

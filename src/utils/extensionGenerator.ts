@@ -784,18 +784,25 @@ function sleep(ms) {
 }
 
 function emitFileProgress(tabId, payload) {
-  if (typeof tabId !== 'number' || tabId < 0) return;
-  try {
-    chrome.tabs?.sendMessage?.(
-      tabId,
-      { type: 'RUSTY_SQUIRREL_FILE_PROGRESS', ...payload },
-      () => {
+  const msg = { type: 'RUSTY_SQUIRREL_FILE_PROGRESS', ...payload };
+  if (typeof tabId === 'number' && tabId >= 0) {
+    try {
+      chrome.tabs?.sendMessage?.(tabId, msg, () => {
         // Swallow lastError if tab navigated or closed
         void chrome.runtime.lastError;
-      }
-    );
-  } catch {
-    // Ignore tab messaging errors
+      });
+    } catch {
+      // Ignore tab messaging errors
+    }
+  }
+  if (payload?.source === 'popup' || typeof tabId !== 'number' || tabId < 0) {
+    try {
+      chrome.runtime?.sendMessage?.(msg, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch {
+      // Ignore runtime messaging errors when popup is closed
+    }
   }
 }
 
@@ -1130,9 +1137,11 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
   const validItems = (items || []).filter((item) => item?.url && !item.url.startsWith('blob:'));
   const parentTotals = new Map();
   const parentSuccess = new Map();
+  const liveParentSuccess = new Map();
+  const liveCompletedParents = new Set();
 
   for (const item of validItems) {
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
   }
 
@@ -1143,11 +1152,13 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
     .map(sanitizeFolderSegment)
     .filter(Boolean);
   const basePrefix = (baseFolders.length > 0 ? baseFolders : ['RustySquirrel']).join('/');
+  let completedCount = 0;
+  let processedCount = 0;
 
   for (let i = 0; i < validItems.length; i++) {
     const item = validItems[i];
     const relPath = buildPath(item, config);
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     try {
       const bytes = await fetchMediaAsBytes(item.url, (loaded, total) => {
         emitFileProgress(tabId, {
@@ -1155,28 +1166,54 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
           phase: 'zip_fetch',
           fileIndex: i + 1,
           totalFiles: validItems.length,
+          completedCount,
+          processedCount,
+          completedParentsCount: liveCompletedParents.size,
+          parentMediaId: pid,
           filename: relPath,
           bytesReceived: loaded,
           totalBytes: total,
         });
       });
       fetched.push({ item, pid, relPath, bytes });
+      completedCount++;
+      processedCount++;
+      let parentCompleted = false;
+      if (pid) {
+        const nextParentDone = (liveParentSuccess.get(pid) || 0) + 1;
+        liveParentSuccess.set(pid, nextParentDone);
+        if (nextParentDone === (parentTotals.get(pid) || 0)) {
+          liveCompletedParents.add(pid);
+          parentCompleted = true;
+        }
+      }
       emitFileProgress(tabId, {
         source,
         phase: 'complete',
         fileIndex: i + 1,
         totalFiles: validItems.length,
+        completedCount,
+        processedCount,
+        completedParentsCount: liveCompletedParents.size,
+        parentMediaId: pid,
+        parentCompleted,
         filename: relPath,
         bytesReceived: bytes.byteLength,
         totalBytes: bytes.byteLength,
       });
     } catch (err) {
+      processedCount++;
       results.push({ id: item.id, parentMediaId: pid, filename: relPath, completed: false, error: err?.message });
       emitFileProgress(tabId, {
         source,
         phase: 'error',
         fileIndex: i + 1,
         totalFiles: validItems.length,
+        completedCount,
+        processedCount,
+        completedParentsCount: liveCompletedParents.size,
+        parentMediaId: pid,
+        parentCompleted: false,
         filename: relPath,
         bytesReceived: 0,
         totalBytes: 0,
@@ -1235,6 +1272,9 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
         phase: 'zip_pack',
         fileIndex: validItems.length,
         totalFiles: validItems.length,
+        completedCount,
+        processedCount,
+        completedParentsCount: liveCompletedParents.size,
         filename: zipName,
         bytesReceived: 0,
         totalBytes: 0,
@@ -1331,26 +1371,33 @@ async function downloadMediaList(items, options = {}, tabId = null) {
   const completedHistoryEntries = [];
   const parentTotals = new Map();
   const parentSuccess = new Map();
+  const completedParentSet = new Set();
 
   for (const item of items) {
     if (!item?.url || item.url.startsWith('blob:')) continue;
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
   }
 
   let validIdx = 0;
+  let completedCount = 0;
+  let processedCount = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (!item?.url || item.url.startsWith('blob:')) continue;
     validIdx++;
     const globalFileIdx = fileOffset + validIdx;
     const filename = buildPath(item, config);
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     emitFileProgress(tabId, {
       source,
       phase: 'downloading',
       fileIndex: globalFileIdx,
       totalFiles: batchTotalFiles,
+      completedCount,
+      processedCount,
+      completedParentsCount: completedParentSet.size,
+      parentMediaId: pid,
       filename,
       bytesReceived: 0,
       totalBytes: 0,
@@ -1369,6 +1416,10 @@ async function downloadMediaList(items, options = {}, tabId = null) {
               phase: 'downloading',
               fileIndex: globalFileIdx,
               totalFiles: batchTotalFiles,
+              completedCount,
+              processedCount,
+              completedParentsCount: completedParentSet.size,
+              parentMediaId: pid,
               filename,
               bytesReceived: prog.bytesReceived,
               totalBytes: prog.totalBytes,
@@ -1376,18 +1427,19 @@ async function downloadMediaList(items, options = {}, tabId = null) {
           })
         : { ok: true, bytesReceived: 0, totalBytes: 0 };
       const completed = Boolean(waitRes?.ok);
-      emitFileProgress(tabId, {
-        source,
-        phase: completed ? 'complete' : 'error',
-        fileIndex: globalFileIdx,
-        totalFiles: batchTotalFiles,
-        filename,
-        bytesReceived: waitRes?.bytesReceived || 0,
-        totalBytes: waitRes?.totalBytes || waitRes?.bytesReceived || 0,
-      });
+      processedCount++;
+      let parentCompleted = false;
       results.push({ id: item.id, parentMediaId: pid, downloadId, filename, completed });
       if (completed) {
-        if (pid) parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+        completedCount++;
+        if (pid) {
+          const nextParentDone = (parentSuccess.get(pid) || 0) + 1;
+          parentSuccess.set(pid, nextParentDone);
+          if (nextParentDone === (parentTotals.get(pid) || 0)) {
+            completedParentSet.add(pid);
+            parentCompleted = true;
+          }
+        }
         completedHistoryEntries.push({
           id: \`\${Date.now()}_\${downloadId}_\${i}\`,
           timestamp: new Date().toISOString(),
@@ -1401,12 +1453,32 @@ async function downloadMediaList(items, options = {}, tabId = null) {
           unsaved: false,
         });
       }
+      emitFileProgress(tabId, {
+        source,
+        phase: completed ? 'complete' : 'error',
+        fileIndex: globalFileIdx,
+        totalFiles: batchTotalFiles,
+        completedCount,
+        processedCount,
+        completedParentsCount: completedParentSet.size,
+        parentMediaId: pid,
+        parentCompleted,
+        filename,
+        bytesReceived: waitRes?.bytesReceived || 0,
+        totalBytes: waitRes?.totalBytes || waitRes?.bytesReceived || 0,
+      });
     } catch (err) {
+      processedCount++;
       emitFileProgress(tabId, {
         source,
         phase: 'error',
         fileIndex: globalFileIdx,
         totalFiles: batchTotalFiles,
+        completedCount,
+        processedCount,
+        completedParentsCount: completedParentSet.size,
+        parentMediaId: pid,
+        parentCompleted: false,
         filename,
         bytesReceived: 0,
         totalBytes: 0,
@@ -1563,18 +1635,21 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
 
   const parentTotals = new Map();
   const parentSuccess = new Map();
+  const completedParentSet = new Set();
   for (const item of validItems) {
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
   }
 
   const results = [];
   const historyEntries = [];
+  let completedCount = 0;
+  let processedCount = 0;
 
   for (let i = 0; i < validItems.length; i++) {
     const item = validItems[i];
     const globalIdx = fileOffset + i + 1;
-    const pid = item.parentMediaId || item.pk || '';
+    const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     const relPath = buildPath(item, config);
     const { dirs, filename } = normalizeRelativeFolderPartsBg(relPath, handle.name);
 
@@ -1583,6 +1658,10 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
       phase: 'downloading',
       fileIndex: globalIdx,
       totalFiles: batchTotalFiles,
+      completedCount,
+      processedCount,
+      completedParentsCount: completedParentSet.size,
+      parentMediaId: pid,
       filename,
       bytesReceived: 0,
       totalBytes: 0,
@@ -1595,6 +1674,10 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
           phase: 'downloading',
           fileIndex: globalIdx,
           totalFiles: batchTotalFiles,
+          completedCount,
+          processedCount,
+          completedParentsCount: completedParentSet.size,
+          parentMediaId: pid,
           filename,
           bytesReceived: loaded,
           totalBytes: total,
@@ -1616,7 +1699,17 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
 
       const displayPath = [handle.name, ...dirs, finalName].filter(Boolean).join('/');
       results.push({ id: item.id, parentMediaId: pid, filename: displayPath, completed: true });
-      if (pid) parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+      completedCount++;
+      processedCount++;
+      let parentCompleted = false;
+      if (pid) {
+        const nextParentDone = (parentSuccess.get(pid) || 0) + 1;
+        parentSuccess.set(pid, nextParentDone);
+        if (nextParentDone === (parentTotals.get(pid) || 0)) {
+          completedParentSet.add(pid);
+          parentCompleted = true;
+        }
+      }
       historyEntries.push({
         id: \`extdirect_\${Date.now()}_\${i}\`,
         timestamp: new Date().toISOString(),
@@ -1634,11 +1727,17 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
         phase: 'complete',
         fileIndex: globalIdx,
         totalFiles: batchTotalFiles,
+        completedCount,
+        processedCount,
+        completedParentsCount: completedParentSet.size,
+        parentMediaId: pid,
+        parentCompleted,
         filename: finalName,
         bytesReceived: bytes.byteLength,
         totalBytes: bytes.byteLength,
       });
     } catch (err) {
+      processedCount++;
       const errMsg = err?.message || 'write error';
       results.push({
         id: item.id,
@@ -1652,6 +1751,11 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
         phase: 'error',
         fileIndex: globalIdx,
         totalFiles: batchTotalFiles,
+        completedCount,
+        processedCount,
+        completedParentsCount: completedParentSet.size,
+        parentMediaId: pid,
+        parentCompleted: false,
         filename,
         bytesReceived: 0,
         totalBytes: 0,
@@ -2002,6 +2106,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let onSavedBatchHydrate = null;
   let onLiveFileProgress = null;
   let activeLiveFileProgress = null;
+  let activeDirectSlideProgressListener = null;
+  let activeHoardLiveContext = null;
   let diagPersistTimer = null;
 
   // Persistent downloaded state + FIFO queue for individual post downloads
@@ -2014,6 +2120,107 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   let postQueueCompletedCount = 0;
   let postQueueCancelled = false;
   let postQueueHideTimer = null;
+
+  function reduceLiveSlideProgress(prev, ev) {
+    if (!ev) return prev ? { ...prev } : null;
+    const prevTotal = Math.max(0, Math.floor(prev?.total || 0));
+    const evTotal = Math.max(0, Math.floor(ev.totalFiles || 0));
+    const total = Math.max(prevTotal, evTotal);
+    if (total <= 0) return prev ? { ...prev } : null;
+
+    const prevDone = Math.min(total, Math.max(0, Math.floor(prev?.done || 0)));
+    const phase = String(ev.phase || '');
+    const evFileIdx = Math.max(0, Math.floor(ev.fileIndex || 0));
+    const evProcessed =
+      typeof ev.processedCount === 'number' && Number.isFinite(ev.processedCount)
+        ? Math.max(0, Math.floor(ev.processedCount))
+        : 0;
+    const evCompleted =
+      typeof ev.completedCount === 'number' && Number.isFinite(ev.completedCount)
+        ? Math.max(0, Math.floor(ev.completedCount))
+        : 0;
+
+    let nextDone = prevDone;
+    if (phase === 'complete' || phase === 'error') {
+      const inferred = Math.max(
+        evProcessed,
+        evCompleted,
+        evFileIdx > 0 ? evFileIdx : prevDone + 1
+      );
+      nextDone = Math.max(prevDone, inferred);
+    } else if (phase === 'zip_pack') {
+      nextDone = Math.max(prevDone, evCompleted || evProcessed || total);
+    } else if (phase === 'downloading' || phase === 'zip_fetch') {
+      const completedBeforeCurrent = Math.max(
+        evProcessed,
+        evCompleted,
+        evFileIdx > 1 ? evFileIdx - 1 : 0
+      );
+      nextDone = Math.max(prevDone, completedBeforeCurrent);
+    }
+
+    return {
+      done: Math.min(total, Math.max(0, nextDone)),
+      total,
+    };
+  }
+
+  function reduceHoardLiveSummary(state, ev) {
+    const targetFiles = Math.max(0, Math.floor(state?.targetFiles || 0));
+    const targetPosts = Math.max(0, Math.floor(state?.targetPosts || 0));
+    const baseDoneFiles = Math.max(0, Math.floor(state?.baseDoneFiles || 0));
+    const baseDonePosts = Math.max(0, Math.floor(state?.baseDonePosts || 0));
+    const currentDoneFiles = Math.min(
+      targetFiles,
+      Math.max(baseDoneFiles, Math.floor(state?.doneFiles || 0))
+    );
+    const currentDonePosts = Math.min(
+      targetPosts,
+      Math.max(baseDonePosts, Math.floor(state?.donePosts || 0))
+    );
+    if (!ev) return { doneFiles: currentDoneFiles, donePosts: currentDonePosts };
+
+    const phase = String(ev.phase || '');
+    const hasCompletedCount =
+      typeof ev.completedCount === 'number' && Number.isFinite(ev.completedCount);
+    const hasCompletedParents =
+      typeof ev.completedParentsCount === 'number' && Number.isFinite(ev.completedParentsCount);
+
+    let nextDoneFiles = currentDoneFiles;
+    let nextDonePosts = currentDonePosts;
+
+    if (phase === 'complete') {
+      nextDoneFiles = hasCompletedCount
+        ? Math.max(currentDoneFiles, baseDoneFiles + Math.max(0, Math.floor(ev.completedCount)))
+        : currentDoneFiles + 1;
+      if (hasCompletedParents) {
+        nextDonePosts = Math.max(
+          currentDonePosts,
+          baseDonePosts + Math.max(0, Math.floor(ev.completedParentsCount))
+        );
+      } else if (ev.parentCompleted) {
+        nextDonePosts = currentDonePosts + 1;
+      }
+    } else if (phase === 'downloading' || phase === 'zip_fetch' || phase === 'zip_pack') {
+      if (hasCompletedCount) {
+        nextDoneFiles = Math.max(
+          currentDoneFiles,
+          baseDoneFiles + Math.max(0, Math.floor(ev.completedCount))
+        );
+      }
+      if (hasCompletedParents) {
+        nextDonePosts = Math.max(
+          currentDonePosts,
+          baseDonePosts + Math.max(0, Math.floor(ev.completedParentsCount))
+        );
+      }
+    }
+
+    return {
+      doneFiles: Math.min(targetFiles, Math.max(0, nextDoneFiles)),
+      donePosts: Math.min(targetPosts, Math.max(0, nextDonePosts)),
+    };
+  }
 
   function computeFileProgressPercent(bytesReceived, totalBytes) {
     if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
@@ -2063,8 +2270,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Ignore UI update errors
       }
     }
-    if (ev.source === 'post' && activePostQueueJob && typeof syncPostQueueBar === 'function') {
-      syncPostQueueBar();
+    if (activeDirectSlideProgressListener && activeDirectSlideProgressListener.source === ev.source) {
+      try {
+        activeDirectSlideProgressListener.onEvent(ev);
+      } catch {
+        // Ignore direct listener errors
+      }
+    }
+    if (activeHoardLiveContext && activeHoardLiveContext.source === ev.source) {
+      try {
+        activeHoardLiveContext.onEvent(ev);
+      } catch {
+        // Ignore live hoard summary update errors
+      }
+    }
+    if (ev.source === 'post' && activePostQueueJob) {
+      const prevDone = activePostSlideProgress?.done ?? -1;
+      const prevTotal = activePostSlideProgress?.total ?? -1;
+      const nextSlide = reduceLiveSlideProgress(activePostSlideProgress, ev);
+      if (nextSlide && (nextSlide.done !== prevDone || nextSlide.total !== prevTotal)) {
+        activePostSlideProgress = nextSlide;
+        if (typeof refreshAllPostButtons === 'function') {
+          refreshAllPostButtons();
+        }
+      }
+      if (typeof syncPostQueueBar === 'function') {
+        syncPostQueueBar();
+      }
     }
     if (
       (ev.source === 'saved' || ev.source === 'profile') &&
@@ -2862,26 +3094,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     progressContext = null
   ) {
     if (target?.useExtensionHandle) {
-      const res = await new Promise((resolve) => {
-        chrome.runtime.sendMessage(
-          {
-            type: 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH',
-            items,
-            options: {
+      const totalForSlides = Math.max(0, (items || []).length);
+      let slideState = { done: 0, total: totalForSlides };
+      const listener =
+        typeof onSlideProgress === 'function' && totalForSlides > 0
+          ? {
               source,
-              fileOffset: progressContext?.fileOffset || 0,
-              batchTotalFiles: progressContext?.batchTotalFiles || (items || []).length,
-            },
-          },
-          (resp) => {
-            if (chrome.runtime.lastError) {
-              resolve({ ok: false, error: chrome.runtime.lastError.message });
-            } else {
-              resolve(resp || { ok: false, error: 'direct write failed' });
+              onEvent: (ev) => {
+                const next = reduceLiveSlideProgress(slideState, ev);
+                if (!next) return;
+                if (next.done !== slideState.done || next.total !== slideState.total) {
+                  slideState = next;
+                  onSlideProgress(slideState.done, slideState.total);
+                }
+              },
             }
-          }
-        );
-      });
+          : null;
+      if (listener) activeDirectSlideProgressListener = listener;
+      let res;
+      try {
+        res = await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            {
+              type: 'RUSTY_SQUIRREL_WRITE_EXT_DIRECT_BATCH',
+              items,
+              options: {
+                source,
+                fileOffset: progressContext?.fileOffset || 0,
+                batchTotalFiles: progressContext?.batchTotalFiles || (items || []).length,
+              },
+            },
+            (resp) => {
+              if (chrome.runtime.lastError) {
+                resolve({ ok: false, error: chrome.runtime.lastError.message });
+              } else {
+                resolve(resp || { ok: false, error: 'direct write failed' });
+              }
+            }
+          );
+        });
+      } finally {
+        if (listener && activeDirectSlideProgressListener === listener) {
+          activeDirectSlideProgressListener = null;
+        }
+      }
       if (res?.needsPermission) {
         extDirectFolderGranted = false;
         await openUnifiedDirectFolderPicker();
@@ -2894,7 +3150,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if (typeof onSlideProgress === 'function') {
         try {
-          onSlideProgress(res?.succeededCount || 0, (items || []).length);
+          const finalDone = Math.max(slideState.done, res?.succeededCount || 0);
+          onSlideProgress(Math.min(totalForSlides, finalDone), totalForSlides);
         } catch {
           // Ignore callback error
         }
@@ -3064,18 +3321,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
     const parentTotals = new Map();
     const parentSuccess = new Map();
+    const completedParentSet = new Set();
     for (const item of validItems) {
-      const pid = item.parentMediaId || item.pk || '';
+      const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
       if (pid) parentTotals.set(pid, (parentTotals.get(pid) || 0) + 1);
     }
 
     const results = [];
     const historyEntries = [];
+    let completedCount = 0;
+    let processedCount = 0;
 
     for (let i = 0; i < validItems.length; i++) {
       const item = validItems[i];
       const globalIdx = fileOffset + i + 1;
-      const pid = item.parentMediaId || item.pk || '';
+      const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
       const relPath = buildRelativePathForConfig(item, activeConfig);
       const { dirs, filename } = normalizeRelativeFolderParts(relPath, dirHandle.name);
       handleIncomingFileProgress({
@@ -3083,6 +3343,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         phase: 'downloading',
         fileIndex: globalIdx,
         totalFiles: batchTotalFiles,
+        completedCount,
+        processedCount,
+        completedParentsCount: completedParentSet.size,
+        parentMediaId: pid,
         filename,
         bytesReceived: 0,
         totalBytes: 0,
@@ -3110,7 +3374,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         const displayPath = [dirHandle.name, ...dirs, finalName].filter(Boolean).join('/');
         results.push({ id: item.id, parentMediaId: pid, filename: displayPath, completed: true });
-        if (pid) parentSuccess.set(pid, (parentSuccess.get(pid) || 0) + 1);
+        completedCount++;
+        processedCount++;
+        let parentCompleted = false;
+        if (pid) {
+          const nextParentDone = (parentSuccess.get(pid) || 0) + 1;
+          parentSuccess.set(pid, nextParentDone);
+          if (nextParentDone === (parentTotals.get(pid) || 0)) {
+            completedParentSet.add(pid);
+            parentCompleted = true;
+          }
+        }
         historyEntries.push({
           id: \`direct_\${Date.now()}_\${i}\`,
           timestamp: new Date().toISOString(),
@@ -3128,6 +3402,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           phase: 'complete',
           fileIndex: globalIdx,
           totalFiles: batchTotalFiles,
+          completedCount,
+          processedCount,
+          completedParentsCount: completedParentSet.size,
+          parentMediaId: pid,
+          parentCompleted,
           filename: finalName,
           bytesReceived: bytes.byteLength,
           totalBytes: bytes.byteLength,
@@ -3137,6 +3416,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           addDiagLog('FILE', \`\${globalIdx}/\${batchTotalFiles} OK \${finalName} (\${formatCompactByteSize(bytes.byteLength)})\`);
         }
       } catch (err) {
+        processedCount++;
         results.push({
           id: item.id,
           parentMediaId: pid,
@@ -3149,6 +3429,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           phase: 'error',
           fileIndex: globalIdx,
           totalFiles: batchTotalFiles,
+          completedCount,
+          processedCount,
+          completedParentsCount: completedParentSet.size,
+          parentMediaId: pid,
+          parentCompleted: false,
           filename,
           bytesReceived: 0,
           totalBytes: 0,
@@ -3967,7 +4252,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return null;
   }
 
-  async function fetchSavedPosts(savedTarget, maxPosts = 20) {
+  async function fetchSavedPosts(savedTarget, maxPosts = 20, onProgress = null) {
     stopScrollRequested = false;
     const limit = Number(maxPosts) > 0 ? Number(maxPosts) : Infinity;
     const collectedMedia = [];
@@ -4001,12 +4286,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         }
 
-        chrome.runtime.sendMessage({
-          type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+        const scanPayload = {
           phase: 'saved',
           postsFound: postCount,
           mediaFound: collectedMedia.length,
           limit: Number.isFinite(limit) ? limit : 0,
+        };
+        if (typeof onProgress === 'function') {
+          try {
+            onProgress(scanPayload);
+          } catch {
+            // Ignore progress UI callback errors
+          }
+        }
+        chrome.runtime.sendMessage({
+          type: 'RUSTY_SQUIRREL_SCAN_PROGRESS',
+          ...scanPayload,
         });
 
         moreAvailable = Boolean(data?.more_available && data?.next_max_id);
@@ -4026,7 +4321,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     // Cadangan DOM auto-scroll bila endpoint feed/saved/posts dibatasi
-    return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, null);
+    return autoScrollCollectProfile(Number.isFinite(limit) ? limit : 0, null, onProgress);
   }
 
   function hasSavedCollectionMembership(savedCollectionIds, activeCollectionId) {
@@ -5779,14 +6074,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           : t('queueActiveOnly');
       let fileNote = '';
       if (activeLiveFileProgress && activeLiveFileProgress.source === 'post') {
-        const pct = computeFileProgressPercent(
-          activeLiveFileProgress.bytesReceived,
-          activeLiveFileProgress.totalBytes
-        );
-        if (pct !== null) {
-          fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)} / \${formatCompactByteSize(activeLiveFileProgress.totalBytes)} (\${pct}%)\`;
-        } else if (activeLiveFileProgress.bytesReceived > 0) {
-          fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)}\`;
+        if (activeLiveFileProgress.phase === 'zip_pack') {
+          fileNote = activeLang === 'en' ? ' · Packing .zip...' : ' · Mengemas .zip...';
+        } else {
+          const pct = computeFileProgressPercent(
+            activeLiveFileProgress.bytesReceived,
+            activeLiveFileProgress.totalBytes
+          );
+          if (pct !== null) {
+            fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)} / \${formatCompactByteSize(activeLiveFileProgress.totalBytes)} (\${pct}%)\`;
+          } else if (activeLiveFileProgress.bytesReceived > 0) {
+            fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)}\`;
+          }
         }
       }
       const slideNote =
@@ -5887,10 +6186,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }
             }
 
+            activePostSlideProgress = { done: 0, total: items.length };
+            refreshAllPostButtons();
+            syncPostQueueBar();
+
             if (directTarget) {
-              activePostSlideProgress = { done: 0, total: items.length };
-              refreshAllPostButtons();
-              syncPostQueueBar();
               const wr = await writeDirectTargetItems(directTarget, items, 'post', (done, total) => {
                 activePostSlideProgress = { done, total };
                 refreshAllPostButtons();
@@ -5900,6 +6200,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             } else if (effectiveMode === 'zip_bundle') {
               const zr = await sendBatchDownloadAndVerify(items, {
                 source: 'post',
+                trackProgress: true,
                 downloadMode: 'zip_bundle',
                 forceZip: items.length > 1,
               });
@@ -5907,6 +6208,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             } else {
               const br = await sendBatchDownloadAndVerify(items, {
                 source: 'post',
+                trackProgress: true,
                 downloadMode: 'browser',
               });
               jobSucceeded = Boolean(br?.ok) && (br?.succeededCount || 0) > 0;
@@ -6016,6 +6318,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
     });
 
+    const resolveBookmarkSlotFromControl = (bookmarkControl, stopParent) => {
+      let slot = bookmarkControl;
+      while (
+        slot.parentElement &&
+        slot.parentElement !== stopParent &&
+        Array.from(slot.parentElement.querySelectorAll('svg')).filter(
+          (svg) => !svg.closest('[data-rusty-squirrel-btn="1"]')
+        ).length === 1
+      ) {
+        slot = slot.parentElement;
+      }
+      if (slot && slot.parentElement) {
+        return { container: slot, mode: 'before-bookmark' };
+      }
+      return null;
+    };
+
     const actionSection = scoredSections[0] || null;
     if (actionSection) {
       const iconControls = Array.from(actionSection.querySelectorAll('button, [role="button"]')).filter(
@@ -6026,27 +6345,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         iconControls.find((el) => hasBookmarkLabel(el.querySelector('svg'))) ||
         iconControls[iconControls.length - 1];
       if (bookmarkControl) {
-        let slot = bookmarkControl;
-        while (
-          slot.parentElement &&
-          slot.parentElement !== actionSection &&
-          Array.from(slot.parentElement.querySelectorAll('svg')).filter(
-            (svg) => !svg.closest('[data-rusty-squirrel-btn="1"]')
-          ).length === 1
-        ) {
-          slot = slot.parentElement;
-        }
-        if (slot && slot.parentElement) {
-          return { container: slot, mode: 'before-bookmark' };
-        }
+        const slotTarget = resolveBookmarkSlotFromControl(bookmarkControl, actionSection);
+        if (slotTarget) return slotTarget;
       }
     }
 
-    // Cadangan rapi: di kanan <header> postingan tepat sebelum tombol titik tiga (•••)
+    // Cadangan action bar non-<section>: beberapa layout modal Instagram memakai <div> untuk baris Like/Comment/Bookmark
+    const looseBookmarkBtn = Array.from(container.querySelectorAll('button, [role="button"]')).find((el) => {
+      if (el.dataset?.rustySquirrelBtn) return false;
+      if (el.closest('header, form')) return false;
+      const svg = el.querySelector('svg');
+      if (!svg || el.getBoundingClientRect().width <= 0) return false;
+      return isBookmarkSvgGeometry(svg) || hasBookmarkLabel(svg);
+    });
+    if (looseBookmarkBtn) {
+      const slotTarget = resolveBookmarkSlotFromControl(looseBookmarkBtn, container);
+      if (slotTarget) return slotTarget;
+    }
+
+    // Cadangan rapi: HANYA di kanan <header> tepat sebelum tombol titik tiga (•••),
+    // JANGAN PERNAH menempel di sebelah tombol Follow / username!
     const header = container.querySelector('header');
     if (header) {
+      const moreOptRegex = /^(more options|opsi lainnya|lainnya|more)$/i;
+      const isMoreOptionsIconBtn = (el) => {
+        if (!el || el.dataset?.rustySquirrelBtn) return false;
+        const svg = el.querySelector('svg');
+        if (!svg || el.getBoundingClientRect().width <= 0) return false;
+        const label = String(
+          el.getAttribute('aria-label') || getSvgAccessibleLabel(svg) || ''
+        ).trim();
+        if (moreOptRegex.test(label)) return true;
+        // Instagram's "•••" icon renders 3 <circle> dots inside the SVG
+        return svg.querySelectorAll('circle').length >= 3;
+      };
       const moreBtn = Array.from(header.querySelectorAll('button, [role="button"]'))
-        .filter((el) => !el.dataset?.rustySquirrelBtn)
+        .filter(isMoreOptionsIconBtn)
         .pop();
       if (moreBtn && moreBtn.parentElement) {
         return { container: moreBtn.parentElement, anchor: moreBtn, mode: 'header-before-more' };
@@ -6078,10 +6412,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return containers;
   }
 
+  function mountPostButtonIntoTarget(btn, target) {
+    btn.dataset.rustySlotMode = target.mode;
+    if (target.mode === 'before-bookmark') {
+      btn.style.marginRight = '0px';
+      target.container.style.display = 'inline-flex';
+      target.container.style.alignItems = 'center';
+      target.container.style.justifyContent = 'flex-end';
+      target.container.style.gap = '10px';
+      target.container.insertBefore(btn, target.container.firstChild);
+    } else if (target.anchor) {
+      btn.style.marginRight = '8px';
+      target.container.insertBefore(btn, target.anchor);
+    }
+  }
+
   function injectOneClickButtons() {
     collectPostButtonContainers().forEach((container) => {
       const existingBtn = container.querySelector('button[data-rusty-squirrel-btn="1"]');
       if (existingBtn) {
+        // Jika tombol sempat terpasang di header saat action bar belum termuat, pindahkan ke sebelah Bookmark begitu muncul
+        if (existingBtn.dataset.rustySlotMode === 'header-before-more') {
+          const upgradedTarget = findPostButtonSlot(container);
+          if (upgradedTarget && upgradedTarget.mode === 'before-bookmark') {
+            mountPostButtonIntoTarget(existingBtn, upgradedTarget);
+          }
+        }
         // Keep button synced when shortcode appears late or user navigates Next/Prev inside a Saved modal
         const info = extractPostInfoFromArticle(container);
         if (info.shortcode && existingBtn.dataset.shortcode !== info.shortcode) {
@@ -6127,23 +6483,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         let directTarget = null;
         if (activeConfig.downloadMode === 'direct_folder') {
           const pick = await acquireDirectTarget(false);
-          if (pick.aborted) return;
-          if (pick.ok) directTarget = pick;
+          if (!pick.ok) return;
+          directTarget = pick;
         }
 
         enqueuePostDownloadJob({ shortcode: sc, category: cat, directTarget });
       });
 
-      if (target.mode === 'before-bookmark') {
-        target.container.style.display = 'inline-flex';
-        target.container.style.alignItems = 'center';
-        target.container.style.justifyContent = 'flex-end';
-        target.container.style.gap = '10px';
-        target.container.insertBefore(btn, target.container.firstChild);
-      } else if (target.anchor) {
-        btn.style.marginRight = '8px';
-        target.container.insertBefore(btn, target.anchor);
-      }
+      mountPostButtonIntoTarget(btn, target);
     });
   }
 
@@ -7622,7 +7969,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         try {
           const savedTarget = parseSavedPageUrl(window.location.href);
-          const scanResult = await fetchSavedPosts(savedTarget, maxPosts);
+          const scanResult = await fetchSavedPosts(savedTarget, maxPosts, (prog) => {
+            if (prog?.phase === 'saved') {
+              const limitPart = prog.limit > 0 ? \`/\${prog.limit}\` : '';
+              setStatus(
+                activeLang === 'en'
+                  ? \`Scanning Saved: \${prog.postsFound || 0}\${limitPart} posts (\${prog.mediaFound || 0} files)...\`
+                  : \`Memindai Tersimpan: \${prog.postsFound || 0}\${limitPart} post (\${prog.mediaFound || 0} file)...\`,
+                false
+              );
+            } else if (prog?.phase === 'resolve') {
+              setStatus(
+                t('resolvingProfile', {
+                  processed: prog.processed || 0,
+                  total: prog.total || 0,
+                  media: prog.mediaFound || 0,
+                }),
+                false
+              );
+            }
+          });
           const items = scanResult.items || [];
 
           if (items.length === 0) {
@@ -7664,6 +8030,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const failedDownloads = [];
             const failedUnsaves = [];
 
+            const savedLiveState = {
+              targetPosts,
+              targetFiles,
+              baseDoneFiles: 0,
+              baseDonePosts: 0,
+              doneFiles: 0,
+              donePosts: 0,
+            };
+            const syncSavedLiveBaseline = (filesBase, postsBase) => {
+              savedLiveState.baseDoneFiles = filesBase;
+              savedLiveState.baseDonePosts = postsBase;
+              savedLiveState.doneFiles = Math.max(savedLiveState.doneFiles, filesBase);
+              savedLiveState.donePosts = Math.max(savedLiveState.donePosts, postsBase);
+            };
+            activeHoardLiveContext = {
+              source: 'saved',
+              onEvent: (ev) => {
+                const next = reduceHoardLiveSummary(savedLiveState, ev);
+                if (
+                  next.doneFiles !== savedLiveState.doneFiles ||
+                  next.donePosts !== savedLiveState.donePosts
+                ) {
+                  savedLiveState.doneFiles = next.doneFiles;
+                  savedLiveState.donePosts = next.donePosts;
+                  setSummary(
+                    {
+                      targetPosts,
+                      targetFiles,
+                      doneFiles: savedLiveState.doneFiles,
+                      donePosts: savedLiveState.donePosts,
+                      unsaved: totalUnsaved,
+                      autoUnsave: shouldUnsave,
+                    },
+                    false
+                  );
+                }
+              },
+            };
+
             setSummary({
               targetPosts,
               targetFiles,
@@ -7677,6 +8082,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
             if (effectiveMode === 'zip_bundle' && !directTarget) {
               // Opsi 3: Gabungkan seluruh file batch ke 1 file .zip (auto-split 40 MB) sehingga dialog browser hanya muncul 1x
+              syncSavedLiveBaseline(0, 0);
               setStatus(t('zipPacking', { files: targetFiles }));
               const zipRes = await new Promise((resolve) => {
                 chrome.runtime.sendMessage(
@@ -7817,6 +8223,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     ? t('processingPost', { current: idx + 1, total: targetPosts })
                     : t('processingDownloadOnly', { current: idx + 1, total: targetPosts })
                 );
+                syncSavedLiveBaseline(totalFilesSaved, totalPostsSaved);
 
                 const dlRes = directTarget
                   ? await writeDirectTargetItems(directTarget, group.items, 'saved', null, {
@@ -8059,6 +8466,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           setStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           savedBatchRunning = false;
+          if (activeHoardLiveContext?.source === 'saved') activeHoardLiveContext = null;
           setAcornBusy(false);
           updateSavedFileProgress(null);
           persistDiagLogs(true);
@@ -8811,6 +9219,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             let totalPostsSaved = 0;
             const failedDownloads = [];
 
+            const profileLiveState = {
+              targetPosts,
+              targetFiles,
+              baseDoneFiles: 0,
+              baseDonePosts: 0,
+              doneFiles: 0,
+              donePosts: 0,
+            };
+            const syncProfileLiveBaseline = (filesBase, postsBase) => {
+              profileLiveState.baseDoneFiles = filesBase;
+              profileLiveState.baseDonePosts = postsBase;
+              profileLiveState.doneFiles = Math.max(profileLiveState.doneFiles, filesBase);
+              profileLiveState.donePosts = Math.max(profileLiveState.donePosts, postsBase);
+            };
+            activeHoardLiveContext = {
+              source: 'profile',
+              onEvent: (ev) => {
+                const next = reduceHoardLiveSummary(profileLiveState, ev);
+                if (
+                  next.doneFiles !== profileLiveState.doneFiles ||
+                  next.donePosts !== profileLiveState.donePosts
+                ) {
+                  profileLiveState.doneFiles = next.doneFiles;
+                  profileLiveState.donePosts = next.donePosts;
+                  setProfileSummary({
+                    targetPosts,
+                    targetFiles,
+                    doneFiles: profileLiveState.doneFiles,
+                    donePosts: profileLiveState.donePosts,
+                  });
+                }
+              },
+            };
+
             setProfileSummary({
               targetPosts,
               targetFiles,
@@ -8820,6 +9262,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (span) span.textContent = t('downloading');
 
             if (effectiveMode === 'zip_bundle' && !directTarget) {
+              syncProfileLiveBaseline(0, 0);
               setProfileStatus(t('zipPacking', { files: targetFiles }));
               const zipRes = await new Promise((resolve) => {
                 chrome.runtime.sendMessage(
@@ -8907,6 +9350,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 if (stopScrollRequested) break;
                 const group = postGroups[idx];
                 setProfileStatus(t('processingDownloadOnly', { current: idx + 1, total: targetPosts }));
+                syncProfileLiveBaseline(totalFilesSaved, totalPostsSaved);
 
                 const dlRes = directTarget
                   ? await writeDirectTargetItems(directTarget, group.items, 'profile', null, {
@@ -9021,6 +9465,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           setProfileStatus(t('errorOccurred', { error: err?.message || t('failed') }));
         } finally {
           profileBatchRunning = false;
+          if (activeHoardLiveContext?.source === 'profile') activeHoardLiveContext = null;
           setAcornBusy(false);
           updateProfileFileProgress(null);
           persistDiagLogs(true);
@@ -9102,11 +9547,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               \`Selected \${toDownload.length}/\${items.length} slide(s) · first=\${first.format} @\${first.username} pk=\${first.pk || first.shortcode || 'n/a'}\`
             );
             const src = target?.kind === 'highlight' ? 'highlight' : 'story';
+            let storySlideState = downloadAll && toDownload.length > 1
+              ? { done: 0, total: toDownload.length }
+              : null;
+            const renderStorySlideLabel = (done, total) => {
+              if (span && downloadAll && total > 1) {
+                span.textContent = \`\${t('allSlides')} \${done}/\${total}\`;
+              }
+            };
+            if (storySlideState) {
+              renderStorySlideLabel(0, storySlideState.total);
+            }
+            const storyLiveListener = storySlideState
+              ? {
+                  source: src,
+                  onEvent: (ev) => {
+                    const next = reduceLiveSlideProgress(storySlideState, ev);
+                    if (!next) return;
+                    if (next.done !== storySlideState.done || next.total !== storySlideState.total) {
+                      storySlideState = next;
+                      renderStorySlideLabel(storySlideState.done, storySlideState.total);
+                    }
+                  },
+                }
+              : null;
+
             if (directTarget) {
-              const wr = await writeDirectTargetItems(directTarget, toDownload, src, null, {
-                fileOffset: 0,
-                batchTotalFiles: toDownload.length,
-              });
+              const wr = await writeDirectTargetItems(
+                directTarget,
+                toDownload,
+                src,
+                storySlideState ? (done, total) => renderStorySlideLabel(done, total) : null,
+                {
+                  fileOffset: 0,
+                  batchTotalFiles: toDownload.length,
+                }
+              );
               const okCount = wr?.succeededCount || 0;
               if (okCount > 0) {
                 addDiagLog(tag, \`Direct write OK (\${okCount}/\${toDownload.length}) -> "\${directTarget.folderName}"\`);
@@ -9122,13 +9598,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               }
             } else {
               const effectiveMode = activeConfig.downloadMode || 'browser';
-              const res = await sendBatchDownloadAndVerify(toDownload, {
-                verifyCompletion: !downloadAll,
-                trackProgress: true,
-                source: src,
-                downloadMode: effectiveMode,
-                forceZip: effectiveMode === 'zip_bundle' && toDownload.length > 1,
-              });
+              if (storyLiveListener) activeDirectSlideProgressListener = storyLiveListener;
+              let res;
+              try {
+                res = await sendBatchDownloadAndVerify(toDownload, {
+                  verifyCompletion: !downloadAll,
+                  trackProgress: true,
+                  source: src,
+                  downloadMode: effectiveMode,
+                  forceZip: effectiveMode === 'zip_bundle' && toDownload.length > 1,
+                });
+              } finally {
+                if (storyLiveListener && activeDirectSlideProgressListener === storyLiveListener) {
+                  activeDirectSlideProgressListener = null;
+                }
+              }
               const okCount = res?.ok ? res.succeededCount || toDownload.length : 0;
               if (okCount > 0) {
                 addDiagLog(tag, \`Download OK (\${okCount}/\${toDownload.length}) mode=\${effectiveMode}\`);
@@ -10039,6 +10523,33 @@ async function getActiveInstagramTab() {
 }
 
 chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'RUSTY_SQUIRREL_FILE_PROGRESS' && msg.source === 'popup') {
+    const total = Math.max(1, Math.floor(msg.totalFiles || 1));
+    const idx = Math.min(total, Math.max(1, Math.floor(msg.fileIndex || 1)));
+    const done = Math.min(
+      total,
+      Math.max(
+        0,
+        Math.floor(
+          typeof msg.processedCount === 'number'
+            ? msg.processedCount
+            : msg.phase === 'complete' || msg.phase === 'error'
+              ? idx
+              : idx - 1
+        )
+      )
+    );
+    if (msg.phase === 'zip_pack') {
+      setStatus(activeLang === 'en' ? \`Packing .zip (\${total} files)...\` : \`Mengemas .zip (\${total} file)...\`);
+    } else {
+      setStatus(
+        activeLang === 'en'
+          ? \`Hoarding \${done}/\${total} files (file #\${idx})...\`
+          : \`Mengumpulkan \${done}/\${total} file (berkas #\${idx})...\`
+      );
+    }
+    return;
+  }
   if (msg?.type !== 'RUSTY_SQUIRREL_SCAN_PROGRESS') return;
   if (msg.phase === 'saved') {
     const targetLabel = msg.limit ? \`/\${msg.limit}\` : '';

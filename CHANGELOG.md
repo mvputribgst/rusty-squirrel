@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-17
+
+### Fixed
+- **`0/X` live progress counter regression during Hoarding & Post Download Queue**:
+  - Wired real-time `completedCount`, `processedCount`, `completedParentsCount`, and `parentCompleted` fields into `background.js` `RUSTY_SQUIRREL_FILE_PROGRESS` events across Direct Folder Write (`writeItemsToExtensionDirHandle`), Browser Downloads (`downloadMediaList`), and ZIP Bundle (`downloadMediaAsZipBundle`), and normalized `parentMediaId` string keys consistently across all batch runners.
+  - Fixed queued multi-slide Post Stash buttons (`Pungut 0/X` / `Stash 0/X`) and the floating queue bar (`(0/X)`) so `activePostSlideProgress` advances live (`1/X`, `2/X`, ..., `X/X`) during unified Direct Folder, Browser, and ZIP downloads instead of freezing at `0/X` until batch completion.
+  - Fixed Saved & Profile Hoard summary bars (`Terkumpul: 0/X file (0/Y post)`) so both file and post counters increment live on every completed file across ZIP Bundle, Direct Folder, and Browser modes (plus live Saved scanning progress, live Story/Highlight Hoard button slide counts, and live Popup batch progress).
+
+## [1.13.2] - 2026-12-17
+
+### Fixed
+- **Facebook Story Fiber probe (`domFiberHop`) & multi-slide progress bar (`domSlide=1/1` bug)**:
+  - Fixed `probeActiveFacebookElement()` to walk up DOM ancestors (`domHop < 12`) from Facebook's imperatively-created `<video>` element to reach the enclosing `CometVideoPlayer` React Fiber (`__reactFiber$` / `__reactProps$`), restoring live `fiberIds`, `probeUrl`, `probeSlide`, and `author` capture on Video Stories.
+  - Fixed `detectStoryProgressBarState()` so when Facebook places `role="progressbar"` ONLY on the currently active slide's bar (1 element out of N siblings), Rusty walks up to the sibling flex row and identifies the exact active slide index (`2/3`, `3/3`), and scans all candidate rows to prefer multi-slide rows (`>= 2` horizontal tracks) over outer 1-child wrappers.
+- **Instagram Post Stash button jumping next to username**:
+  - Restricted the `<header>` fallback in `findPostButtonSlot()` strictly to Instagram's explicit **More options (`•••`)** SVG button (never attaching next to Follow or username links), added non-`<section>` Bookmark action-bar detection, and auto-relocated any header-placed button back beside the Bookmark icon as soon as the action bar finishes mounting.
+
 ## [1.13.1] - 2026-12-16
 
 ### Fixed

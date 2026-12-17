@@ -50,6 +50,8 @@ import {
   pickModalNextSlideButtonIndex,
   pickMostVisibleMediaIndex,
   pickUnsaveConfirmButtonIndex,
+  reduceHoardLiveSummary,
+  reduceLiveSlideProgress,
   resolveActiveSlideIndexFromRatios,
   resolveCategoryFolder,
   resolveDirectFolderDisplayState,
@@ -1592,7 +1594,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.13.1');
+  assert.equal(EXTENSION_BASE_VERSION, '1.13.3');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1976,10 +1978,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.13.1'), '1.13.1');
-  assert.equal(normalizeSemverTriplet('v1.13.1'), '1.13.1');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.13.1');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.13.1');
+  assert.equal(normalizeSemverTriplet('1.13.3'), '1.13.3');
+  assert.equal(normalizeSemverTriplet('v1.13.3'), '1.13.3');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.13.3');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.13.3');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2174,7 +2176,171 @@ test('generated Instagram content.js includes 5-tier Highlight resolver and comp
   assert.ok(contentJs.includes('findVisibleStoryVideo'));
   assert.ok(contentJs.includes('const storyLogPanel = createCompactDockLogPanel();'));
   assert.ok(contentJs.includes('const reelLogPanel = createCompactDockLogPanel();'));
+  assert.ok(contentJs.includes('isMoreOptionsIconBtn'));
+  assert.ok(contentJs.includes('mountPostButtonIntoTarget'));
+  assert.ok(contentJs.includes("existingBtn.dataset.rustySlotMode === 'header-before-more'"));
   assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
+});
+
+test('reduceLiveSlideProgress advances queued slide counters monotonically across Direct Folder, Browser, and ZIP events (never stuck at 0/X)', () => {
+  let prog = { done: 0, total: 4 };
+
+  prog = reduceLiveSlideProgress(prog, {
+    source: 'post',
+    phase: 'downloading',
+    fileIndex: 1,
+    totalFiles: 4,
+    completedCount: 0,
+    processedCount: 0,
+  })!;
+  assert.deepEqual(prog, { done: 0, total: 4 });
+
+  prog = reduceLiveSlideProgress(prog, {
+    source: 'post',
+    phase: 'complete',
+    fileIndex: 1,
+    totalFiles: 4,
+    completedCount: 1,
+    processedCount: 1,
+  })!;
+  assert.deepEqual(prog, { done: 1, total: 4 });
+
+  prog = reduceLiveSlideProgress(prog, {
+    source: 'post',
+    phase: 'downloading',
+    fileIndex: 3,
+    totalFiles: 4,
+  })!;
+  assert.deepEqual(prog, { done: 2, total: 4 });
+
+  prog = reduceLiveSlideProgress(prog, {
+    source: 'post',
+    phase: 'error',
+    fileIndex: 3,
+    totalFiles: 4,
+    completedCount: 2,
+    processedCount: 3,
+  })!;
+  assert.deepEqual(prog, { done: 3, total: 4 });
+
+  prog = reduceLiveSlideProgress(prog, {
+    source: 'post',
+    phase: 'complete',
+    fileIndex: 4,
+    totalFiles: 4,
+    completedCount: 3,
+    processedCount: 4,
+  })!;
+  assert.deepEqual(prog, { done: 4, total: 4 });
+
+  const zipProg = reduceLiveSlideProgress({ done: 0, total: 3 }, {
+    source: 'post',
+    phase: 'zip_pack',
+    fileIndex: 3,
+    totalFiles: 3,
+    completedCount: 3,
+    processedCount: 3,
+  });
+  assert.deepEqual(zipProg, { done: 3, total: 3 });
+});
+
+test('reduceHoardLiveSummary counts files and posts live across Direct Folder, Browser, and ZIP Hoarding without double-counting', () => {
+  const directState = {
+    targetPosts: 2,
+    targetFiles: 5,
+    baseDoneFiles: 0,
+    baseDonePosts: 0,
+    doneFiles: 0,
+    donePosts: 0,
+  };
+
+  let next = reduceHoardLiveSummary(directState, {
+    phase: 'complete',
+    completedCount: 1,
+    completedParentsCount: 0,
+    parentCompleted: false,
+  });
+  assert.deepEqual(next, { doneFiles: 1, donePosts: 0 });
+  Object.assign(directState, next);
+
+  next = reduceHoardLiveSummary(directState, {
+    phase: 'error',
+    completedCount: 1,
+    completedParentsCount: 0,
+    parentCompleted: false,
+  });
+  assert.deepEqual(next, { doneFiles: 1, donePosts: 0 });
+  Object.assign(directState, next);
+
+  next = reduceHoardLiveSummary(directState, {
+    phase: 'complete',
+    completedCount: 2,
+    completedParentsCount: 0,
+    parentCompleted: false,
+  });
+  assert.deepEqual(next, { doneFiles: 2, donePosts: 0 });
+
+  directState.baseDoneFiles = 2;
+  directState.baseDonePosts = 1;
+  directState.doneFiles = 2;
+  directState.donePosts = 1;
+
+  next = reduceHoardLiveSummary(directState, {
+    phase: 'complete',
+    completedCount: 1,
+    completedParentsCount: 0,
+    parentCompleted: false,
+  });
+  assert.deepEqual(next, { doneFiles: 3, donePosts: 1 });
+  Object.assign(directState, next);
+
+  next = reduceHoardLiveSummary(directState, {
+    phase: 'complete',
+    completedCount: 2,
+    completedParentsCount: 1,
+    parentCompleted: true,
+  });
+  assert.deepEqual(next, { doneFiles: 4, donePosts: 2 });
+
+  const zipState = {
+    targetPosts: 2,
+    targetFiles: 5,
+    baseDoneFiles: 0,
+    baseDonePosts: 0,
+    doneFiles: 0,
+    donePosts: 0,
+  };
+  next = reduceHoardLiveSummary(zipState, {
+    phase: 'complete',
+    completedCount: 3,
+    completedParentsCount: 1,
+    parentCompleted: true,
+  });
+  assert.deepEqual(next, { doneFiles: 3, donePosts: 1 });
+});
+
+test('generated background.js, content.js, and popup.js wire live completed/processed/parent progress events and parse cleanly', () => {
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const bgJs = files.find((f) => f.path === 'background.js')!.content;
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
+
+  assert.ok(bgJs.includes('completedParentsCount: liveCompletedParents.size'));
+  assert.ok(bgJs.includes('completedParentsCount: completedParentSet.size'));
+  assert.ok(bgJs.includes("payload?.source === 'popup'"));
+
+  assert.ok(contentJs.includes('function reduceLiveSlideProgress('));
+  assert.ok(contentJs.includes('function reduceHoardLiveSummary('));
+  assert.ok(contentJs.includes('activeDirectSlideProgressListener'));
+  assert.ok(contentJs.includes('activeHoardLiveContext'));
+  assert.ok(contentJs.includes('syncSavedLiveBaseline('));
+  assert.ok(contentJs.includes('syncProfileLiveBaseline('));
+
+  assert.ok(popupJs.includes("msg?.type === 'RUSTY_SQUIRREL_FILE_PROGRESS' && msg.source === 'popup'"));
+
+  assert.doesNotThrow(() => new vm.Script(bgJs, { filename: 'background.js' }));
+  assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
+  assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
 });
 
 
