@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-18
+
+### Added
+- **Full Main Folder URL (`file:///...`) & Location Verification (`options.html`, `options.js`, `scanner.html`, `scanner.js`)**:
+  - Automatically derives and displays the full `file:///...` URL of the main Rusty Squirrel folder in both **Settings** (path preview, Direct Folder card, and Duplicate Scanner launcher) and the dedicated **Duplicate Scanner** page, complete with **Copy URL** (`Salin URL`) and **Show in File Manager** (`Buka di File Manager`) actions.
+  - Uses existing `chrome.downloads` history combined with live file-existence and byte-size checks inside the granted `FileSystemDirectoryHandle` to empirically verify the exact OS folder path without ever guessing or fabricating paths.
+  - Displays a live **Active folder contents (location proof)** (`Isi folder aktif (bukti lokasi)`) summary (top subfolders/files and counts) directly from the granted folder handle so users can confirm the exact directory even when Chrome hides OS parent paths for Direct Folder handles.
+  - Adds an optional **Set Full Path** (`Catat Path Lengkap`) input in Settings (accepting Windows, macOS, Linux, UNC, `file:///`, or Windows Explorer "Copy as path" quoted strings) to persist a custom `file:///...` reference across Settings and Duplicate Scanner whenever auto-verification cannot match a recent download.
+  - Infers the real OS Downloads directory from recent browser downloads in standard Browser and ZIP modes so the main folder preview displays an accurate `file:///.../Downloads/RustySquirrel` URL.
+
 ## [1.16.1] - 2026-12-17
 
 ### Fixed

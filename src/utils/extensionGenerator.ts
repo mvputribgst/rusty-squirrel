@@ -11004,17 +11004,36 @@ themeToggle.addEventListener('click', async () => {
             </select>
             <small id="downloadModeHint" class="hint-text"></small>
             <div id="directFolderPickerBox" class="direct-folder-card hidden">
-              <div class="direct-folder-meta">
-                <span class="direct-folder-title-row">
-                  <strong data-i18n="directFolderCardTitle">Folder Utama Langsung</strong>
-                  <span id="directFolderBadge" class="direct-folder-badge"></span>
-                </span>
-                <small id="directFolderPathText" class="direct-folder-path"></small>
+              <div class="direct-folder-top">
+                <div class="direct-folder-meta">
+                  <span class="direct-folder-title-row">
+                    <strong data-i18n="directFolderCardTitle">Folder Utama Langsung</strong>
+                    <span id="directFolderBadge" class="direct-folder-badge"></span>
+                  </span>
+                  <small id="directFolderPathText" class="direct-folder-path"></small>
+                </div>
+                <div class="direct-folder-actions">
+                  <button id="reconfirmDirectFolderBtn" type="button" class="btn-primary btn-sm hidden" data-i18n="directFolderReconfirmBtn">Izinkan Ulang</button>
+                  <button id="pickDirectFolderBtn" type="button" class="btn-primary btn-sm" data-i18n="directFolderPickBtn">Pilih Folder</button>
+                  <button id="resetDirectFolderBtn" type="button" class="btn-secondary btn-sm hidden" data-i18n="directFolderResetBtn">Reset</button>
+                </div>
               </div>
-              <div class="direct-folder-actions">
-                <button id="reconfirmDirectFolderBtn" type="button" class="btn-primary btn-sm hidden" data-i18n="directFolderReconfirmBtn">Izinkan Ulang</button>
-                <button id="pickDirectFolderBtn" type="button" class="btn-primary btn-sm" data-i18n="directFolderPickBtn">Pilih Folder</button>
-                <button id="resetDirectFolderBtn" type="button" class="btn-secondary btn-sm hidden" data-i18n="directFolderResetBtn">Reset</button>
+              <div id="directFolderUrlBox" class="direct-folder-url-box hidden">
+                <div class="direct-folder-url-row">
+                  <code id="directFolderUrlCode" class="direct-folder-url-code"></code>
+                  <div class="direct-folder-url-actions">
+                    <button id="copyDirectFolderUrlBtn" type="button" class="btn-xs hidden">Salin URL</button>
+                    <button id="revealDirectFolderBtn" type="button" class="btn-xs hidden">Buka di File Manager</button>
+                    <button id="editDirectFolderPathBtn" type="button" class="btn-xs">Catat Path Lengkap</button>
+                  </div>
+                </div>
+                <small id="directFolderContentsText" class="direct-folder-contents hidden"></small>
+                <div id="directFolderManualRow" class="direct-folder-manual-row hidden">
+                  <input id="directFolderManualInput" type="text" autocomplete="off" placeholder="C:\\Users\\Nama\\Downloads\\RustySquirrel atau /Users/nama/Downloads/RustySquirrel" />
+                  <button id="saveDirectFolderManualBtn" type="button" class="btn-primary btn-xs">Simpan</button>
+                  <button id="cancelDirectFolderManualBtn" type="button" class="btn-xs">Batal</button>
+                </div>
+                <small id="directFolderManualHint" class="direct-folder-contents hidden"></small>
               </div>
             </div>
             <div id="directFolderNotice" class="warn-box hidden"></div>
@@ -11079,6 +11098,10 @@ themeToggle.addEventListener('click', async () => {
           <div class="preview-box">
             <span class="preview-label" data-i18n="previewLabel">Pratinjau jalur simpan</span>
             <code id="pathPreview">Downloads/RustySquirrel/rusty.acorns/Posts/rusty.acorns_2026-12-11_DD9xK2pL8mQ.jpg</code>
+            <div id="mainFolderUrlPreviewRow" class="preview-url-row hidden">
+              <span id="mainFolderUrlPreviewLabel" class="preview-label">URL folder utama</span>
+              <code id="mainFolderUrlPreview" class="preview-url"></code>
+            </div>
           </div>
         </section>
 
@@ -11158,6 +11181,7 @@ themeToggle.addEventListener('click', async () => {
 
           <div id="dupSyncedFolderBar" class="dup-sync-bar hidden">
             <span id="dupSyncedFolderText"></span>
+            <code id="dupSyncedFolderUrl" class="dup-sync-url hidden"></code>
           </div>
 
           <div id="dupCacheBar" class="dup-cache-bar hidden">
@@ -11439,14 +11463,19 @@ html:not(.dark) .warn-box.ok-box {
 .direct-folder-card {
   margin-top: 6px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid rgba(16, 185, 129, 0.35);
   background: rgba(16, 185, 129, 0.08);
+}
+.direct-folder-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .direct-folder-meta {
   min-width: 0;
@@ -11495,6 +11524,105 @@ html:not(.dark) .direct-folder-badge.warn {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+.direct-folder-url-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(16, 185, 129, 0.28);
+}
+.direct-folder-url-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.direct-folder-url-code {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(15, 23, 42, 0.28);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  padding: 6px 9px;
+  word-break: break-all;
+  user-select: all;
+}
+html:not(.dark) .direct-folder-url-code {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.direct-folder-url-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.btn-xs {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-xs:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+.btn-primary.btn-xs {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+.direct-folder-contents {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.direct-folder-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.direct-folder-manual-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.preview-url-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.preview-url {
+  font-size: 11.5px;
+  word-break: break-all;
+  user-select: all;
+}
+.dup-sync-url {
+  display: block;
+  margin-top: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  word-break: break-all;
+  opacity: 0.92;
+  user-select: all;
 }
 .hidden, [hidden] { display: none !important; }
 .actions-bar {
@@ -11938,6 +12066,17 @@ const downloadModeHint = document.getElementById('downloadModeHint');
 const directFolderPickerBox = document.getElementById('directFolderPickerBox');
 const directFolderBadge = document.getElementById('directFolderBadge');
 const directFolderPathText = document.getElementById('directFolderPathText');
+const directFolderUrlBox = document.getElementById('directFolderUrlBox');
+const directFolderUrlCode = document.getElementById('directFolderUrlCode');
+const copyDirectFolderUrlBtn = document.getElementById('copyDirectFolderUrlBtn');
+const revealDirectFolderBtn = document.getElementById('revealDirectFolderBtn');
+const editDirectFolderPathBtn = document.getElementById('editDirectFolderPathBtn');
+const directFolderContentsText = document.getElementById('directFolderContentsText');
+const directFolderManualRow = document.getElementById('directFolderManualRow');
+const directFolderManualInput = document.getElementById('directFolderManualInput');
+const saveDirectFolderManualBtn = document.getElementById('saveDirectFolderManualBtn');
+const cancelDirectFolderManualBtn = document.getElementById('cancelDirectFolderManualBtn');
+const directFolderManualHint = document.getElementById('directFolderManualHint');
 const reconfirmDirectFolderBtn = document.getElementById('reconfirmDirectFolderBtn');
 const pickDirectFolderBtn = document.getElementById('pickDirectFolderBtn');
 const resetDirectFolderBtn = document.getElementById('resetDirectFolderBtn');
@@ -11949,6 +12088,8 @@ const DIRECT_FOLDER_META_KEY = 'rustySquirrelDirectFolderMeta';
 let currentDirectFolderMeta = null;
 let currentExtHasHandle = false;
 let currentExtFolderGranted = false;
+let detectedBrowserDownloadsRoot = '';
+let isEditingManualFolderPath = false;
 const groupByUsernameInput = document.getElementById('groupByUsername');
 const groupByCategoryInput = document.getElementById('groupByCategory');
 const groupHighlightSubfolderInput = document.getElementById('groupHighlightSubfolder');
@@ -11961,6 +12102,9 @@ const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
 const skipCollectionUnsaveInput = document.getElementById('skipCollectionUnsave');
 const skipVideoOnlyPostsInput = document.getElementById('skipVideoOnlyPosts');
 const pathPreview = document.getElementById('pathPreview');
+const mainFolderUrlPreviewRow = document.getElementById('mainFolderUrlPreviewRow');
+const mainFolderUrlPreviewLabel = document.getElementById('mainFolderUrlPreviewLabel');
+const mainFolderUrlPreview = document.getElementById('mainFolderUrlPreview');
 const saveStatus = document.getElementById('saveStatus');
 const resetBtn = document.getElementById('resetBtn');
 const themeBtn = document.getElementById('themeBtn');
@@ -12103,6 +12247,272 @@ async function loadExtDirHandleStatus() {
   }
 }
 
+function normalizeLocalOsPath(rawInput) {
+  let s = String(rawInput || '').trim();
+  if (!s) return '';
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s) return '';
+  if (/^file:\\/\\//i.test(s)) {
+    try {
+      const parsed = new URL(s);
+      const pathname = decodeURIComponent(parsed.pathname || '');
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+        s = \`\\\\\\\\\${parsed.hostname}\${pathname.replace(/\\//g, '\\\\')}\`;
+      } else if (/^\\/[a-zA-Z]:\\//.test(pathname)) {
+        s = pathname.slice(1).replace(/\\//g, '\\\\');
+      } else {
+        s = pathname;
+      }
+    } catch {
+      return '';
+    }
+  }
+  if (/^[a-zA-Z]:[\\\\/]+$/.test(s)) return \`\${s[0].toUpperCase()}:\\\\\`;
+  if (s === '/') return '/';
+  if (/^[a-zA-Z]:[\\\\/]/.test(s)) return \`\${s[0].toUpperCase()}:\${s.slice(2).replace(/[\\\\/]+$/, '').replace(/\\//g, '\\\\')}\`;
+  if (s.startsWith('\\\\\\\\')) return \`\\\\\\\\\${s.slice(2).replace(/[\\\\/]+$/, '').replace(/\\//g, '\\\\')}\`;
+  if (s.startsWith('/')) return s.replace(/\\/+$/, '') || '/';
+  return s.replace(/[\\\\/]+$/, '');
+}
+
+function osPathToFileUrl(rawPath) {
+  const normalized = normalizeLocalOsPath(rawPath);
+  if (!normalized) return '';
+  const encodeSeg = (seg) => encodeURIComponent(seg).replace(/%3A/gi, ':');
+  if (/^[a-zA-Z]:\\\\/.test(normalized)) {
+    const drive = normalized.slice(0, 2);
+    const rest = normalized.slice(3).split('\\\\').filter(Boolean).map(encodeSeg).join('/');
+    return rest ? \`file:///\${drive}/\${rest}\` : \`file:///\${drive}/\`;
+  }
+  if (normalized.startsWith('\\\\\\\\')) {
+    const parts = normalized.slice(2).split('\\\\').filter(Boolean);
+    if (parts.length < 2) return '';
+    return \`file://\${parts[0]}/\${parts.slice(1).map(encodeSeg).join('/')}\`;
+  }
+  if (normalized.startsWith('/')) {
+    const parts = normalized.slice(1).split('/').filter(Boolean).map(encodeSeg);
+    return \`file:///\${parts.join('/')}\`;
+  }
+  return '';
+}
+
+function joinOsPath(baseOsDir, relativeParts) {
+  const base = normalizeLocalOsPath(baseOsDir);
+  if (!base) return '';
+  const isWin = /^[a-zA-Z]:\\\\/.test(base) || base.startsWith('\\\\\\\\');
+  const sep = isWin ? '\\\\' : '/';
+  const cleanParts = (relativeParts || [])
+    .flatMap((p) => String(p || '').split(/[\\\\/]/))
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..');
+  if (cleanParts.length === 0) return base;
+  const trimmedBase = base.endsWith(sep) ? base.slice(0, -1) : base;
+  return \`\${trimmedBase}\${sep}\${cleanParts.join(sep)}\`;
+}
+
+function extractMatchingFolderCandidateFromDownloadPath(downloadFilename, targetFolderName) {
+  const normalized = normalizeLocalOsPath(downloadFilename);
+  const target = String(targetFolderName || '').trim();
+  if (!normalized || !target) return null;
+  const isWinDrive = /^[a-zA-Z]:\\\\/.test(normalized);
+  const isWinUnc = normalized.startsWith('\\\\\\\\');
+  const isPosix = normalized.startsWith('/');
+  if (!isWinDrive && !isWinUnc && !isPosix) return null;
+  const sep = isWinDrive || isWinUnc ? '\\\\' : '/';
+  let prefix = '/';
+  let body = normalized.slice(1);
+  if (isWinDrive) { prefix = \`\${normalized.slice(0, 2)}\\\\\`; body = normalized.slice(3); }
+  else if (isWinUnc) { prefix = '\\\\\\\\'; body = normalized.slice(2); }
+  const segments = body.split(sep).filter(Boolean);
+  if (segments.length < 2) return null;
+  const dirSegments = segments.slice(0, -1);
+  let matchIdx = -1;
+  for (let i = dirSegments.length - 1; i >= 0; i--) {
+    if (dirSegments[i] === target) { matchIdx = i; break; }
+  }
+  if (matchIdx === -1) {
+    const targetLower = target.toLowerCase();
+    for (let i = dirSegments.length - 1; i >= 0; i--) {
+      if (dirSegments[i].toLowerCase() === targetLower) { matchIdx = i; break; }
+    }
+  }
+  if (matchIdx === -1 || (isWinUnc && matchIdx < 1)) return null;
+  const rootOsPath = \`\${prefix}\${segments.slice(0, matchIdx + 1).join(sep)}\`;
+  const relativeFilePath = segments.slice(matchIdx + 1).join('/');
+  return relativeFilePath ? { rootOsPath, relativeFilePath } : null;
+}
+
+function extractDownloadsBaseDirFromPaths(downloadFilenames) {
+  const counts = new Map();
+  for (const raw of downloadFilenames || []) {
+    const normalized = normalizeLocalOsPath(raw);
+    if (!normalized) continue;
+    const isWin = /^[a-zA-Z]:\\\\/.test(normalized) || normalized.startsWith('\\\\\\\\');
+    const isPosix = normalized.startsWith('/');
+    if (!isWin && !isPosix) continue;
+    const sep = isWin ? '\\\\' : '/';
+    const lastSep = normalized.lastIndexOf(sep);
+    if (lastSep <= 0) continue;
+    const dir = normalized.slice(0, lastSep);
+    const parts = dir.split(sep).filter(Boolean);
+    let dlIdx = -1;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (/^(downloads|unduhan)$/i.test(parts[i])) { dlIdx = i; break; }
+    }
+    let candidateDir = dir;
+    if (dlIdx >= 0) {
+      if (/^[a-zA-Z]:\\\\/.test(dir)) candidateDir = parts.slice(0, dlIdx + 1).join('\\\\');
+      else if (dir.startsWith('\\\\\\\\')) candidateDir = \`\\\\\\\\\${parts.slice(0, dlIdx + 1).join('\\\\')}\`;
+      else candidateDir = \`/\${parts.slice(0, dlIdx + 1).join('/')}\`;
+    }
+    counts.set(candidateDir, (counts.get(candidateDir) || 0) + 1);
+  }
+  let bestDir = '';
+  let bestCount = 0;
+  for (const [dir, cnt] of counts.entries()) {
+    if (cnt > bestCount) { bestCount = cnt; bestDir = dir; }
+  }
+  return bestDir;
+}
+
+function formatMainFolderLocationDisplay(meta, opts = {}) {
+  const isEn = opts.lang === 'en';
+  const entries = Array.isArray(meta?.sampleEntries) ? meta.sampleEntries.filter(Boolean) : [];
+  const subCnt = Math.max(0, Number(meta?.subfolderCount) || 0);
+  const fileCnt = Math.max(0, Number(meta?.fileCount) || 0);
+  let contentsSummary = '';
+  if (entries.length > 0 || subCnt > 0 || fileCnt > 0) {
+    const sampleText = entries.slice(0, 4).join(', ');
+    const countParts = [];
+    if (subCnt > 0) countParts.push(isEn ? \`\${subCnt} folder\${subCnt === 1 ? '' : 's'}\` : \`\${subCnt} subfolder\`);
+    if (fileCnt > 0) countParts.push(isEn ? \`\${fileCnt} file\${fileCnt === 1 ? '' : 's'}\` : \`\${fileCnt} file\`);
+    const countsText = countParts.join(', ');
+    contentsSummary = sampleText && countsText ? \`\${sampleText} (\${countsText})\` : sampleText || countsText;
+  }
+  const verifiedOs = normalizeLocalOsPath(meta?.verifiedOsPath);
+  const verifiedUrl = osPathToFileUrl(verifiedOs || meta?.verifiedFileUrl);
+  if (verifiedUrl && verifiedOs) {
+    return {
+      fullUrl: verifiedUrl,
+      osPath: verifiedOs,
+      source: 'verified_handle',
+      contentsSummary,
+      verifiedDownloadId: typeof meta?.verifiedDownloadId === 'number' ? meta.verifiedDownloadId : null,
+    };
+  }
+  const manualOs = normalizeLocalOsPath(meta?.manualFullPath);
+  const manualUrl = osPathToFileUrl(manualOs);
+  if (manualUrl && manualOs) {
+    return { fullUrl: manualUrl, osPath: manualOs, source: 'manual_note', contentsSummary, verifiedDownloadId: null };
+  }
+  if (opts.downloadMode !== 'direct_folder' && opts.browserDownloadsRoot) {
+    const baseParts = String(opts.baseFolder || 'RustySquirrel').split(/[\\\\/]/).map((s) => s.trim()).filter(Boolean);
+    const fullBrowserOs = joinOsPath(opts.browserDownloadsRoot, baseParts.length ? baseParts : ['RustySquirrel']);
+    const fullBrowserUrl = osPathToFileUrl(fullBrowserOs);
+    if (fullBrowserUrl) {
+      return { fullUrl: fullBrowserUrl, osPath: fullBrowserOs, source: 'browser_downloads', contentsSummary, verifiedDownloadId: null };
+    }
+  }
+  if (meta?.name) {
+    return { fullUrl: '', osPath: meta.name, source: 'handle_redacted', contentsSummary, verifiedDownloadId: null };
+  }
+  return { fullUrl: '', osPath: '', source: 'none', contentsSummary: '', verifiedDownloadId: null };
+}
+
+async function queryRecentDownloadItems() {
+  if (!chrome.downloads?.search) return [];
+  try {
+    return await new Promise((resolve) => {
+      chrome.downloads.search({ limit: 80, orderBy: ['-startTime'] }, (items) => {
+        if (chrome.runtime?.lastError) resolve([]);
+        else resolve(Array.isArray(items) ? items : []);
+      });
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function resolveRelativeFileInDirHandle(dirHandle, relativePath) {
+  const parts = String(relativePath || '').split('/').filter(Boolean);
+  if (parts.length === 0) return null;
+  let curr = dirHandle;
+  for (let i = 0; i < parts.length - 1; i++) {
+    curr = await curr.getDirectoryHandle(parts[i]);
+  }
+  const fh = await curr.getFileHandle(parts[parts.length - 1]);
+  return await fh.getFile();
+}
+
+async function inspectAndVerifyDirectFolderHandle(dirHandle, existingMeta) {
+  const folderName = dirHandle?.name || existingMeta?.name || 'RustySquirrel';
+  const sameFolderName = existingMeta?.name && existingMeta.name.toLowerCase() === folderName.toLowerCase();
+  const dirs = [];
+  const files = [];
+  let subfolderCount = 0;
+  let fileCount = 0;
+  try {
+    let seen = 0;
+    for await (const entry of dirHandle.values()) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.kind === 'directory') {
+        subfolderCount++;
+        if (dirs.length < 4) dirs.push(\`\${entry.name}/\`);
+      } else if (entry.kind === 'file') {
+        fileCount++;
+        if (files.length < 4) files.push(entry.name);
+      }
+      seen++;
+      if (seen >= 120) break;
+    }
+  } catch {
+    // Handle might not be readable yet
+  }
+  const sampleEntries = [...dirs, ...files].slice(0, 4);
+
+  let verifiedOsPath = sameFolderName ? (existingMeta?.verifiedOsPath || '') : '';
+  let verifiedFileUrl = sameFolderName ? (existingMeta?.verifiedFileUrl || '') : '';
+  let verifiedDownloadId = sameFolderName && typeof existingMeta?.verifiedDownloadId === 'number'
+    ? existingMeta.verifiedDownloadId
+    : null;
+
+  const dlItems = await queryRecentDownloadItems();
+  if (!detectedBrowserDownloadsRoot && dlItems.length > 0) {
+    detectedBrowserDownloadsRoot = extractDownloadsBaseDirFromPaths(dlItems.map((it) => it.filename).filter(Boolean));
+  }
+  for (const item of dlItems) {
+    if (!item?.filename) continue;
+    const cand = extractMatchingFolderCandidateFromDownloadPath(item.filename, folderName);
+    if (!cand) continue;
+    try {
+      const liveFile = await resolveRelativeFileInDirHandle(dirHandle, cand.relativeFilePath);
+      if (liveFile && (!item.fileSize || item.fileSize <= 0 || liveFile.size === item.fileSize)) {
+        verifiedOsPath = cand.rootOsPath;
+        verifiedFileUrl = osPathToFileUrl(cand.rootOsPath);
+        verifiedDownloadId = typeof item.id === 'number' ? item.id : null;
+        break;
+      }
+    } catch {
+      // Candidate file does not exist inside this handle — keep checking
+    }
+  }
+
+  return {
+    name: folderName,
+    source: 'extension',
+    updatedAt: new Date().toISOString(),
+    verifiedOsPath: verifiedOsPath || '',
+    verifiedFileUrl: verifiedFileUrl || '',
+    verifiedDownloadId,
+    manualFullPath: sameFolderName ? (existingMeta?.manualFullPath || '') : '',
+    sampleEntries,
+    subfolderCount,
+    fileCount,
+  };
+}
+
 function renderDirectFolderPickerCard(cfg) {
   if (!directFolderPickerBox) return;
   const hasFsApi = typeof window.showDirectoryPicker === 'function';
@@ -12111,8 +12521,8 @@ function renderDirectFolderPickerCard(cfg) {
     return;
   }
   directFolderPickerBox.classList.remove('hidden');
+  const isEn = getLang() === 'en';
   const folderName = String(currentDirectFolderMeta?.name || '').trim();
-  const source = currentDirectFolderMeta?.source || '';
 
   if (!folderName) {
     if (directFolderBadge) {
@@ -12120,6 +12530,7 @@ function renderDirectFolderPickerCard(cfg) {
       directFolderBadge.classList.add('warn');
     }
     if (directFolderPathText) directFolderPathText.textContent = t('directFolderUnpicked');
+    directFolderUrlBox?.classList.add('hidden');
     reconfirmDirectFolderBtn?.classList.add('hidden');
     if (pickDirectFolderBtn) {
       pickDirectFolderBtn.textContent = t('directFolderPickBtn');
@@ -12144,6 +12555,65 @@ function renderDirectFolderPickerCard(cfg) {
       : t('directFolderSyncedExt');
     directFolderPathText.textContent = \`📁 \${folderName} — \${subNote}\`;
   }
+
+  const loc = formatMainFolderLocationDisplay(currentDirectFolderMeta, {
+    lang: getLang(),
+    downloadMode: 'direct_folder',
+    baseFolder: cfg.baseFolder,
+    browserDownloadsRoot: detectedBrowserDownloadsRoot,
+  });
+
+  if (directFolderUrlBox && directFolderUrlCode) {
+    directFolderUrlBox.classList.remove('hidden');
+    if (loc.fullUrl) {
+      const tag = loc.source === 'verified_handle'
+        ? isEn ? '✓ Verified: ' : '✓ Terverifikasi: '
+        : isEn ? 'Saved path: ' : 'Path tersimpan: ';
+      directFolderUrlCode.textContent = \`\${tag}\${loc.fullUrl}\`;
+      directFolderUrlCode.title = loc.osPath;
+    } else {
+      directFolderUrlCode.textContent = isEn
+        ? \`Folder "\${folderName}/" — Chrome hides the OS parent path for Direct Folder handles (browser security limit).\`
+        : \`Folder "\${folderName}/" — Chrome menyembunyikan path induk OS pada izin folder langsung (batasan keamanan browser).\`;
+      directFolderUrlCode.title = folderName;
+    }
+    if (copyDirectFolderUrlBtn) {
+      copyDirectFolderUrlBtn.classList.toggle('hidden', !loc.fullUrl);
+      copyDirectFolderUrlBtn.textContent = isEn ? 'Copy URL' : 'Salin URL';
+    }
+    if (revealDirectFolderBtn) {
+      revealDirectFolderBtn.classList.toggle('hidden', loc.verifiedDownloadId === null);
+      revealDirectFolderBtn.textContent = isEn ? 'Show in Explorer/Finder' : 'Buka di File Manager';
+    }
+    if (editDirectFolderPathBtn) {
+      editDirectFolderPathBtn.textContent = loc.source === 'manual_note'
+        ? isEn ? 'Edit Path' : 'Ubah Path'
+        : isEn ? 'Set Full Path' : 'Catat Path Lengkap';
+      editDirectFolderPathBtn.classList.toggle('hidden', loc.source === 'verified_handle');
+    }
+    if (directFolderContentsText) {
+      if (loc.contentsSummary) {
+        directFolderContentsText.textContent = isEn
+          ? \`Live folder contents: \${loc.contentsSummary}\`
+          : \`Isi folder aktif (bukti lokasi): \${loc.contentsSummary}\`;
+        directFolderContentsText.classList.remove('hidden');
+      } else {
+        directFolderContentsText.classList.add('hidden');
+      }
+    }
+    if (directFolderManualRow) {
+      directFolderManualRow.classList.toggle('hidden', !isEditingManualFolderPath);
+    }
+    if (saveDirectFolderManualBtn) saveDirectFolderManualBtn.textContent = isEn ? 'Save' : 'Simpan';
+    if (cancelDirectFolderManualBtn) cancelDirectFolderManualBtn.textContent = isEn ? 'Cancel' : 'Batal';
+    if (directFolderManualHint) {
+      directFolderManualHint.classList.toggle('hidden', !isEditingManualFolderPath);
+      directFolderManualHint.textContent = isEn
+        ? 'Paste the full folder path from Explorer/Finder (e.g. C:\\\\Users\\\\Name\\\\Downloads\\\\RustySquirrel or /Users/name/Downloads/RustySquirrel). Quotes are stripped automatically.'
+        : 'Tempel path lengkap folder dari Explorer/Finder (mis. C:\\\\Users\\\\Nama\\\\Downloads\\\\RustySquirrel atau /Users/nama/Downloads/RustySquirrel). Tanda kutip otomatis dibersihkan.';
+    }
+  }
+
   const showReconfirm = needsReconfirm && currentExtHasHandle;
   reconfirmDirectFolderBtn?.classList.toggle('hidden', !showReconfirm);
   if (reconfirmDirectFolderBtn) {
@@ -12157,15 +12627,38 @@ function renderDirectFolderPickerCard(cfg) {
 }
 
 async function refreshDirectFolderState() {
-  const [stored, extStatus] = await Promise.all([
+  const [stored, extStatus, dlItems] = await Promise.all([
     chrome.storage.local.get(DIRECT_FOLDER_META_KEY),
     loadExtDirHandleStatus(),
+    queryRecentDownloadItems(),
   ]);
+  if (dlItems.length > 0) {
+    detectedBrowserDownloadsRoot = extractDownloadsBaseDirFromPaths(dlItems.map((it) => it.filename).filter(Boolean));
+  }
   currentExtHasHandle = Boolean(extStatus.hasHandle);
   currentExtFolderGranted = Boolean(extStatus.granted);
   currentDirectFolderMeta = stored?.[DIRECT_FOLDER_META_KEY] || null;
   if (!currentDirectFolderMeta && extStatus.name) {
     currentDirectFolderMeta = { name: extStatus.name, source: 'extension', updatedAt: '' };
+  }
+  if (currentExtHasHandle && currentExtFolderGranted) {
+    try {
+      const handle = await loadExtDirHandle();
+      if (handle) {
+        const enriched = await inspectAndVerifyDirectFolderHandle(handle, currentDirectFolderMeta);
+        const changed =
+          enriched.verifiedOsPath !== (currentDirectFolderMeta?.verifiedOsPath || '') ||
+          JSON.stringify(enriched.sampleEntries) !== JSON.stringify(currentDirectFolderMeta?.sampleEntries || []) ||
+          enriched.subfolderCount !== currentDirectFolderMeta?.subfolderCount ||
+          enriched.fileCount !== currentDirectFolderMeta?.fileCount;
+        currentDirectFolderMeta = enriched;
+        if (changed) {
+          await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: enriched });
+        }
+      }
+    } catch {
+      // Non-fatal inspection error
+    }
   }
   updatePreview();
   if (typeof syncDupScannerFolderButtons === 'function') {
@@ -12179,6 +12672,7 @@ function updatePreview() {
   baseFolderError.classList.toggle('hidden', !err);
 
   const cfg = readFormConfig();
+  const isEn = getLang() === 'en';
   if (downloadModeHint) {
     downloadModeHint.textContent =
       cfg.downloadMode === 'direct_folder'
@@ -12221,28 +12715,120 @@ function updatePreview() {
     filename = 'DD9xK2pL8mQ_2048x1536.jpg';
   }
 
+  const loc = formatMainFolderLocationDisplay(currentDirectFolderMeta, {
+    lang: getLang(),
+    downloadMode: cfg.downloadMode,
+    baseFolder: cfg.baseFolder,
+    browserDownloadsRoot: detectedBrowserDownloadsRoot,
+  });
+
   if (cfg.downloadMode === 'direct_folder') {
     const pickedName = String(currentDirectFolderMeta?.name || '').trim();
-    const chosenLabel = pickedName
-      ? \`📁 \${pickedName}\`
-      : getLang() === 'en'
-        ? '[Chosen Folder]'
-        : '[Folder Pilihan]';
+    const chosenLabel = loc.fullUrl && loc.osPath
+      ? loc.osPath
+      : pickedName
+        ? \`📁 \${pickedName}\`
+        : isEn
+          ? '[Chosen Folder]'
+          : '[Folder Pilihan]';
     const subParts = !pickedName
       ? folders.slice(1)
       : folders.length > 0 && folders[0].toLowerCase() === pickedName.toLowerCase()
         ? folders.slice(1)
         : folders;
-    pathPreview.textContent = subParts.length
-      ? \`\${chosenLabel}/\${subParts.join('/')}/\${filename}\`
-      : \`\${chosenLabel}/\${filename}\`;
+    const joinedPath = loc.fullUrl && loc.osPath
+      ? joinOsPath(loc.osPath, [...subParts, filename])
+      : subParts.length
+        ? \`\${chosenLabel}/\${subParts.join('/')}/\${filename}\`
+        : \`\${chosenLabel}/\${filename}\`;
+    pathPreview.textContent = joinedPath;
   } else if (cfg.downloadMode === 'zip_bundle') {
     const baseOnly = folders[0] || 'RustySquirrel';
-    pathPreview.textContent = \`Downloads/\${baseOnly}/rusty_squirrel_saved_rusty.acorns_2026-12-11_5files.zip\`;
+    const zipName = 'rusty_squirrel_saved_rusty.acorns_2026-12-11_5files.zip';
+    pathPreview.textContent = detectedBrowserDownloadsRoot
+      ? joinOsPath(detectedBrowserDownloadsRoot, [baseOnly, zipName])
+      : \`Downloads/\${baseOnly}/\${zipName}\`;
   } else {
-    pathPreview.textContent = \`Downloads/\${folders.join('/')}/\${filename}\`;
+    pathPreview.textContent = detectedBrowserDownloadsRoot
+      ? joinOsPath(detectedBrowserDownloadsRoot, [...folders, filename])
+      : \`Downloads/\${folders.join('/')}/\${filename}\`;
+  }
+
+  if (mainFolderUrlPreviewRow && mainFolderUrlPreview) {
+    if (loc.fullUrl) {
+      mainFolderUrlPreviewRow.classList.remove('hidden');
+      if (mainFolderUrlPreviewLabel) {
+        mainFolderUrlPreviewLabel.textContent = isEn ? 'Main folder full URL' : 'URL lengkap folder utama';
+      }
+      mainFolderUrlPreview.textContent = loc.fullUrl;
+      mainFolderUrlPreview.title = loc.osPath;
+    } else {
+      mainFolderUrlPreviewRow.classList.add('hidden');
+    }
   }
 }
+
+copyDirectFolderUrlBtn?.addEventListener('click', async () => {
+  const cfg = readFormConfig();
+  const loc = formatMainFolderLocationDisplay(currentDirectFolderMeta, {
+    lang: getLang(),
+    downloadMode: cfg.downloadMode,
+    baseFolder: cfg.baseFolder,
+    browserDownloadsRoot: detectedBrowserDownloadsRoot,
+  });
+  if (!loc.fullUrl) return;
+  try {
+    await navigator.clipboard.writeText(loc.fullUrl);
+    const prev = copyDirectFolderUrlBtn.textContent;
+    copyDirectFolderUrlBtn.textContent = getLang() === 'en' ? 'Copied!' : 'Tersalin!';
+    setTimeout(() => { copyDirectFolderUrlBtn.textContent = prev; }, 1600);
+  } catch {
+    saveStatus.textContent = loc.fullUrl;
+  }
+});
+
+revealDirectFolderBtn?.addEventListener('click', () => {
+  const dlId = currentDirectFolderMeta?.verifiedDownloadId;
+  if (typeof dlId === 'number' && chrome.downloads?.show) {
+    try { chrome.downloads.show(dlId); } catch {}
+  }
+});
+
+editDirectFolderPathBtn?.addEventListener('click', () => {
+  isEditingManualFolderPath = !isEditingManualFolderPath;
+  if (isEditingManualFolderPath && directFolderManualInput) {
+    directFolderManualInput.value = currentDirectFolderMeta?.manualFullPath || '';
+  }
+  updatePreview();
+  if (isEditingManualFolderPath) directFolderManualInput?.focus();
+});
+
+cancelDirectFolderManualBtn?.addEventListener('click', () => {
+  isEditingManualFolderPath = false;
+  updatePreview();
+});
+
+saveDirectFolderManualBtn?.addEventListener('click', async () => {
+  const rawVal = directFolderManualInput?.value || '';
+  const isEn = getLang() === 'en';
+  const normalized = normalizeLocalOsPath(rawVal);
+  if (normalized && !osPathToFileUrl(normalized)) {
+    saveStatus.textContent = isEn
+      ? 'Please paste a full absolute path (e.g. C:\\\\Users\\\\...\\\\RustySquirrel or /Users/.../RustySquirrel).'
+      : 'Tempel path absolut lengkap (mis. C:\\\\Users\\\\...\\\\RustySquirrel atau /Users/.../RustySquirrel).';
+    return;
+  }
+  if (!currentDirectFolderMeta) return;
+  const nextMeta = { ...currentDirectFolderMeta, manualFullPath: normalized, updatedAt: new Date().toISOString() };
+  currentDirectFolderMeta = nextMeta;
+  isEditingManualFolderPath = false;
+  await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: nextMeta });
+  updatePreview();
+  if (typeof syncDupScannerFolderButtons === 'function') syncDupScannerFolderButtons();
+  saveStatus.textContent = normalized
+    ? isEn ? 'Saved full folder path URL locally.' : 'URL lengkap folder utama berhasil disimpan.'
+    : isEn ? 'Cleared saved folder path note.' : 'Catatan path folder dibersihkan.';
+});
 
 reconfirmDirectFolderBtn?.addEventListener('click', async () => {
   try {
@@ -12253,11 +12839,7 @@ reconfirmDirectFolderBtn?.addEventListener('click', async () => {
     }
     const perm = await handle.requestPermission({ mode: 'readwrite' });
     if (perm === 'granted') {
-      const meta = {
-        name: handle.name || currentDirectFolderMeta?.name || 'RustySquirrel',
-        source: 'extension',
-        updatedAt: new Date().toISOString(),
-      };
+      const meta = await inspectAndVerifyDirectFolderHandle(handle, currentDirectFolderMeta);
       currentDirectFolderMeta = meta;
       currentExtHasHandle = true;
       currentExtFolderGranted = true;
@@ -12286,14 +12868,11 @@ pickDirectFolderBtn?.addEventListener('click', async () => {
       mode: 'readwrite',
     });
     await saveExtDirHandle(handle);
-    const meta = {
-      name: handle.name || 'RustySquirrel',
-      source: 'extension',
-      updatedAt: new Date().toISOString(),
-    };
+    const meta = await inspectAndVerifyDirectFolderHandle(handle, currentDirectFolderMeta);
     currentDirectFolderMeta = meta;
     currentExtHasHandle = true;
     currentExtFolderGranted = true;
+    isEditingManualFolderPath = false;
     await chrome.storage.local.set({ [DIRECT_FOLDER_META_KEY]: meta });
     // Also persist direct_folder mode if user selected it and hasn't clicked Save yet
     const nextConfig = readFormConfig();
@@ -12328,6 +12907,7 @@ resetDirectFolderBtn?.addEventListener('click', async () => {
   currentDirectFolderMeta = null;
   currentExtHasHandle = false;
   currentExtFolderGranted = false;
+  isEditingManualFolderPath = false;
   await chrome.storage.local.remove(DIRECT_FOLDER_META_KEY);
   updatePreview();
   if (typeof syncDupScannerFolderButtons === 'function') {
@@ -12700,6 +13280,7 @@ languageSelect?.addEventListener('change', () => {
 const openDupScannerPageBtn = document.getElementById('openDupScannerPageBtn');
 const dupSyncedFolderBar = document.getElementById('dupSyncedFolderBar');
 const dupSyncedFolderText = document.getElementById('dupSyncedFolderText');
+const dupSyncedFolderUrl = document.getElementById('dupSyncedFolderUrl');
 const dupCacheBar = document.getElementById('dupCacheBar');
 const dupCacheInfoText = document.getElementById('dupCacheInfoText');
 
@@ -12838,8 +13419,27 @@ function syncDupScannerFolderButtons() {
       dupSyncedFolderText.textContent = t(msgKey).replace('{name}', sync.folderName);
       dupSyncedFolderBar.classList.toggle('warn', sync.scanStrategy !== 'reuse_granted');
       dupSyncedFolderBar.classList.remove('hidden');
+      if (dupSyncedFolderUrl) {
+        const loc = formatMainFolderLocationDisplay(currentDirectFolderMeta, {
+          lang: getLang(),
+          downloadMode: 'direct_folder',
+        });
+        if (loc.fullUrl) {
+          dupSyncedFolderUrl.textContent = loc.fullUrl;
+          dupSyncedFolderUrl.title = loc.osPath;
+          dupSyncedFolderUrl.classList.remove('hidden');
+        } else if (loc.contentsSummary) {
+          dupSyncedFolderUrl.textContent = getLang() === 'en'
+            ? \`Contents: \${loc.contentsSummary}\`
+            : \`Isi: \${loc.contentsSummary}\`;
+          dupSyncedFolderUrl.classList.remove('hidden');
+        } else {
+          dupSyncedFolderUrl.classList.add('hidden');
+        }
+      }
     } else {
       dupSyncedFolderBar.classList.add('hidden');
+      dupSyncedFolderUrl?.classList.add('hidden');
     }
   }
 }

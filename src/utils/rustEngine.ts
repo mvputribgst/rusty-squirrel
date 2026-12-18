@@ -2077,3 +2077,340 @@ export function reduceHoardLiveSummary(
     donePosts: Math.min(targetPosts, Math.max(0, nextDonePosts)),
   };
 }
+
+// ============================================================================
+// Main Folder Full URL & Empirical Location Verification Helpers
+// ============================================================================
+
+export interface DirectFolderLocationMeta {
+  name?: string;
+  source?: string;
+  updatedAt?: string;
+  verifiedOsPath?: string;
+  verifiedFileUrl?: string;
+  verifiedDownloadId?: number | null;
+  manualFullPath?: string;
+  sampleEntries?: string[];
+  subfolderCount?: number;
+  fileCount?: number;
+}
+
+/**
+ * Normalizes a local OS path or `file://` URL pasted by a user or returned by `chrome.downloads`.
+ * Strips surrounding quotes (e.g. from Windows "Copy as path") and trailing slashes (except root).
+ */
+export function normalizeLocalOsPath(rawInput: string | null | undefined): string {
+  let s = String(rawInput || '').trim();
+  if (!s) return '';
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s) return '';
+
+  if (/^file:\/\//i.test(s)) {
+    try {
+      const parsed = new URL(s);
+      let pathname = decodeURIComponent(parsed.pathname || '');
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+        const uncRest = pathname.replace(/\//g, '\\');
+        s = `\\\\${parsed.hostname}${uncRest}`;
+      } else if (/^\/[a-zA-Z]:\//.test(pathname)) {
+        s = pathname.slice(1).replace(/\//g, '\\');
+      } else {
+        s = pathname;
+      }
+    } catch {
+      return '';
+    }
+  }
+
+  // Strip trailing separators except bare Windows drive root (C:\) or POSIX root (/)
+  if (/^[a-zA-Z]:[\\/]+$/.test(s)) {
+    return `${s[0].toUpperCase()}:\\`;
+  }
+  if (s === '/') return '/';
+  if (/^[a-zA-Z]:[\\/]/.test(s)) {
+    return `${s[0].toUpperCase()}:${s.slice(2).replace(/[\\/]+$/, '').replace(/\//g, '\\')}`;
+  }
+  if (s.startsWith('\\\\')) {
+    return `\\\\${s.slice(2).replace(/[\\/]+$/, '').replace(/\//g, '\\')}`;
+  }
+  if (s.startsWith('/')) {
+    return s.replace(/\/+$/, '') || '/';
+  }
+  return s.replace(/[\\/]+$/, '');
+}
+
+/**
+ * Converts an absolute local OS path (Windows drive, UNC, or POSIX) into a canonical `file://` URL.
+ * Returns `''` for non-absolute or empty inputs so relative names are never misrepresented as URLs.
+ */
+export function osPathToFileUrl(rawPath: string | null | undefined): string {
+  const normalized = normalizeLocalOsPath(rawPath);
+  if (!normalized) return '';
+
+  const encodeSeg = (seg: string) =>
+    encodeURIComponent(seg).replace(/%3A/gi, ':');
+
+  // Windows drive path: C:\Users\Name\RustySquirrel
+  if (/^[a-zA-Z]:\\/.test(normalized)) {
+    const drive = normalized.slice(0, 2); // C:
+    const rest = normalized
+      .slice(3)
+      .split('\\')
+      .filter(Boolean)
+      .map(encodeSeg)
+      .join('/');
+    return rest ? `file:///${drive}/${rest}` : `file:///${drive}/`;
+  }
+
+  // Windows UNC path: \\server\share\folder
+  if (normalized.startsWith('\\\\')) {
+    const parts = normalized.slice(2).split('\\').filter(Boolean);
+    if (parts.length < 2) return '';
+    const host = parts[0];
+    const rest = parts.slice(1).map(encodeSeg).join('/');
+    return `file://${host}/${rest}`;
+  }
+
+  // POSIX absolute path: /Users/name/Downloads/RustySquirrel
+  if (normalized.startsWith('/')) {
+    const parts = normalized.slice(1).split('/').filter(Boolean).map(encodeSeg);
+    return `file:///${parts.join('/')}`;
+  }
+
+  return '';
+}
+
+/**
+ * Joins an absolute OS base directory (e.g. from `chrome.downloads`) with relative subfolder parts,
+ * preserving Windows `\` vs POSIX `/` separators.
+ */
+export function joinOsPath(baseOsDir: string, relativeParts: ReadonlyArray<string>): string {
+  const base = normalizeLocalOsPath(baseOsDir);
+  if (!base) return '';
+  const isWin = /^[a-zA-Z]:\\/.test(base) || base.startsWith('\\\\');
+  const sep = isWin ? '\\' : '/';
+  const cleanParts = (relativeParts || [])
+    .flatMap((p) => String(p || '').split(/[\\/]/))
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..');
+  if (cleanParts.length === 0) return base;
+  const trimmedBase = base.endsWith(sep) ? base.slice(0, -1) : base;
+  return `${trimmedBase}${sep}${cleanParts.join(sep)}`;
+}
+
+/**
+ * Given a real `chrome.downloads.DownloadItem.filename` and a `FileSystemDirectoryHandle.name`,
+ * finds a matching directory segment inside the download path so the caller can empirically verify
+ * whether `relativeFilePath` exists inside the granted `dirHandle` (with matching byte size).
+ */
+export function extractMatchingFolderCandidateFromDownloadPath(
+  downloadFilename: string | null | undefined,
+  targetFolderName: string | null | undefined
+): { rootOsPath: string; relativeFilePath: string } | null {
+  const normalized = normalizeLocalOsPath(downloadFilename);
+  const target = String(targetFolderName || '').trim();
+  if (!normalized || !target) return null;
+
+  const isWinDrive = /^[a-zA-Z]:\\/.test(normalized);
+  const isWinUnc = normalized.startsWith('\\\\');
+  const isPosix = normalized.startsWith('/');
+  if (!isWinDrive && !isWinUnc && !isPosix) return null;
+
+  const sep = isWinDrive || isWinUnc ? '\\' : '/';
+  let prefix = '';
+  let body = '';
+  if (isWinDrive) {
+    prefix = `${normalized.slice(0, 2)}\\`;
+    body = normalized.slice(3);
+  } else if (isWinUnc) {
+    prefix = '\\\\';
+    body = normalized.slice(2);
+  } else {
+    prefix = '/';
+    body = normalized.slice(1);
+  }
+
+  const segments = body.split(sep).filter(Boolean);
+  // Must have at least one folder segment before the final filename
+  if (segments.length < 2) return null;
+
+  const dirSegments = segments.slice(0, -1);
+  let matchIdx = -1;
+  for (let i = dirSegments.length - 1; i >= 0; i--) {
+    if (dirSegments[i] === target) {
+      matchIdx = i;
+      break;
+    }
+  }
+  if (matchIdx === -1) {
+    const targetLower = target.toLowerCase();
+    for (let i = dirSegments.length - 1; i >= 0; i--) {
+      if (dirSegments[i].toLowerCase() === targetLower) {
+        matchIdx = i;
+        break;
+      }
+    }
+  }
+  if (matchIdx === -1) return null;
+
+  // For UNC paths, index 0 is host and index 1 is share; folder must be at least share or deeper
+  if (isWinUnc && matchIdx < 1) return null;
+
+  const rootOsPath = `${prefix}${segments.slice(0, matchIdx + 1).join(sep)}`;
+  const relativeFilePath = segments.slice(matchIdx + 1).join('/');
+  if (!relativeFilePath) return null;
+  return { rootOsPath, relativeFilePath };
+}
+
+/**
+ * Infers the browser's real OS Downloads directory from a list of recent `chrome.downloads`
+ * absolute file paths (prefers a directory containing a standard `Downloads` / `Unduhan` segment,
+ * falling back to the most frequent parent directory).
+ */
+export function extractDownloadsBaseDirFromPaths(
+  downloadFilenames: ReadonlyArray<string>
+): string {
+  const counts = new Map<string, number>();
+  for (const raw of downloadFilenames || []) {
+    const normalized = normalizeLocalOsPath(raw);
+    if (!normalized) continue;
+    const isWin = /^[a-zA-Z]:\\/.test(normalized) || normalized.startsWith('\\\\');
+    const isPosix = normalized.startsWith('/');
+    if (!isWin && !isPosix) continue;
+    const sep = isWin ? '\\' : '/';
+    const lastSep = normalized.lastIndexOf(sep);
+    if (lastSep <= 0) continue;
+    const dir = normalized.slice(0, lastSep);
+
+    // Prefer exact Downloads / Unduhan root when files were placed in a subfolder inside Downloads
+    const parts = dir.split(sep).filter(Boolean);
+    let dlIdx = -1;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (/^(downloads|unduhan)$/i.test(parts[i])) {
+        dlIdx = i;
+        break;
+      }
+    }
+    let candidateDir = dir;
+    if (dlIdx >= 0) {
+      if (/^[a-zA-Z]:\\/.test(dir)) {
+        candidateDir = parts.slice(0, dlIdx + 1).join('\\');
+      } else if (dir.startsWith('\\\\')) {
+        candidateDir = `\\\\${parts.slice(0, dlIdx + 1).join('\\')}`;
+      } else {
+        candidateDir = `/${parts.slice(0, dlIdx + 1).join('/')}`;
+      }
+    }
+    counts.set(candidateDir, (counts.get(candidateDir) || 0) + 1);
+  }
+
+  let bestDir = '';
+  let bestCount = 0;
+  for (const [dir, cnt] of counts.entries()) {
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestDir = dir;
+    }
+  }
+  return bestDir;
+}
+
+/**
+ * Builds a concise, human-readable location summary for the main folder across Settings and
+ * Duplicate Scanner — prioritizing empirically verified full OS paths, then user-recorded paths,
+ * then browser Downloads roots, and always including a live folder-contents fingerprint when known.
+ */
+export function formatMainFolderLocationDisplay(
+  meta: DirectFolderLocationMeta | null | undefined,
+  opts: {
+    lang?: 'id' | 'en';
+    downloadMode?: 'browser' | 'direct_folder' | 'zip_bundle' | string;
+    baseFolder?: string;
+    browserDownloadsRoot?: string;
+  } = {}
+): {
+  fullUrl: string;
+  osPath: string;
+  source: 'verified_handle' | 'manual_note' | 'browser_downloads' | 'handle_redacted' | 'none';
+  contentsSummary: string;
+  verifiedDownloadId: number | null;
+} {
+  const isEn = opts.lang === 'en';
+  const entries = Array.isArray(meta?.sampleEntries) ? meta!.sampleEntries.filter(Boolean) : [];
+  const subCnt = Math.max(0, Number(meta?.subfolderCount) || 0);
+  const fileCnt = Math.max(0, Number(meta?.fileCount) || 0);
+  let contentsSummary = '';
+  if (entries.length > 0 || subCnt > 0 || fileCnt > 0) {
+    const sampleText = entries.slice(0, 4).join(', ');
+    const countParts: string[] = [];
+    if (subCnt > 0) countParts.push(isEn ? `${subCnt} folder${subCnt === 1 ? '' : 's'}` : `${subCnt} subfolder`);
+    if (fileCnt > 0) countParts.push(isEn ? `${fileCnt} file${fileCnt === 1 ? '' : 's'}` : `${fileCnt} file`);
+    const countsText = countParts.join(', ');
+    contentsSummary = sampleText && countsText
+      ? `${sampleText} (${countsText})`
+      : sampleText || countsText;
+  }
+
+  const verifiedOs = normalizeLocalOsPath(meta?.verifiedOsPath);
+  const verifiedUrl = osPathToFileUrl(verifiedOs || meta?.verifiedFileUrl);
+  if (verifiedUrl && verifiedOs) {
+    return {
+      fullUrl: verifiedUrl,
+      osPath: verifiedOs,
+      source: 'verified_handle',
+      contentsSummary,
+      verifiedDownloadId: typeof meta?.verifiedDownloadId === 'number' ? meta.verifiedDownloadId : null,
+    };
+  }
+
+  const manualOs = normalizeLocalOsPath(meta?.manualFullPath);
+  const manualUrl = osPathToFileUrl(manualOs);
+  if (manualUrl && manualOs) {
+    return {
+      fullUrl: manualUrl,
+      osPath: manualOs,
+      source: 'manual_note',
+      contentsSummary,
+      verifiedDownloadId: null,
+    };
+  }
+
+  if (opts.downloadMode !== 'direct_folder' && opts.browserDownloadsRoot) {
+    const baseParts = String(opts.baseFolder || 'RustySquirrel')
+      .split(/[\\/]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const fullBrowserOs = joinOsPath(opts.browserDownloadsRoot, baseParts.length ? baseParts : ['RustySquirrel']);
+    const fullBrowserUrl = osPathToFileUrl(fullBrowserOs);
+    if (fullBrowserUrl) {
+      return {
+        fullUrl: fullBrowserUrl,
+        osPath: fullBrowserOs,
+        source: 'browser_downloads',
+        contentsSummary,
+        verifiedDownloadId: null,
+      };
+    }
+  }
+
+  if (meta?.name) {
+    return {
+      fullUrl: '',
+      osPath: meta.name,
+      source: 'handle_redacted',
+      contentsSummary,
+      verifiedDownloadId: null,
+    };
+  }
+
+  return {
+    fullUrl: '',
+    osPath: '',
+    source: 'none',
+    contentsSummary: '',
+    verifiedDownloadId: null,
+  };
+}
+

@@ -23,8 +23,10 @@ import {
   decideSavedTileScrollAction,
   decideUnsaveConfirmAction,
   enqueuePostDownloadJob,
+  extractDownloadsBaseDirFromPaths,
   extractHighlightIdFromUrl,
   extractInstagramHighlightReelItems,
+  extractMatchingFolderCandidateFromDownloadPath,
   extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
   extractShortcodeFromUrl,
@@ -34,6 +36,7 @@ import {
   formatBatchFailureSummaryLines,
   formatCompactByteSize,
   formatLiveFileProgressLabel,
+  formatMainFolderLocationDisplay,
   formatSavedBatchSummary,
   getDockCapabilityFlags,
   groupMediaItemsByParentPost,
@@ -41,9 +44,12 @@ import {
   isProtectedDiagLogLine,
   isUnsaveApiResponseOk,
   isVideoOnlyPostGroup,
+  joinOsPath,
   mergeDownloadHistory,
+  normalizeLocalOsPath,
   normalizeRelativeFolderParts,
   normalizeShortcodeKey,
+  osPathToFileUrl,
   parseInstagramStoryOrHighlightUrl,
   partitionVideoOnlyPostGroups,
   pickModalNextPostButtonIndex,
@@ -1617,7 +1623,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.16.1');
+  assert.equal(EXTENSION_BASE_VERSION, '1.17.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2023,10 +2029,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.16.1'), '1.16.1');
-  assert.equal(normalizeSemverTriplet('v1.16.1'), '1.16.1');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.16.1');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.16.1');
+  assert.equal(normalizeSemverTriplet('1.17.0'), '1.17.0');
+  assert.equal(normalizeSemverTriplet('v1.17.0'), '1.17.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.17.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2799,3 +2805,184 @@ test('paginated & filtered bulk selection in Duplicate Scanner selects ONLY curr
   assert.equal(allShown.isSubset, false);
   assert.equal(collectVisibleRedundantFileIds(allShown.visibleGroups).toSelect.length, 45);
 });
+
+test('path-to-URL helpers normalize Windows, quoted Explorer Copy-as-path, UNC, POSIX, and file:// URLs reliably', () => {
+  // Windows path & Explorer "Copy as path" surrounding quotes
+  assert.equal(normalizeLocalOsPath('"d:\\Media Archive\\RustySquirrel\\"'), 'D:\\Media Archive\\RustySquirrel');
+  assert.equal(
+    osPathToFileUrl('"d:\\Media Archive\\RustySquirrel\\"'),
+    'file:///D:/Media%20Archive/RustySquirrel'
+  );
+  // Round-trip from file:/// URL back to OS path
+  assert.equal(
+    normalizeLocalOsPath('file:///C:/Users/Alice%20Smith/Downloads/RustySquirrel'),
+    'C:\\Users\\Alice Smith\\Downloads\\RustySquirrel'
+  );
+  // POSIX path (macOS / Linux)
+  assert.equal(normalizeLocalOsPath('/Users/alice/Downloads/RustySquirrel/'), '/Users/alice/Downloads/RustySquirrel');
+  assert.equal(
+    osPathToFileUrl('/Users/alice/Pictures/My Archive #1'),
+    'file:///Users/alice/Pictures/My%20Archive%20%231'
+  );
+  // Windows UNC path
+  assert.equal(normalizeLocalOsPath('\\\\nas-box\\Media\\RustySquirrel\\'), '\\\\nas-box\\Media\\RustySquirrel');
+  assert.equal(
+    osPathToFileUrl('\\\\nas-box\\Media\\RustySquirrel'),
+    'file://nas-box/Media/RustySquirrel'
+  );
+  // Relative or bare folder names MUST NOT produce fake file:/// URLs
+  assert.equal(osPathToFileUrl('RustySquirrel'), '');
+  assert.equal(osPathToFileUrl('relative/path'), '');
+
+  // joinOsPath respects Windows vs POSIX separators and ignores traversal segments
+  assert.equal(joinOsPath('C:\\Users\\Alice\\Downloads', ['RustySquirrel', '..', 'instagram']), 'C:\\Users\\Alice\\Downloads\\RustySquirrel\\instagram');
+  assert.equal(joinOsPath('/Users/alice/Downloads', ['RustySquirrel/instagram']), '/Users/alice/Downloads/RustySquirrel/instagram');
+});
+
+test('download path candidate matching & Downloads root inference support empirical folder verification', () => {
+  // Windows match
+  assert.deepEqual(
+    extractMatchingFolderCandidateFromDownloadPath(
+      'C:\\Users\\Alice\\Downloads\\RustySquirrel\\instagram\\alice\\posts\\photo_1.jpg',
+      'RustySquirrel'
+    ),
+    {
+      rootOsPath: 'C:\\Users\\Alice\\Downloads\\RustySquirrel',
+      relativeFilePath: 'instagram/alice/posts/photo_1.jpg',
+    }
+  );
+  // POSIX case-insensitive fallback
+  assert.deepEqual(
+    extractMatchingFolderCandidateFromDownloadPath(
+      '/home/alice/media/rustysquirrel/x/pic.png',
+      'RustySquirrel'
+    ),
+    {
+      rootOsPath: '/home/alice/media/rustysquirrel',
+      relativeFilePath: 'x/pic.png',
+    }
+  );
+  // Reject non-matching or filename-only match
+  assert.equal(
+    extractMatchingFolderCandidateFromDownloadPath('/Users/alice/Downloads/RustySquirrel.zip', 'RustySquirrel'),
+    null
+  );
+  assert.equal(
+    extractMatchingFolderCandidateFromDownloadPath('C:\\Users\\Alice\\Downloads\\Other\\a.jpg', 'RustySquirrel'),
+    null
+  );
+
+  // Browser Downloads root inference prefers Downloads / Unduhan segment even for nested saves
+  assert.equal(
+    extractDownloadsBaseDirFromPaths([
+      'C:\\Users\\Alice\\Downloads\\RustySquirrel\\instagram\\a.jpg',
+      'C:\\Users\\Alice\\Downloads\\RustySquirrel\\x\\b.png',
+      'C:\\Users\\Alice\\Downloads\\invoice.pdf',
+    ]),
+    'C:\\Users\\Alice\\Downloads'
+  );
+  assert.equal(
+    extractDownloadsBaseDirFromPaths([
+      '/Users/alice/Downloads/RustySquirrel/a.jpg',
+      '/Users/alice/Downloads/b.zip',
+    ]),
+    '/Users/alice/Downloads'
+  );
+});
+
+test('formatMainFolderLocationDisplay prioritizes verified handle > manual path > browser Downloads > honest redacted fallback', () => {
+  // 1. Empirically verified handle wins over manual path & browser Downloads
+  const verified = formatMainFolderLocationDisplay(
+    {
+      name: 'RustySquirrel',
+      verifiedOsPath: 'D:\\Archive\\RustySquirrel',
+      verifiedDownloadId: 42,
+      manualFullPath: 'C:\\Old\\RustySquirrel',
+      sampleEntries: ['instagram/', 'facebook/', 'readme.txt'],
+      subfolderCount: 2,
+      fileCount: 1,
+    },
+    { lang: 'id', downloadMode: 'direct_folder', browserDownloadsRoot: 'C:\\Users\\Alice\\Downloads' }
+  );
+  assert.equal(verified.source, 'verified_handle');
+  assert.equal(verified.fullUrl, 'file:///D:/Archive/RustySquirrel');
+  assert.equal(verified.verifiedDownloadId, 42);
+  assert.equal(verified.contentsSummary, 'instagram/, facebook/, readme.txt (2 subfolder, 1 file)');
+
+  // 2. Manual full path fallback when Chrome hides parent dir and no download matched
+  const manual = formatMainFolderLocationDisplay(
+    {
+      name: 'RustySquirrel',
+      manualFullPath: '"/Users/alice/External Drive/RustySquirrel"',
+      sampleEntries: ['instagram/'],
+      subfolderCount: 1,
+      fileCount: 0,
+    },
+    { lang: 'en', downloadMode: 'direct_folder' }
+  );
+  assert.equal(manual.source, 'manual_note');
+  assert.equal(manual.fullUrl, 'file:///Users/alice/External%20Drive/RustySquirrel');
+  assert.equal(manual.contentsSummary, 'instagram/ (1 folder)');
+
+  // 3. Browser / ZIP mode uses real Downloads root + baseFolder
+  const browserLoc = formatMainFolderLocationDisplay(null, {
+    lang: 'id',
+    downloadMode: 'browser',
+    baseFolder: 'RustySquirrel/IG',
+    browserDownloadsRoot: 'C:\\Users\\Alice\\Downloads',
+  });
+  assert.equal(browserLoc.source, 'browser_downloads');
+  assert.equal(browserLoc.fullUrl, 'file:///C:/Users/Alice/Downloads/RustySquirrel/IG');
+
+  // 4. Direct Folder without verified or manual path stays honest (never fabricates file:///)
+  const redacted = formatMainFolderLocationDisplay(
+    {
+      name: 'RustySquirrel',
+      sampleEntries: ['instagram/', 'x/'],
+      subfolderCount: 2,
+      fileCount: 0,
+    },
+    { lang: 'id', downloadMode: 'direct_folder', browserDownloadsRoot: 'C:\\Users\\Alice\\Downloads' }
+  );
+  assert.equal(redacted.source, 'handle_redacted');
+  assert.equal(redacted.fullUrl, '');
+  assert.equal(redacted.contentsSummary, 'instagram/, x/ (2 subfolder)');
+});
+
+test('generated options and scanner assets expose full main folder URL controls and compile cleanly as valid JS', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
+  const optionsJs = files.find((f) => f.path === 'options.js')!.content;
+  const scannerHtml = files.find((f) => f.path === 'scanner.html')!.content;
+  const scannerJs = files.find((f) => f.path === 'scanner.js')!.content;
+
+  // Settings UI & JS checks
+  assert.ok(optionsHtml.includes('id="directFolderUrlCode"'));
+  assert.ok(optionsHtml.includes('id="copyDirectFolderUrlBtn"'));
+  assert.ok(optionsHtml.includes('id="revealDirectFolderBtn"'));
+  assert.ok(optionsHtml.includes('id="editDirectFolderPathBtn"'));
+  assert.ok(optionsHtml.includes('id="mainFolderUrlPreview"'));
+  assert.ok(optionsHtml.includes('id="dupSyncedFolderUrl"'));
+  assert.ok(optionsJs.includes('inspectAndVerifyDirectFolderHandle'));
+  assert.ok(optionsJs.includes('osPathToFileUrl'));
+  assert.ok(optionsJs.includes('chrome.downloads.show'));
+
+  // Dedicated Duplicate Scanner UI & JS checks
+  assert.ok(scannerHtml.includes('id="dupFolderLocationBar"'));
+  assert.ok(scannerHtml.includes('id="dupFolderUrlCode"'));
+  assert.ok(scannerHtml.includes('id="dupCopyFolderUrlBtn"'));
+  assert.ok(scannerHtml.includes('id="dupRevealFolderBtn"'));
+  assert.ok(scannerHtml.includes('id="dupFolderContentsText"'));
+  assert.ok(scannerJs.includes('inspectAndVerifyDirectFolderHandle'));
+  assert.ok(scannerJs.includes('osPathToFileUrl'));
+  assert.ok(scannerJs.includes('chrome.downloads.show'));
+
+  // Zero new permissions required (downloads is already declared)
+  const manifest = JSON.parse(files.find((f) => f.path === 'manifest.json')!.content);
+  assert.ok(Array.isArray(manifest.permissions) && manifest.permissions.includes('downloads'));
+
+  // Syntax verification via vm.Script
+  assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
+  assert.doesNotThrow(() => new vm.Script(scannerJs, { filename: 'scanner.js' }));
+});
+
