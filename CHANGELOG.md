@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.5] - 2026-12-18
+
+### Fixed
+- **Comparison Lightbox Auto-Advance on Mark & Zero Layout Shift (`scanner.html`, `scanner.css`, `scanner.js`)**:
+  - Marking a duplicate for deletion inside the comparison lightbox (`Y` or **Mark to delete**) now automatically advances to the next comparison group in the active filtered/sorted order (staying on the current group if unmarking or when only one group remains).
+  - Removed the green/red top and bottom border bars from `.lightbox-media` and locked `.lightbox-card`, `.lightbox-head`, and `.lightbox-footer` dimensions with `object-fit: contain` so flipping photos (`H` / `←` `→`) never shifts the image position.
+
 ## [1.17.4] - 2026-12-18
 
 ### Added

@@ -209,24 +209,24 @@ export function generateDuplicateScannerPage(opts: {
     <div id="dupLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="dupLightboxTitle">
       <div class="lightbox-card">
         <div class="lightbox-head">
-          <div class="lightbox-titles">
-            <div class="lightbox-title-row">
-              <strong id="dupLightboxTitle"></strong>
-              <span id="dupLightboxGroupMeta" class="lightbox-group-badge mono-num hidden"></span>
-              <span id="dupLightboxRoleBadge" class="lightbox-role-badge hidden"></span>
-            </div>
-            <span id="dupLightboxMeta" class="mono-num"></span>
+          <div class="lightbox-title-row">
+            <strong id="dupLightboxTitle"></strong>
+            <span id="dupLightboxGroupMeta" class="lightbox-group-badge mono-num hidden"></span>
+            <span id="dupLightboxRoleBadge" class="lightbox-role-badge hidden"></span>
           </div>
-          <div class="lightbox-actions">
-            <div id="dupLightboxNav" class="lightbox-nav hidden">
-              <button id="dupLightboxPrevBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Previous image in group' : 'Media sebelumnya di grup'}">←</button>
-              <span id="dupLightboxCounter" class="lightbox-counter mono-num">1/2</span>
-              <button id="dupLightboxNextBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Next image in group' : 'Media berikutnya di grup'}">→</button>
+          <div class="lightbox-sub-row">
+            <span id="dupLightboxMeta" class="lightbox-meta-line mono-num"></span>
+            <div class="lightbox-actions">
+              <button id="dupLightboxKeepBtn" type="button" class="dup-keep-btn btn-compact hidden"></button>
+              <button id="dupLightboxSelectBtn" type="button" class="lightbox-select-btn hidden"></button>
+              <div id="dupLightboxNav" class="lightbox-nav hidden">
+                <button id="dupLightboxPrevBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Previous image in group' : 'Media sebelumnya di grup'}">←</button>
+                <span id="dupLightboxCounter" class="lightbox-counter mono-num">1/2</span>
+                <button id="dupLightboxNextBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Next image in group' : 'Media berikutnya di grup'}">→</button>
+              </div>
+              <button id="dupLightboxFlagBtn" type="button" class="dup-flag-btn hidden" data-i18n="dupFlagGroupBtn">${isEn ? 'Not a duplicate' : 'Bukan duplikat'}</button>
+              <button id="dupLightboxCloseBtn" type="button" class="btn-ghost btn-compact" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
             </div>
-            <button id="dupLightboxKeepBtn" type="button" class="dup-keep-btn hidden"></button>
-            <button id="dupLightboxSelectBtn" type="button" class="lightbox-select-btn hidden"></button>
-            <button id="dupLightboxFlagBtn" type="button" class="dup-flag-btn hidden" data-i18n="dupFlagGroupBtn">${isEn ? 'Not a duplicate' : 'Bukan duplikat'}</button>
-            <button id="dupLightboxCloseBtn" type="button" class="btn-ghost btn-compact" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
           </div>
         </div>
         <div id="dupLightboxMedia" class="lightbox-media"></div>
@@ -1091,7 +1091,8 @@ html.dark .sticky-toolbar {
   padding: 24px;
 }
 .lightbox-card {
-  width: min(920px, 100%);
+  width: min(960px, 100%);
+  height: min(86vh, 820px);
   max-height: 90vh;
   display: flex;
   flex-direction: column;
@@ -1101,41 +1102,45 @@ html.dark .sticky-toolbar {
   overflow: hidden;
 }
 .lightbox-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border);
-}
-.lightbox-titles {
-  min-width: 0;
-  flex: 1 1 240px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
 }
 .lightbox-title-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   min-width: 0;
+  height: 24px;
 }
-.lightbox-titles strong {
+.lightbox-title-row strong {
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
 }
-.lightbox-titles span#dupLightboxMeta {
+.lightbox-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  min-width: 0;
+}
+.lightbox-meta-line {
   font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .lightbox-group-badge {
   font-size: 11px;
@@ -1146,6 +1151,7 @@ html.dark .sticky-toolbar {
   background: var(--surface-subtle);
   color: var(--muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .lightbox-role-badge {
   font-size: 11px;
@@ -1153,6 +1159,7 @@ html.dark .sticky-toolbar {
   padding: 2px 7px;
   border-radius: 6px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .lightbox-role-badge.keep {
   color: var(--keep);
@@ -1171,16 +1178,18 @@ html.dark .sticky-toolbar {
 }
 .lightbox-actions {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
+  height: 32px;
 }
 .lightbox-nav {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 .lightbox-select-btn {
   display: inline-flex;
@@ -1218,53 +1227,51 @@ html.dark .sticky-toolbar {
 .lightbox-counter {
   font-size: 12px;
   color: var(--muted);
-  min-width: 34px;
+  min-width: 38px;
   text-align: center;
 }
 .lightbox-media {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--bg);
-  overflow: auto;
-  min-height: 240px;
-  border-top: 2px solid transparent;
-  border-bottom: 2px solid transparent;
-  transition: border-color 150ms ease;
-}
-.lightbox-media.is-selected {
-  border-top-color: var(--danger);
-  border-bottom-color: var(--danger);
-}
-.lightbox-media.is-keep {
-  border-top-color: var(--keep);
-  border-bottom-color: var(--keep);
+  overflow: hidden;
 }
 .lightbox-media img,
 .lightbox-media video {
   max-width: 100%;
-  max-height: 64vh;
-  border-radius: 10px;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
   display: block;
 }
 .lightbox-footer {
+  flex-shrink: 0;
+  min-height: 38px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 14px;
-  padding: 9px 18px;
+  padding: 8px 18px;
   border-top: 1px solid var(--border);
   background: var(--surface-subtle);
   font-size: 11.5px;
   color: var(--muted);
+  overflow: hidden;
 }
 .lightbox-shortcuts {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px 12px;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 .lightbox-shortcuts span {
   display: inline-flex;
@@ -1292,6 +1299,11 @@ html.dark .sticky-toolbar {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--keep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  min-width: 0;
 }
 
 @media (max-width: 860px) {
@@ -1308,8 +1320,11 @@ html.dark .sticky-toolbar {
     justify-content: space-between;
   }
   .lightbox { padding: 10px; }
-  .lightbox-card { max-height: 94vh; }
-  .lightbox-media img, .lightbox-media video { max-height: 54vh; }
+  .lightbox-card { height: 92vh; max-height: 94vh; }
+  .lightbox-sub-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .lightbox-actions { justify-content: flex-start; overflow-x: auto; }
+  .lightbox-footer { flex-wrap: wrap; min-height: 36px; }
+  .lightbox-shortcuts { flex-wrap: wrap; flex-shrink: 1; }
 }
 `;
 
@@ -1363,11 +1378,12 @@ html.dark .sticky-toolbar {
     lightboxRoleDup: 'Duplikat',
     lightboxRoleVariant: 'Varian lain',
     lightboxShortcutFlip: 'Ganti foto',
-    lightboxShortcutSelect: 'Tandai hapus',
+    lightboxShortcutSelect: 'Tandai hapus & lanjut',
     lightboxShortcutFlag: 'Bukan duplikat & lanjut',
     lightboxShortcutNextGrp: 'Grup berikutnya',
     lightboxShortcutClose: 'Tutup',
     lightboxMarkedMsg: 'Ditandai untuk dihapus (belum dihapus).',
+    lightboxMarkedNextMsg: 'Ditandai hapus · lanjut ke perbandingan berikutnya.',
     lightboxUnmarkedMsg: 'Tanda hapus dibatalkan.',
     lightboxKeptMsg: 'Dijadikan file yang dipertahankan.',
     lightboxAdvancedMsg: 'Lanjut ke perbandingan berikutnya.',
@@ -1437,11 +1453,12 @@ html.dark .sticky-toolbar {
     lightboxRoleDup: 'Duplicate',
     lightboxRoleVariant: 'Variant',
     lightboxShortcutFlip: 'Flip photo',
-    lightboxShortcutSelect: 'Mark delete',
+    lightboxShortcutSelect: 'Mark delete & next',
     lightboxShortcutFlag: 'Not dup & next',
     lightboxShortcutNextGrp: 'Next group',
     lightboxShortcutClose: 'Close',
     lightboxMarkedMsg: 'Marked for deletion (not deleted yet).',
+    lightboxMarkedNextMsg: 'Marked to delete · moved to next comparison.',
     lightboxUnmarkedMsg: 'Removed deletion mark.',
     lightboxKeptMsg: 'Set as the copy to keep.',
     lightboxAdvancedMsg: 'Moved to next comparison.',
@@ -3032,7 +3049,6 @@ function closeLightbox() {
   if (dupLightboxFeedback) dupLightboxFeedback.textContent = '';
   if (dupLightboxMedia) {
     dupLightboxMedia.textContent = '';
-    dupLightboxMedia.classList.remove('is-selected', 'is-keep');
   }
   dupLightboxContext = null;
   dupLightboxBusy = false;
@@ -3108,10 +3124,6 @@ function updateLightboxChrome() {
     } else {
       dupLightboxRoleBadge.classList.add('hidden');
     }
-  }
-  if (dupLightboxMedia) {
-    dupLightboxMedia.classList.toggle('is-selected', canInteractGroup && isSel);
-    dupLightboxMedia.classList.toggle('is-keep', canInteractGroup && isKeep);
   }
   if (dupLightboxKeepBtn) {
     const showKeep = Boolean(canInteractGroup && !isKeep && currentFile);
@@ -3274,9 +3286,22 @@ function toggleSelectFromLightbox() {
   }
   sanitizeDupSelection();
   closeDeleteConfirmOverlay();
+  renderDupResults();
+  if (added && (ctx.groupType === 'exact' || ctx.groupType === 'resolution')) {
+    const ordered = getOrderedDupGroupsForType(ctx.groupType);
+    const prevSigs = ordered.map((g) => getDupGroupSig(g));
+    const currentSig = ctx.groupSig || getDupGroupSig(grp);
+    const nextSig = resolveNextLightboxGroupSig(prevSigs, currentSig, prevSigs);
+    if (nextSig) {
+      const nextGrp = ordered.find((g) => getDupGroupSig(g) === nextSig);
+      if (nextGrp) {
+        openGroupInLightbox(nextGrp, ctx.groupType, t('lightboxMarkedNextMsg'));
+        return;
+      }
+    }
+  }
   updateLightboxChrome();
   setLightboxFeedback(added ? t('lightboxMarkedMsg') : t('lightboxUnmarkedMsg'));
-  renderDupResults();
 }
 
 function keepCurrentFromLightbox() {

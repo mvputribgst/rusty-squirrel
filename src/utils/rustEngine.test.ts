@@ -1623,7 +1623,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.17.4');
+  assert.equal(EXTENSION_BASE_VERSION, '1.17.5');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2029,10 +2029,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.17.4'), '1.17.4');
-  assert.equal(normalizeSemverTriplet('v1.17.4'), '1.17.4');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.4');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.17.4');
+  assert.equal(normalizeSemverTriplet('1.17.5'), '1.17.5');
+  assert.equal(normalizeSemverTriplet('v1.17.5'), '1.17.5');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.5');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.17.5');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2679,6 +2679,10 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerCss.includes('.lightbox'));
   assert.ok(scannerCss.includes('.lightbox-select-btn'));
   assert.ok(scannerCss.includes('.lightbox-footer'));
+  assert.ok(scannerCss.includes('.lightbox-sub-row'));
+  assert.ok(scannerCss.includes('height: min(86vh, 820px);'));
+  assert.ok(!scannerCss.includes('.lightbox-media.is-selected'));
+  assert.ok(!scannerCss.includes('.lightbox-media.is-keep'));
   assert.ok(scannerCss.includes('.dup-flag-btn'));
   assert.ok(scannerCss.includes('.dup-split-btn'));
   assert.ok(scannerCss.includes('.dismissed-pair-files'));
@@ -2702,6 +2706,9 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerJs.includes('function classifyDupLightboxKeyEvent('));
   assert.ok(scannerJs.includes('function resolveNextLightboxGroupSig('));
   assert.ok(scannerJs.includes('function toggleSelectFromLightbox('));
+  assert.ok(scannerJs.includes("lightboxMarkedNextMsg"));
+  assert.ok(!scannerJs.includes("classList.toggle('is-selected', canInteractGroup"));
+  assert.ok(!scannerJs.includes("classList.toggle('is-keep', canInteractGroup"));
   assert.ok(scannerJs.includes('function keepCurrentFromLightbox('));
   assert.ok(scannerJs.includes('async function flagCurrentVisualGroupAndAdvance('));
   assert.ok(scannerJs.includes('function openDeleteConfirmOverlay('));
