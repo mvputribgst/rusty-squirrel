@@ -82,6 +82,20 @@ import {
   resolveNextUnusedSemver,
 } from './extensionVersion';
 import { generateExtensionPngIcon } from './pngGenerator';
+import {
+  DUP_CACHE_SCHEMA_VERSION,
+  DUP_RGB32_BYTE_LENGTH,
+  canReuseCachedSha256,
+  canReuseCachedVisual,
+  computeDupFolderScopeKey,
+  computeIncrementalVisualPairMatches,
+  hydrateFilesFromDupCache,
+  isDupCacheMetadataFresh,
+  pruneDeletedPathsFromFolderSnapshot,
+  type DupCachedFileEntry,
+  type DupFolderCacheSnapshot,
+  type DupScannedFileMeta,
+} from './dupScanCache';
 
 test('shortcodeToMediaId decodes 11-char public and 39-char private shortcodes identically', () => {
   const shortId = shortcodeToMediaId('B7LaD4mh67T');
@@ -1594,7 +1608,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.13.3');
+  assert.equal(EXTENSION_BASE_VERSION, '1.14.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1978,10 +1992,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.13.3'), '1.13.3');
-  assert.equal(normalizeSemverTriplet('v1.13.3'), '1.13.3');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.13.3');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.13.3');
+  assert.equal(normalizeSemverTriplet('1.14.0'), '1.14.0');
+  assert.equal(normalizeSemverTriplet('v1.14.0'), '1.14.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.14.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.14.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2342,6 +2356,279 @@ test('generated background.js, content.js, and popup.js wire live completed/proc
   assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
   assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
 });
+
+test('dupScanCache validates metadata freshness, SHA-256 & visual frame integrity, and folder scope isolation', () => {
+  assert.equal(computeDupFolderScopeKey('RustySquirrel', true), 'main::rustysquirrel');
+  assert.equal(computeDupFolderScopeKey('  RustySquirrel  ', false), 'folder::rustysquirrel');
+  assert.equal(computeDupFolderScopeKey('', true), '');
+
+  const validRgb = new Uint8Array(DUP_RGB32_BYTE_LENGTH);
+  const validSha = 'a'.repeat(64);
+  const photoMeta: DupScannedFileMeta = {
+    id: 'opt:alice/a.jpg:1024:1700000000000',
+    name: 'a.jpg',
+    relativePath: 'alice/a.jpg',
+    sizeBytes: 1024,
+    lastModified: 1700000000000,
+    kind: 'photo',
+  };
+  const validEntry: DupCachedFileEntry = {
+    cacheKey: 'main::rustysquirrel::alice/a.jpg',
+    folderKey: 'main::rustysquirrel',
+    relativePath: 'alice/a.jpg',
+    name: 'a.jpg',
+    kind: 'photo',
+    sizeBytes: 1024,
+    lastModified: 1700000000000,
+    schemaVersion: DUP_CACHE_SCHEMA_VERSION,
+    sha256: validSha,
+    width: 1080,
+    height: 1350,
+    frames: [{ dHashHex: '0123456789abcdef', aHashHex: 'fedcba9876543210', rgb32: validRgb }],
+    updatedAt: 1700000001000,
+  };
+
+  assert.equal(isDupCacheMetadataFresh(validEntry, photoMeta), true);
+  assert.equal(canReuseCachedSha256(validEntry, photoMeta), true);
+  assert.equal(canReuseCachedVisual(validEntry, photoMeta), true);
+
+  // Any change to size, lastModified, kind, or schema invalidates cache strictly
+  assert.equal(isDupCacheMetadataFresh(validEntry, { ...photoMeta, sizeBytes: 1025 }), false);
+  assert.equal(isDupCacheMetadataFresh(validEntry, { ...photoMeta, lastModified: 1700000000001 }), false);
+  assert.equal(isDupCacheMetadataFresh({ ...validEntry, schemaVersion: 999 }, photoMeta), false);
+  assert.equal(canReuseCachedSha256({ ...validEntry, sha256: 'short' }, photoMeta), false);
+
+  // Truncated rgb32 or wrong video frame count invalidates cached visual signature
+  assert.equal(
+    canReuseCachedVisual(
+      { ...validEntry, frames: [{ dHashHex: '0123456789abcdef', aHashHex: 'fedcba9876543210', rgb32: new Uint8Array(10) }] },
+      photoMeta
+    ),
+    false
+  );
+  const videoMeta: DupScannedFileMeta = { ...photoMeta, name: 'v.mp4', relativePath: 'alice/v.mp4', kind: 'video' };
+  const videoEntryOneFrame: DupCachedFileEntry = {
+    ...validEntry,
+    relativePath: 'alice/v.mp4',
+    name: 'v.mp4',
+    kind: 'video',
+    durationSec: 12.5,
+  };
+  assert.equal(canReuseCachedVisual(videoEntryOneFrame, videoMeta), false);
+  assert.equal(
+    canReuseCachedVisual(
+      {
+        ...videoEntryOneFrame,
+        frames: [
+          { dHashHex: '0123456789abcdef', aHashHex: 'fedcba9876543210', rgb32: validRgb },
+          { dHashHex: '0123456789abcdef', aHashHex: 'fedcba9876543210', rgb32: validRgb },
+          { dHashHex: '0123456789abcdef', aHashHex: 'fedcba9876543210', rgb32: validRgb },
+        ],
+      },
+      videoMeta
+    ),
+    true
+  );
+});
+
+test('hydrateFilesFromDupCache partitions unchanged, modified/new, and deleted paths cleanly and supports forceFullRescan', () => {
+  const rgb = new Uint8Array(DUP_RGB32_BYTE_LENGTH);
+  const makeEntry = (rel: string, size: number, mtime: number, sha: string): DupCachedFileEntry => ({
+    cacheKey: `main::rs::${rel}`,
+    folderKey: 'main::rs',
+    relativePath: rel,
+    name: rel.split('/').pop()!,
+    kind: 'photo',
+    sizeBytes: size,
+    lastModified: mtime,
+    schemaVersion: DUP_CACHE_SCHEMA_VERSION,
+    sha256: sha,
+    width: 1080,
+    height: 1080,
+    frames: [{ dHashHex: 'aaaaaaaaaaaaaaaa', aHashHex: 'bbbbbbbbbbbbbbbb', rgb32: rgb }],
+    updatedAt: 100,
+  });
+
+  const cachedByPath = new Map<string, DupCachedFileEntry>([
+    ['u/unchanged.jpg', makeEntry('u/unchanged.jpg', 500, 10, '1'.repeat(64))],
+    ['u/modified.jpg', makeEntry('u/modified.jpg', 600, 20, '2'.repeat(64))],
+    ['u/deleted_on_disk.jpg', makeEntry('u/deleted_on_disk.jpg', 700, 30, '3'.repeat(64))],
+  ]);
+
+  const liveFiles: DupScannedFileMeta[] = [
+    { id: '1', name: 'unchanged.jpg', relativePath: 'u/unchanged.jpg', sizeBytes: 500, lastModified: 10, kind: 'photo' },
+    { id: '2', name: 'modified.jpg', relativePath: 'u/modified.jpg', sizeBytes: 601, lastModified: 21, kind: 'photo' },
+    { id: '3', name: 'brand_new.jpg', relativePath: 'u/brand_new.jpg', sizeBytes: 800, lastModified: 40, kind: 'photo' },
+  ];
+
+  const res = hydrateFilesFromDupCache(liveFiles, cachedByPath, false);
+  assert.deepEqual(Array.from(res.unchangedPaths), ['u/unchanged.jpg']);
+  assert.deepEqual(Array.from(res.changedOrNewPaths).sort(), ['u/brand_new.jpg', 'u/modified.jpg']);
+  assert.deepEqual(res.removedPaths, ['u/deleted_on_disk.jpg']);
+  assert.equal(res.shaHitCount, 1);
+  assert.equal(res.visualHitCount, 1);
+  assert.equal(liveFiles[0].sha256, '1'.repeat(64));
+  assert.equal(liveFiles[0].width, 1080);
+  assert.equal(liveFiles[1].sha256, undefined);
+  assert.equal(liveFiles[2].width, undefined);
+
+  // forceFullRescan ignores all cached fingerprints while still reporting deleted paths to prune
+  const freshLive: DupScannedFileMeta[] = [
+    { id: '1', name: 'unchanged.jpg', relativePath: 'u/unchanged.jpg', sizeBytes: 500, lastModified: 10, kind: 'photo' },
+  ];
+  const fullRes = hydrateFilesFromDupCache(freshLive, cachedByPath, true);
+  assert.equal(fullRes.unchangedPaths.size, 0);
+  assert.deepEqual(Array.from(fullRes.changedOrNewPaths), ['u/unchanged.jpg']);
+  assert.equal(freshLive[0].sha256, undefined);
+  assert.deepEqual(fullRes.removedPaths.sort(), ['u/deleted_on_disk.jpg', 'u/modified.jpg']);
+});
+
+test('computeIncrementalVisualPairMatches stays 100% equivalent to full O(N^2) scan across additions, edits, deletions, and exact-copy promotion', () => {
+  type TaggedFile = DupScannedFileMeta & { visualGroup: string };
+  const mk = (pathStr: string, visualGroup: string, width = 1080, sha = ''): TaggedFile => ({
+    id: `id:${pathStr}`,
+    name: pathStr.split('/').pop()!,
+    relativePath: pathStr,
+    sizeBytes: width * 10,
+    lastModified: 1000,
+    kind: 'photo',
+    width,
+    height: width,
+    sha256: sha || null,
+    visualGroup,
+  });
+
+  const verify = (a: TaggedFile, b: TaggedFile) =>
+    a.visualGroup === b.visualGroup ? { similarityPct: 99.2, maxHammingDist: 1 } : null;
+
+  const normalizePairs = (pairs: { pathA: string; pathB: string }[]) =>
+    pairs.map((p) => `${p.pathA}::${p.pathB}`).sort();
+
+  // Scan 1 (full baseline): a_hd + a_sd match visually; c_unique is solo;
+  // suppose a_hd_copy was an exact copy of a_hd so it was excluded from visualCands on scan 1!
+  const scan1Cands = [mk('a_hd.jpg', 'G1', 1080, 'shaA'), mk('a_sd.jpg', 'G1', 640, 'shaB'), mk('c.jpg', 'G2', 1080, 'shaC')];
+  const scan1Res = computeIncrementalVisualPairMatches(scan1Cands, new Set(scan1Cands.map((f) => f.relativePath)), null, verify, false);
+  assert.equal(scan1Res.usedIncrementalMode, false);
+  assert.deepEqual(normalizePairs(scan1Res.matchedPairs), ['a_hd.jpg::a_sd.jpg']);
+
+  const snap1 = {
+    schemaVersion: DUP_CACHE_SCHEMA_VERSION,
+    visualCandidatePaths: scan1Cands.map((f) => f.relativePath),
+    visualPairs: scan1Res.matchedPairs,
+  };
+
+  // Scan 2 (no changes): 0 comparisons run, 1 pair reused
+  const scan2Res = computeIncrementalVisualPairMatches(scan1Cands, new Set(), snap1, verify, false);
+  assert.equal(scan2Res.usedIncrementalMode, true);
+  assert.equal(scan2Res.comparisonsRun, 0);
+  assert.equal(scan2Res.reusedPairCount, 1);
+  assert.deepEqual(normalizePairs(scan2Res.matchedPairs), ['a_hd.jpg::a_sd.jpg']);
+
+  // Scan 3 (new low-res variant of c.jpg added): compares ONLY new file against existing N files
+  const scan3Cands = [...scan1Cands, mk('c_sd.jpg', 'G2', 480, 'shaC2')];
+  const scan3Inc = computeIncrementalVisualPairMatches(scan3Cands, new Set(['c_sd.jpg']), snap1, verify, false);
+  const scan3Full = computeIncrementalVisualPairMatches(scan3Cands, new Set(), null, verify, true);
+  assert.equal(scan3Inc.comparisonsRun, 3); // K=1 * (N-1=3) instead of N*(N-1)/2 = 6
+  assert.deepEqual(normalizePairs(scan3Inc.matchedPairs), normalizePairs(scan3Full.matchedPairs));
+
+  // Scan 4 (modified file: a_sd.jpg replaced with content matching G2 instead of G1)
+  const scan4ModCands = [mk('a_hd.jpg', 'G1', 1080, 'shaA'), mk('a_sd.jpg', 'G2', 640, 'shaB_new'), mk('c.jpg', 'G2', 1080, 'shaC')];
+  const scan4ModInc = computeIncrementalVisualPairMatches(scan4ModCands, new Set(['a_sd.jpg']), snap1, verify, false);
+  const scan4ModFull = computeIncrementalVisualPairMatches(scan4ModCands, new Set(), null, verify, true);
+  assert.deepEqual(normalizePairs(scan4ModInc.matchedPairs), ['a_sd.jpg::c.jpg']);
+  assert.deepEqual(normalizePairs(scan4ModInc.matchedPairs), normalizePairs(scan4ModFull.matchedPairs));
+
+  // Scan 5 (CRITICAL RELIABILITY EDGE CASE: exact-copy promotion):
+  // a_hd.jpg is deleted on disk, so its previously-excluded exact twin a_hd_copy.jpg (unchanged metadata!)
+  // now enters visualCands. Because a_hd_copy.jpg was NOT in snap1.visualCandidatePaths, incremental mode
+  // MUST mark it dirty and match it against a_sd.jpg!
+  const scan5Cands = [
+    mk('a_hd_copy.jpg', 'G1', 1080, 'shaA'),
+    mk('a_sd.jpg', 'G1', 640, 'shaB'),
+    mk('c.jpg', 'G2', 1080, 'shaC'),
+  ];
+  const scan5Inc = computeIncrementalVisualPairMatches(scan5Cands, new Set(), snap1, verify, false);
+  const scan5Full = computeIncrementalVisualPairMatches(scan5Cands, new Set(), null, verify, true);
+  assert.deepEqual(normalizePairs(scan5Inc.matchedPairs), ['a_hd_copy.jpg::a_sd.jpg']);
+  assert.deepEqual(normalizePairs(scan5Inc.matchedPairs), normalizePairs(scan5Full.matchedPairs));
+});
+
+test('pruneDeletedPathsFromFolderSnapshot syncs deleted duplicates across groups, keepFileId failover, and visual pair baselines', () => {
+  const snap: DupFolderCacheSnapshot = {
+    folderKey: 'main::rustysquirrel',
+    folderName: 'RustySquirrel',
+    schemaVersion: DUP_CACHE_SCHEMA_VERSION,
+    scannedAt: '2026-12-17T00:00:00.000Z',
+    totalFilesScanned: 5,
+    cachedHitCount: 3,
+    freshlyProcessedCount: 2,
+    prunedCount: 0,
+    visualCandidatePaths: ['a/1.jpg', 'a/1_sd.jpg', 'b/2.jpg', 'b/2_sd.jpg', 'b/2_xs.jpg'],
+    visualPairs: [
+      { pathA: 'a/1.jpg', pathB: 'a/1_sd.jpg', similarityPct: 99, maxHammingDist: 1 },
+      { pathA: 'b/2.jpg', pathB: 'b/2_sd.jpg', similarityPct: 98, maxHammingDist: 2 },
+      { pathA: 'b/2_sd.jpg', pathB: 'b/2_xs.jpg', similarityPct: 97, maxHammingDist: 2 },
+    ],
+    exactGroups: [
+      {
+        sha256: 'f'.repeat(64),
+        sizeBytes: 1000,
+        keepFileId: 'e1',
+        files: [
+          { id: 'e1', name: 'x.jpg', relativePath: 'e/x.jpg', sizeBytes: 1000, lastModified: 1, kind: 'photo' },
+          { id: 'e2', name: 'x (1).jpg', relativePath: 'e/x (1).jpg', sizeBytes: 1000, lastModified: 2, kind: 'photo' },
+        ],
+      },
+    ],
+    resolutionGroups: [
+      {
+        keepFileId: 'r1',
+        hasDifferentResolutions: true,
+        highestRes: '1080×1080',
+        matchSimilarityPct: 98,
+        maxHammingDist: 2,
+        files: [
+          { id: 'r1', name: '2.jpg', relativePath: 'b/2.jpg', sizeBytes: 900, lastModified: 1, kind: 'photo' },
+          { id: 'r2', name: '2_sd.jpg', relativePath: 'b/2_sd.jpg', sizeBytes: 500, lastModified: 2, kind: 'photo' },
+          { id: 'r3', name: '2_xs.jpg', relativePath: 'b/2_xs.jpg', sizeBytes: 200, lastModified: 3, kind: 'photo' },
+        ],
+      },
+    ],
+  };
+
+  // Delete e/x (1).jpg (dissolves 2-file exact group) and b/2.jpg (was keepFileId in 3-file res group -> fails over to r2)
+  const pruned = pruneDeletedPathsFromFolderSnapshot(snap, ['e/x (1).jpg', 'b/2.jpg']);
+  assert.equal(pruned.totalFilesScanned, 3);
+  assert.equal(pruned.exactGroups.length, 0);
+  assert.equal(pruned.resolutionGroups.length, 1);
+  assert.equal(pruned.resolutionGroups[0].keepFileId, 'r2');
+  assert.deepEqual(pruned.resolutionGroups[0].files.map((f) => f.relativePath), ['b/2_sd.jpg', 'b/2_xs.jpg']);
+  assert.deepEqual(pruned.visualCandidatePaths, ['a/1.jpg', 'a/1_sd.jpg', 'b/2_sd.jpg', 'b/2_xs.jpg']);
+  assert.equal(pruned.visualPairs.length, 2);
+  assert.equal(pruned.visualPairs.some((p) => p.pathA === 'b/2.jpg' || p.pathB === 'b/2.jpg'), false);
+});
+
+test('generated options.html and options.js include incremental IndexedDB duplicate cache, lazy thumbnails, full rescan & clear index controls, and parse cleanly', () => {
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
+  const optionsJs = files.find((f) => f.path === 'options.js')!.content;
+
+  assert.ok(optionsHtml.includes('id="dupFullRescanBtn"'));
+  assert.ok(optionsHtml.includes('id="dupCacheBar"'));
+  assert.ok(optionsHtml.includes('id="dupClearCacheBtn"'));
+
+  assert.ok(optionsJs.includes("DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1'"));
+  assert.ok(optionsJs.includes('function hydrateFilesFromDupCache('));
+  assert.ok(optionsJs.includes('function computeIncrementalVisualPairMatches('));
+  assert.ok(optionsJs.includes('function pruneDeletedPathsFromFolderSnapshot('));
+  assert.ok(optionsJs.includes('async function generateLazyDupThumb('));
+  assert.ok(optionsJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
+  assert.ok(optionsJs.includes('async function restoreLastDupSnapshotForMainFolder('));
+  assert.ok(optionsJs.includes('revokeDupPreviewUrls()'));
+
+  assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
+});
+
 
 
 

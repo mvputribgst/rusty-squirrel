@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-17
+
+### Added
+- **Persistent Incremental Duplicate Scanner Cache (`IndexedDB`) & Lazy Thumbnails**:
+  - Stores per-file fingerprints (`SHA-256`, dimensions, duration, dHash/aHash, and 32×32 RGB frames) and folder scan snapshots locally in a dedicated `rusty_squirrel_dup_cache_v1` IndexedDB database, strictly validated by `schemaVersion`, `relativePath`, `kind`, exact byte size, and `lastModified`.
+  - Upgrades repeat scans to $O(K \cdot N)$ incremental matching while keeping 100% reliability: unchanged files skip image/video re-decoding, exact duplicates ALWAYS run live byte-for-byte verification on matching SHA-256 groups, and newly promoted exact-copy survivors are automatically re-evaluated against all visual candidates.
+  - Syncs IndexedDB immediately after deleting duplicates in the scanner, prunes externally removed files automatically, restores the last saved scan snapshot on Settings open (with delete locked until a quick live verification scan runs), and switches duplicate row thumbnails to lazy on-demand loading for visible groups only.
+  - Added **Full Rescan** (`Pindai Penuh`) and **Clear Index** (`Hapus Indeks`) controls plus live cache-hit / new-file / pruned-entry summaries in both Bahasa Indonesia and English.
+
 ## [1.13.3] - 2026-12-17
 
 ### Fixed
