@@ -27,7 +27,7 @@ export function generateExtraPlatformScripts(params: {
   if (window.__rustyWaHookInstalled) return;
   window.__rustyWaHookInstalled = true;
 
-  const MAX_CACHE = 28;
+  const MAX_CACHE = 40;
   const MAX_CACHE_BYTES = 60 * 1024 * 1024;
   const MAX_IPC_BYTES = 35 * 1024 * 1024;
   const blobCache = new Map();
@@ -42,7 +42,7 @@ export function generateExtraPlatformScripts(params: {
         const isMedia =
           mime.startsWith('image/') ||
           mime.startsWith('video/') ||
-          (mime === '' && obj.size >= 4096);
+          ((mime === '' || mime === 'application/octet-stream') && obj.size >= 4096);
         if (isMedia) {
           blobCache.set(url, obj);
           while (blobCache.size > MAX_CACHE) {
@@ -203,6 +203,7 @@ export function generateExtraPlatformScripts(params: {
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let stashBusy = false;
+  let manualDockPinned = false;
   const diagLogs = [];
   let onDiagLogUpdate = null;
 
@@ -436,6 +437,29 @@ export function generateExtraPlatformScripts(params: {
     return fallbackFormat === 'video' ? 'mp4' : 'jpg';
   }
 
+  function evaluateWaStatusViewerSignals(signals) {
+    if (!signals) return false;
+    if (signals.hasExplicitViewerAttr) return true;
+    const hasProgress = Boolean(signals.hasProgressElement) || Number(signals.topThinTrackCount || 0) >= 1;
+    const hasViewerChrome =
+      hasProgress || Boolean(signals.hasPlaybackOrAudioControl) || Boolean(signals.hasReplyComposer);
+    if (signals.hasFullscreenOverlay) {
+      if (hasViewerChrome) return true;
+      if (signals.hasCloseOrBackControl && (signals.hasLargeViewerMedia || signals.hasStatusNavControl)) {
+        return true;
+      }
+      return false;
+    }
+    if (
+      signals.hasCloseOrBackControl &&
+      hasViewerChrome &&
+      (signals.hasLargeViewerMedia || signals.hasReplyComposer || hasProgress)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   function pickActiveWaStatusMediaCandidate(candidates, viewport) {
     if (!Array.isArray(candidates) || candidates.length === 0) return -1;
     const vpW = Math.max(320, viewport.width || 1280);
@@ -453,7 +477,12 @@ export function generateExtraPlatformScripts(params: {
       if (c.tag === 'img' && /^(?:https?:\\/\\/.*(?:pps\\.whatsapp\\.net|static\\.whatsapp\\.net))/i.test(src)) {
         continue;
       }
-      const area = c.width * c.height;
+      const displayArea = c.width * c.height;
+      const naturalArea =
+        Number(c.naturalWidth) > 0 && Number(c.naturalHeight) > 0
+          ? Number(c.naturalWidth) * Number(c.naturalHeight)
+          : displayArea;
+      const areaScore = Math.min(Math.max(displayArea, naturalArea), 1500000) * 0.25;
       const dist = Math.hypot(c.centerX - vpCx, c.centerY - vpCy);
       const maxDist = Math.hypot(vpCx, vpCy) || 1;
       const centerBonus = (1 - Math.min(1, dist / maxDist)) * 200000;
@@ -461,7 +490,10 @@ export function generateExtraPlatformScripts(params: {
       const tagBonus =
         c.tag === 'video' ? (c.playing ? 500000 : 350000) : c.tag === 'img' ? 180000 : 60000;
       const blobBonus = src.startsWith('blob:') ? 120000 : src.startsWith('data:image/') ? 80000 : 0;
-      const score = overlayBonus + tagBonus + blobBonus + centerBonus + Math.min(area, 1500000);
+      const blurPenalty = c.isBlurredBackdrop ? -2000000 : 0;
+      const decorativePenalty = c.isHiddenOrDecorative ? -900000 : 0;
+      const score =
+        overlayBonus + tagBonus + blobBonus + centerBonus + areaScore + blurPenalty + decorativePenalty;
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
@@ -470,84 +502,264 @@ export function generateExtraPlatformScripts(params: {
     return bestIdx;
   }
 
+  function isElementBlurredBackdrop(el) {
+    try {
+      const cs = window.getComputedStyle(el);
+      if (cs.filter && /blur\\(/i.test(cs.filter)) return true;
+      if (cs.pointerEvents === 'none' && parseFloat(cs.opacity || '1') < 0.75) return true;
+      const parent = el.parentElement;
+      if (parent) {
+        const pcs = window.getComputedStyle(parent);
+        if (pcs.filter && /blur\\(/i.test(pcs.filter)) return true;
+      }
+    } catch {
+      // Ignore computedStyle errors
+    }
+    return false;
+  }
+
   function hasTopStatusProgressBars(root) {
     const scope = root || document;
     const bars = scope.querySelectorAll('[role="progressbar"], progress');
     for (const bar of bars) {
+      if (bar.closest(\`#\${DOCK_ID}\`)) continue;
       const r = bar.getBoundingClientRect();
-      if (r.top >= 0 && r.top <= 110 && r.width >= 20 && r.height > 0 && r.height <= 14) {
+      if (r.top >= 0 && r.top <= 115 && r.width >= 20 && r.height > 0 && r.height <= 14) {
         return true;
       }
     }
     return false;
   }
 
+  function countTopThinProgressTracks(root) {
+    const scope = root || document;
+    const vpW = window.innerWidth || 1280;
+    let count = 0;
+    // Modern WhatsApp Web renders status progress tracks as thin horizontal <div> bars near top
+    const divs = scope.querySelectorAll('div');
+    let checked = 0;
+    for (const el of divs) {
+      checked++;
+      if (checked > 900) break;
+      if (el.closest(\`#\${DOCK_ID}\`) || el.closest('#pane-side')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top < 2 || r.top > 95) continue;
+      if (r.height < 1.5 || r.height > 7.5) continue;
+      if (r.width < 28 || r.width > vpW * 0.82) continue;
+      if (r.width / r.height < 8) continue;
+      if (r.left < vpW * 0.08 || r.right > vpW * 0.92) continue;
+      try {
+        const bg = window.getComputedStyle(el).backgroundColor;
+        if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+          count++;
+          if (count >= 2) return count;
+        }
+      } catch {
+        // Ignore style errors
+      }
+    }
+    return count;
+  }
+
+  function collectWaStatusViewerSignals(scope, isFullscreenOverlay) {
+    const root = scope || document;
+    const vpH = window.innerHeight || 800;
+
+    const hasExplicitViewerAttr = Boolean(
+      root.querySelector?.(
+        '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"], [data-testid="status-v3-reply"], [data-icon="x-viewer"], [data-icon^="status-v3-"]'
+      ) ||
+        (root instanceof Element &&
+          root.matches?.('[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"]'))
+    );
+    if (hasExplicitViewerAttr) {
+      return { hasExplicitViewerAttr: true, hasFullscreenOverlay: Boolean(isFullscreenOverlay) };
+    }
+
+    const hasProgressElement = hasTopStatusProgressBars(root);
+    let hasCloseOrBackControl = false;
+    let hasPlaybackOrAudioControl = false;
+    let hasReplyComposer = false;
+    let hasStatusNavControl = false;
+
+    const controls = root.querySelectorAll('button, [role="button"], [data-icon], [contenteditable="true"], input, textarea');
+    let inspected = 0;
+    for (const ctrl of controls) {
+      inspected++;
+      if (inspected > 350) break;
+      if (ctrl.closest(\`#\${DOCK_ID}\`) || ctrl.closest('#pane-side')) continue;
+      const r = ctrl.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+
+      const label = [
+        ctrl.getAttribute('aria-label') || '',
+        ctrl.getAttribute('title') || '',
+        ctrl.getAttribute('placeholder') || '',
+      ]
+        .join(' ')
+        .trim();
+      const icon = String(ctrl.getAttribute('data-icon') || '').trim();
+
+      if (r.top >= 0 && r.top <= 145) {
+        if (
+          /\\b(?:close|tutup|exit|keluar|back|kembali)\\b/i.test(label) ||
+          /^(?:x-viewer|x|x-alt|close|ic-close|close-refreshed|back|back-refreshed|arrow-left)$/i.test(icon)
+        ) {
+          hasCloseOrBackControl = true;
+        }
+      }
+
+      if (
+        /\\b(?:pause|play|jeda|putar|mute|unmute|bisukan|bunyikan|suarakan)\\b/i.test(label) ||
+        /(?:pause|play|mute|volume|audio-unmuted|audio-muted)/i.test(icon)
+      ) {
+        // Avoid matching voice-note play buttons inside chat messages unless inside a fullscreen overlay or top header
+        if (isFullscreenOverlay || r.top <= 150) {
+          hasPlaybackOrAudioControl = true;
+        }
+      }
+
+      if (
+        r.top >= vpH * 0.52 &&
+        /(?:type a reply|reply|ketik balasan|balas)/i.test(label)
+      ) {
+        hasReplyComposer = true;
+      }
+
+      if (
+        r.top >= vpH * 0.2 &&
+        r.top <= vpH * 0.8 &&
+        (/\\b(?:previous|next|sebelumnya|berikutnya)\\b/i.test(label) ||
+          /(?:chevron-left|chevron-right|status-v3-next|status-v3-prev)/i.test(icon))
+      ) {
+        hasStatusNavControl = true;
+      }
+    }
+
+    let hasLargeViewerMedia = false;
+    const mediaNodes = root.querySelectorAll('video, img, canvas');
+    for (const el of mediaNodes) {
+      if (el.closest(\`#\${DOCK_ID}\`) || el.closest('#pane-side')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 160 || r.height < 160) continue;
+      if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+      const tag = el.tagName.toLowerCase();
+      const src = tag === 'video' ? (el.currentSrc || el.src || el.querySelector('source')?.src || '') : tag === 'img' ? (el.currentSrc || el.src || '') : 'canvas';
+      if (tag === 'img' && /^(?:https?:\\/\\/.*(?:pps\\.whatsapp\\.net|static\\.whatsapp\\.net))/i.test(src)) continue;
+      if (isElementBlurredBackdrop(el)) continue;
+      if (tag === 'video' || tag === 'canvas' || src.startsWith('blob:') || src.startsWith('data:image/')) {
+        hasLargeViewerMedia = true;
+        break;
+      }
+    }
+
+    const topThinTrackCount =
+      !hasProgressElement && (isFullscreenOverlay || hasCloseOrBackControl)
+        ? countTopThinProgressTracks(root)
+        : 0;
+
+    return {
+      hasExplicitViewerAttr: false,
+      hasFullscreenOverlay: Boolean(isFullscreenOverlay),
+      hasProgressElement,
+      topThinTrackCount,
+      hasCloseOrBackControl,
+      hasPlaybackOrAudioControl,
+      hasReplyComposer,
+      hasStatusNavControl,
+      hasLargeViewerMedia,
+    };
+  }
+
   function findActiveStatusOverlay() {
-    // 1. Explicit WhatsApp Web Status Viewer markers
+    const vpW = window.innerWidth || 1280;
+    const vpH = window.innerHeight || 800;
+
+    // 1. Explicit WhatsApp Web Status Viewer markers (legacy + current)
     const explicit = document.querySelector(
       '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"], [data-testid="media-viewer"]'
     );
     if (explicit) {
       const r = explicit.getBoundingClientRect();
-      if (r.width >= window.innerWidth * 0.55 && r.height >= window.innerHeight * 0.55) {
+      if (r.width >= vpW * 0.55 && r.height >= vpH * 0.55) {
         return explicit;
       }
     }
 
-    // 2. Structural detection: fullscreen overlay with Status top progress bars or reply bar + close icon
-    const hasReplyBar = Boolean(
-      document.querySelector(
-        '[data-testid="status-v3-reply"], [data-icon="x-viewer"], [data-icon="status-v3-pause"], [data-icon="status-v3-play"]'
-      )
-    );
-    const hasProgress = hasTopStatusProgressBars(document);
-    if (!hasReplyBar && !hasProgress) return null;
-
-    const overlays = Array.from(document.querySelectorAll('div[role="dialog"], div[data-animate-modal-popup="true"], #app > div > span > div'));
-    for (const el of overlays) {
-      if (el.id === DOCK_ID) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width >= window.innerWidth * 0.65 && r.height >= window.innerHeight * 0.65) {
-        if (hasTopStatusProgressBars(el) || el.querySelector('[data-icon="x-viewer"], [data-icon="back"], video, img[src^="blob:"]')) {
-          return el;
+    // 2. Scan fullscreen overlay portals (role="dialog", modal popups, #app overlay spans, top-level fixed overlays)
+    const candidateSet = new Set();
+    const portalSelectors = [
+      'div[role="dialog"]',
+      'div[data-animate-modal-popup="true"]',
+      '#app > div > span > div',
+      '#app > div > div > span > div',
+      'body > div',
+    ];
+    for (const sel of portalSelectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!el || el.id === DOCK_ID || el.id === 'app') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width >= vpW * 0.6 && r.height >= vpH * 0.6) {
+          candidateSet.add(el);
         }
       }
     }
 
-    if (hasProgress) return document.body;
+    for (const el of candidateSet) {
+      // Skip the base chat workspace container if it contains #pane-side (chat sidebar)
+      if (el.querySelector('#pane-side')) continue;
+      const signals = collectWaStatusViewerSignals(el, true);
+      if (evaluateWaStatusViewerSignals(signals)) {
+        return el;
+      }
+    }
+
+    // 3. Inline / non-modal Status Viewer fallback (when WhatsApp mounts Status Viewer without a separate dialog portal)
+    const docSignals = collectWaStatusViewerSignals(document, false);
+    if (evaluateWaStatusViewerSignals(docSignals)) {
+      return document.body;
+    }
+
     return null;
   }
 
   function detectStatusContactName(overlay) {
     const scope = overlay || document;
+    const uiWordRe =
+      /^(?:status|tutup|close|back|kembali|pause|jeda|play|putar|mute|unmute|bisukan|bunyikan|suarakan|reply|balas|menu|more|lainnya|previous|next|sebelumnya|berikutnya|exit|keluar)$/i;
     const explicitSelectors = [
       '[data-testid="status-v3-contact-name"]',
       '[data-testid="conversation-info-header-chat-title"]',
       'header span[title]',
       'header span[dir="auto"]',
+      'button span[dir="auto"]',
+      '[role="button"] span[dir="auto"]',
     ];
     for (const sel of explicitSelectors) {
-      const el = scope.querySelector(sel);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || r.top > 160) continue;
-      const txt = String(el.getAttribute('title') || el.textContent || '').trim();
-      if (txt && !/^(status|tutup|close|back|kembali|pause|jeda|mute|bisukan)$/i.test(txt)) {
-        return sanitizePlatformContactName(txt, 'whatsapp_contact');
+      const els = scope.querySelectorAll(sel);
+      for (const el of els) {
+        if (el.closest(\`#\${DOCK_ID}\`) || el.closest('#pane-side')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || r.top > 165) continue;
+        const txt = String(el.getAttribute('title') || el.textContent || '').trim();
+        if (txt && txt.length <= 70 && !uiWordRe.test(txt) && !/^\\d{1,2}[:.]\\d{2}/.test(txt)) {
+          return sanitizePlatformContactName(txt, 'whatsapp_contact');
+        }
       }
     }
 
     // Fallback: inspect top-zone text spans inside the Status Viewer
-    const spans = Array.from(scope.querySelectorAll('span[dir="auto"], span[title]'));
+    const spans = Array.from(scope.querySelectorAll('span[dir="auto"], span[title], div[dir="auto"]'));
     for (const sp of spans) {
-      if (sp.closest(\`#\${DOCK_ID}\`)) continue;
+      if (sp.closest(\`#\${DOCK_ID}\`) || sp.closest('#pane-side')) continue;
       const r = sp.getBoundingClientRect();
-      if (r.top < 12 || r.top > 130 || r.width < 16 || r.height < 12) continue;
+      if (r.top < 12 || r.top > 140 || r.width < 16 || r.height < 12) continue;
       const txt = String(sp.getAttribute('title') || sp.textContent || '').trim();
       if (
         !txt ||
         txt.length > 70 ||
-        /^(status|today|yesterday|hari ini|kemarin|just now|baru saja|type a reply|ketik balasan|close|tutup)/i.test(txt) ||
+        uiWordRe.test(txt) ||
+        /^(?:today|yesterday|hari ini|kemarin|just now|baru saja|type a reply|ketik balasan)/i.test(txt) ||
         /^\\d{1,2}[:.]\\d{2}/.test(txt)
       ) {
         continue;
@@ -559,12 +771,14 @@ export function generateExtraPlatformScripts(params: {
 
   function findActiveStatusMedia(overlay) {
     const scope = overlay || document;
+    const isScopedOverlay = Boolean(overlay && overlay !== document.body);
     const nodes = Array.from(scope.querySelectorAll('video, img, canvas'));
     const candidates = [];
     const elements = [];
 
     for (const el of nodes) {
       if (el.closest(\`#\${DOCK_ID}\`)) continue;
+      if (!isScopedOverlay && el.closest('#pane-side')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 120 || r.height < 120) continue;
       if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) {
@@ -582,10 +796,14 @@ export function generateExtraPlatformScripts(params: {
         src,
         width: r.width,
         height: r.height,
+        naturalWidth: tag === 'img' ? (el.naturalWidth || 0) : tag === 'video' ? (el.videoWidth || 0) : (el.width || 0),
+        naturalHeight: tag === 'img' ? (el.naturalHeight || 0) : tag === 'video' ? (el.videoHeight || 0) : (el.height || 0),
         centerX: r.left + r.width / 2,
         centerY: r.top + r.height / 2,
         playing: tag === 'video' ? !el.paused && el.readyState >= 2 : false,
-        insideStatusOverlay: Boolean(overlay && overlay !== document.body && overlay.contains(el)),
+        insideStatusOverlay: Boolean(isScopedOverlay && overlay.contains(el)),
+        isBlurredBackdrop: isElementBlurredBackdrop(el),
+        isHiddenOrDecorative: el.getAttribute('aria-hidden') === 'true',
       });
       elements.push(el);
     }
@@ -594,7 +812,37 @@ export function generateExtraPlatformScripts(params: {
       width: window.innerWidth,
       height: window.innerHeight,
     });
-    return idx >= 0 ? { el: elements[idx], meta: candidates[idx] } : null;
+    if (idx >= 0) {
+      return { el: elements[idx], meta: candidates[idx] };
+    }
+
+    // Fallback: detect CSS background-image: url("blob:...") / url("data:image/...") Status layers
+    const bgDivs = scope.querySelectorAll('div[style*="blob:"], div[style*="data:image/"]');
+    for (const div of bgDivs) {
+      if (div.closest(\`#\${DOCK_ID}\`) || (!isScopedOverlay && div.closest('#pane-side'))) continue;
+      if (isElementBlurredBackdrop(div)) continue;
+      const r = div.getBoundingClientRect();
+      if (r.width < 160 || r.height < 160) continue;
+      const bg = window.getComputedStyle(div).backgroundImage || div.style.backgroundImage || '';
+      const m = bg.match(/url\\(["']?((?:blob:|data:image\\/)[^"')]+)["']?\\)/i);
+      if (m?.[1]) {
+        return {
+          el: div,
+          meta: {
+            tag: 'img',
+            src: m[1],
+            width: r.width,
+            height: r.height,
+            centerX: r.left + r.width / 2,
+            centerY: r.top + r.height / 2,
+            playing: false,
+            insideStatusOverlay: isScopedOverlay,
+            isBlurredBackdrop: false,
+          },
+        };
+      }
+    }
+    return null;
   }
 
   function requestBlobFromMainHook(blobUrl) {
@@ -1124,9 +1372,9 @@ export function generateExtraPlatformScripts(params: {
 
       try {
         const contactName = detectStatusContactName(overlay);
-        const rawSrc = found.el?.currentSrc || found.el?.src || '';
+        const rawSrc = found.meta?.src || found.el?.currentSrc || found.el?.src || '';
         const srcKind = rawSrc.startsWith('blob:') ? 'blob' : rawSrc.startsWith('data:') ? 'data' : rawSrc ? 'http' : 'none';
-        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.kind} src=\${srcKind} mode=\${activeConfig.downloadMode || 'browser'}\`);
+        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.meta?.tag || 'media'} src=\${srcKind} mode=\${activeConfig.downloadMode || 'browser'}\`);
 
         const payload = await extractStatusMediaPayload(found);
         addWaLog(
@@ -1273,7 +1521,7 @@ export function generateExtraPlatformScripts(params: {
     try {
       const overlay = findActiveStatusOverlay();
       const existing = document.getElementById(DOCK_ID);
-      if (overlay) {
+      if (overlay || manualDockPinned) {
         renderDock();
       } else if (existing && !stashBusy) {
         existing.remove();
@@ -1323,8 +1571,21 @@ export function generateExtraPlatformScripts(params: {
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg?.type === 'RUSTY_SQUIRREL_PING_DOCK') {
-        syncDockVisibility();
-        sendResponse({ ok: true, platform: 'whatsapp', dockVisible: Boolean(document.getElementById(DOCK_ID)) });
+        const overlay = findActiveStatusOverlay();
+        if (msg.forceShow) {
+          manualDockPinned = true;
+          renderDock();
+        } else {
+          syncDockVisibility();
+        }
+        const media = findActiveStatusMedia(overlay);
+        sendResponse({
+          ok: true,
+          platform: 'whatsapp',
+          dockVisible: Boolean(document.getElementById(DOCK_ID)),
+          overlayDetected: Boolean(overlay),
+          hasMedia: Boolean(media),
+        });
       }
     });
   } catch {

@@ -10,6 +10,7 @@ import {
   checkRecentStashCooldown,
   classifyPlatformStashError,
   decodeFacebookStoryTokenIds,
+  evaluateWaStatusViewerSignals,
   extractFacebookAssetFingerprint,
   extractFacebookMediaRecordsFromPayload,
   mimeTypeToExtension,
@@ -849,5 +850,118 @@ test('generated fb_hook.js and fb_content.js align probe field names, prevent bu
   assert.doesNotThrow(() => new vm.Script(fbHook, { filename: 'fb_hook.js' }));
   assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
 });
+
+test('evaluateWaStatusViewerSignals detects modern StyleX WhatsApp Status viewers without data-testid while ignoring normal chats', () => {
+  // Legacy explicit marker
+  assert.equal(evaluateWaStatusViewerSignals({ hasExplicitViewerAttr: true }), true);
+
+  // Modern WhatsApp Web: fullscreen dialog with thin <div> top tracks (no data-testid, no role="progressbar")
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: true,
+      topThinTrackCount: 2,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    true
+  );
+
+  // Modern WhatsApp Web: fullscreen overlay with localized Reply / Pause controls
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: true,
+      hasPlaybackOrAudioControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    true
+  );
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    true
+  );
+
+  // Inline / non-modal Status Viewer (no role="dialog" wrapper)
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: false,
+      hasCloseOrBackControl: true,
+      hasReplyComposer: true,
+      hasLargeViewerMedia: true,
+    }),
+    true
+  );
+
+  // Normal WhatsApp Web chat view (large image in chat, no Status chrome or fullscreen overlay) -> MUST stay false
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: false,
+      hasLargeViewerMedia: true,
+    }),
+    false
+  );
+  assert.equal(
+    evaluateWaStatusViewerSignals({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: false,
+      hasLargeViewerMedia: false,
+    }),
+    false
+  );
+});
+
+test('pickActiveWaStatusMediaCandidate rejects full-bleed blurred backdrop images in favor of crisp foreground Status media', () => {
+  const viewport = { width: 1440, height: 900 };
+  const idx = pickActiveWaStatusMediaCandidate(
+    [
+      // Huge full-screen blurred backdrop image behind a portrait Status photo
+      {
+        tag: 'img',
+        src: 'blob:https://web.whatsapp.com/blurred-bg',
+        width: 1440,
+        height: 900,
+        centerX: 720,
+        centerY: 450,
+        insideStatusOverlay: true,
+        isBlurredBackdrop: true,
+      },
+      // Crisp centered portrait Status photo (smaller display area)
+      {
+        tag: 'img',
+        src: 'blob:https://web.whatsapp.com/crisp-status-photo',
+        width: 450,
+        height: 800,
+        naturalWidth: 1080,
+        naturalHeight: 1920,
+        centerX: 720,
+        centerY: 450,
+        insideStatusOverlay: true,
+        isBlurredBackdrop: false,
+      },
+    ],
+    viewport
+  );
+  assert.equal(idx, 1);
+
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const waHook = files.find((f) => f.path === 'wa_hook.js')!.content;
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
+
+  assert.ok(waHook.includes('application/octet-stream'));
+  assert.ok(waContent.includes('evaluateWaStatusViewerSignals'));
+  assert.ok(waContent.includes('countTopThinProgressTracks'));
+  assert.ok(waContent.includes('isElementBlurredBackdrop'));
+  assert.ok(waContent.includes('manualDockPinned'));
+  assert.ok(waContent.includes('found.meta?.tag'));
+  assert.ok(popupJs.includes('forceShow: platform === \'whatsapp\''));
+  assert.doesNotThrow(() => new vm.Script(waHook, { filename: 'wa_hook.js' }));
+  assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
+});
+
 
 

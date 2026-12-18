@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-12-18
+
+### Fixed
+- **WhatsApp Web Status Dock Detection & Media Selection (`wa_content.js`, `wa_hook.js`, `popup.js`, `background.js`)**:
+  - Replaced legacy `data-testid` / `[role="progressbar"]`-only Status Viewer detection with multi-signal detection supporting modern WhatsApp Web builds (plain `<div>` top progress tracks, localized ID/EN ARIA Close/Pause/Mute/Reply/Next controls, and refreshed icons) while staying hidden on normal chats.
+  - Penalized full-bleed blurred backdrop `<img>` elements (`filter: blur(...)`) and `aria-hidden` decorative layers in `pickActiveWaStatusMediaCandidate` so portrait Status photos and videos are never overshadowed by a blurred background, and added fallback detection for CSS `background-image: url("blob:...")` layers.
+  - Extended `wa_hook.js` blob cache to capture `application/octet-stream` media blobs (40-item LRU) and fixed `kind=undefined` diagnostic logging in `wa_content.js`.
+  - Upgraded the Popup **Show / Refresh Dock** (`Tampilkan / Segarkan Dock`) button on `web.whatsapp.com` to force-display the `Rusty · WA Status` dock on demand and report real connection status if the tab needs a reload after granting optional `https://web.whatsapp.com/*` host permission.
+
 ## [1.17.0] - 2026-12-18
 
 ### Added

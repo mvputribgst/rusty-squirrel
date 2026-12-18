@@ -25,10 +25,26 @@ export interface WaStatusMediaCandidate {
   src: string;
   width: number;
   height: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
   centerX: number;
   centerY: number;
   playing?: boolean;
   insideStatusOverlay?: boolean;
+  isBlurredBackdrop?: boolean;
+  isHiddenOrDecorative?: boolean;
+}
+
+export interface WaStatusViewerSignals {
+  hasExplicitViewerAttr?: boolean;
+  hasFullscreenOverlay?: boolean;
+  hasProgressElement?: boolean;
+  topThinTrackCount?: number;
+  hasCloseOrBackControl?: boolean;
+  hasPlaybackOrAudioControl?: boolean;
+  hasReplyComposer?: boolean;
+  hasStatusNavControl?: boolean;
+  hasLargeViewerMedia?: boolean;
 }
 
 export interface FacebookRouteTarget {
@@ -180,9 +196,45 @@ export function buildMultiPlatformSavePath(
 }
 
 /**
+ * Mirrors wa_content.js::evaluateWaStatusViewerSignals.
+ * Determines whether a WhatsApp Web Status Viewer is currently open across both
+ * legacy (data-testid / data-animate-status-v3-viewer) and modern 2024–2026 StyleX
+ * WhatsApp Web builds (which stripped data-testid and use plain <div> progress tracks
+ * + localized ARIA controls). Strictly returns false for normal chat/list views.
+ */
+export function evaluateWaStatusViewerSignals(signals: WaStatusViewerSignals | null | undefined): boolean {
+  if (!signals) return false;
+  if (signals.hasExplicitViewerAttr) return true;
+
+  const hasProgress = Boolean(signals.hasProgressElement) || Number(signals.topThinTrackCount || 0) >= 1;
+  const hasViewerChrome =
+    hasProgress || Boolean(signals.hasPlaybackOrAudioControl) || Boolean(signals.hasReplyComposer);
+
+  if (signals.hasFullscreenOverlay) {
+    if (hasViewerChrome) return true;
+    if (signals.hasCloseOrBackControl && (signals.hasLargeViewerMedia || signals.hasStatusNavControl)) {
+      return true;
+    }
+    return false;
+  }
+
+  // Inline / non-modal Status Viewer fallback (when WhatsApp renders directly inside #app without role="dialog")
+  if (
+    signals.hasCloseOrBackControl &&
+    hasViewerChrome &&
+    (signals.hasLargeViewerMedia || signals.hasReplyComposer || hasProgress)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Mirrors wa_content.js::pickActiveWaStatusMediaCandidate.
  * Picks the primary visible media element inside the WhatsApp Web Status Viewer
- * while rejecting small avatars (<120px), tiny UI icons, and off-center previews.
+ * while rejecting small avatars (<120px), tiny UI icons, blurred full-bleed backdrop
+ * images, and off-center previews.
  */
 export function pickActiveWaStatusMediaCandidate(
   candidates: WaStatusMediaCandidate[],
@@ -207,7 +259,12 @@ export function pickActiveWaStatusMediaCandidate(
       continue;
     }
 
-    const area = c.width * c.height;
+    const displayArea = c.width * c.height;
+    const naturalArea =
+      Number(c.naturalWidth) > 0 && Number(c.naturalHeight) > 0
+        ? Number(c.naturalWidth) * Number(c.naturalHeight)
+        : displayArea;
+    const areaScore = Math.min(Math.max(displayArea, naturalArea), 1_500_000) * 0.25;
     const dist = Math.hypot(c.centerX - vpCx, c.centerY - vpCy);
     const maxDist = Math.hypot(vpCx, vpCy) || 1;
     const centerBonus = (1 - Math.min(1, dist / maxDist)) * 200000;
@@ -215,8 +272,17 @@ export function pickActiveWaStatusMediaCandidate(
     const tagBonus =
       c.tag === 'video' ? (c.playing ? 500000 : 350000) : c.tag === 'img' ? 180000 : 60000;
     const blobBonus = src.startsWith('blob:') ? 120000 : src.startsWith('data:image/') ? 80000 : 0;
+    const blurPenalty = c.isBlurredBackdrop ? -2_000_000 : 0;
+    const decorativePenalty = c.isHiddenOrDecorative ? -900_000 : 0;
 
-    const score = overlayBonus + tagBonus + blobBonus + centerBonus + Math.min(area, 1_500_000);
+    const score =
+      overlayBonus +
+      tagBonus +
+      blobBonus +
+      centerBonus +
+      areaScore +
+      blurPenalty +
+      decorativePenalty;
     if (score > bestScore) {
       bestScore = score;
       bestIdx = i;

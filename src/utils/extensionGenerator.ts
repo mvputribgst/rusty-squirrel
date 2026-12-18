@@ -539,8 +539,8 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
           files: [hookFile],
           world: 'MAIN',
         });
-      } catch {
-        // Ignore restricted or unloaded tabs
+      } catch (err) {
+        await appendExtraDiagLog(platform === 'whatsapp' ? 'WA' : 'FB', 'WARN', 'inject_hook_failed', err?.message || 'hook_failed');
       }
       try {
         await chrome.scripting.executeScript({
@@ -550,8 +550,8 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
         });
         injected++;
         chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_PING_DOCK' }).catch?.(() => {});
-      } catch {
-        // Ignore restricted or unloaded tabs
+      } catch (err) {
+        await appendExtraDiagLog(platform === 'whatsapp' ? 'WA' : 'FB', 'WARN', 'inject_content_failed', err?.message || 'content_failed');
       }
     }
   } catch {
@@ -10201,9 +10201,12 @@ const POPUP_I18N = {
     fbActiveBrowse: '✓ Rusty aktif di Facebook. Buka Story (/stories/...) atau Reel (/reel/...) mana saja agar dock Stash muncul.',
     fbRefreshBtn: 'Segarkan Dock',
     waTitle: 'WhatsApp Web Status',
-    waNeedEnable: 'Izin WhatsApp Web bersifat opsional dan belum diaktifkan. Klik tombol di bawah untuk mengaktifkan dock Rusty · WA Status di tab ini.',
+    waNeedEnable: 'Izin WhatsApp Web bersifat opsional (khusus situs web.whatsapp.com) dan belum diaktifkan. Klik tombol di bawah untuk memberi izin & mengaktifkan dock Rusty · WA Status.',
     waEnableBtn: 'Aktifkan di WhatsApp Web',
-    waActive: '✓ Rusty aktif di WhatsApp Web. Buka Status foto atau video mana saja untuk memunculkan dock Rusty · WA Status.',
+    waActive: '✓ Izin WhatsApp Web aktif. Buka Status foto/video agar dock Rusty · WA Status muncul, atau klik tombol di bawah untuk memunculkan dock langsung.',
+    waShowDockBtn: 'Tampilkan / Segarkan Dock',
+    waDockShown: '✓ Dock Rusty · WA Status aktif di tab ini.',
+    waDockNeedReload: 'Izin aktif, tetapi tab WhatsApp belum terhubung — muat ulang tab web.whatsapp.com (F5) lalu coba lagi.',
     extraEnabling: 'Mengaktifkan izin...',
     extraDenied: 'Izin ditolak browser — fitur tetap nonaktif.',
     extraRefreshed: '✓ Dock disegarkan pada tab aktif.',
@@ -10261,9 +10264,12 @@ const POPUP_I18N = {
     fbActiveBrowse: '✓ Rusty is active on Facebook. Open any Story (/stories/...) or Reel (/reel/...) to show the floating Stash dock.',
     fbRefreshBtn: 'Refresh Dock',
     waTitle: 'WhatsApp Web Status',
-    waNeedEnable: 'WhatsApp Web support is opt-in and not enabled yet. Click below to enable the Rusty · WA Status dock on this tab.',
+    waNeedEnable: 'WhatsApp Web requires an optional site permission (web.whatsapp.com) and is off by default. Click below to grant it and enable the Rusty · WA Status dock.',
     waEnableBtn: 'Enable on WhatsApp Web',
-    waActive: '✓ Rusty is active on WhatsApp Web. Open any photo or video Status to show the Rusty · WA Status dock.',
+    waActive: '✓ WhatsApp Web permission is active. Open any photo/video Status to show the dock, or click below to display it immediately.',
+    waShowDockBtn: 'Show / Refresh Dock',
+    waDockShown: '✓ Rusty · WA Status dock is now visible on this tab.',
+    waDockNeedReload: 'Permission is active, but the WhatsApp tab is not connected yet — reload web.whatsapp.com (F5) and try again.',
     extraEnabling: 'Requesting permission...',
     extraDenied: 'Permission declined — feature remains off.',
     extraRefreshed: '✓ Dock refreshed on this tab.',
@@ -10356,7 +10362,9 @@ async function syncPopupPageContext() {
     extraPlatformActionBtn.disabled = false;
     extraPlatformActionBtn.dataset.mode = granted ? 'refresh' : 'enable';
     extraPlatformActionBtn.textContent = granted
-      ? t('fbRefreshBtn')
+      ? extra.platform === 'whatsapp'
+        ? t('waShowDockBtn')
+        : t('fbRefreshBtn')
       : extra.platform === 'facebook'
         ? t('fbEnableBtn')
         : t('waEnableBtn');
@@ -10385,10 +10393,22 @@ extraPlatformActionBtn?.addEventListener('click', async () => {
       platform,
     });
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let pingRes = null;
     if (tab?.id) {
-      chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_PING_DOCK' }).catch?.(() => {});
+      try {
+        pingRes = await chrome.tabs.sendMessage(tab.id, {
+          type: 'RUSTY_SQUIRREL_PING_DOCK',
+          forceShow: platform === 'whatsapp',
+        });
+      } catch {
+        pingRes = null;
+      }
     }
-    setStatus(t('extraRefreshed'));
+    if (platform === 'whatsapp') {
+      setStatus(pingRes?.dockVisible ? t('waDockShown') : t('waDockNeedReload'));
+    } else {
+      setStatus(t('extraRefreshed'));
+    }
   } catch (err) {
     setStatus(err?.message || t('extraDenied'));
   } finally {
