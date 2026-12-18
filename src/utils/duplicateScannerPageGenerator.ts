@@ -3031,32 +3031,30 @@ function renderDupResults() {
   dupRestoreAllBtn?.classList.add('hidden');
 
   const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
-  let filteredGroups = query
-    ? activeGroups.filter((grp) => {
-        if (grp.sha256 && grp.sha256.toLowerCase().includes(query)) return true;
-        return grp.files.some(
-          (f) =>
-            String(f.name || '').toLowerCase().includes(query) ||
-            String(f.relativePath || '').toLowerCase().includes(query)
-        );
-      })
-    : [...activeGroups];
-
   const sortBy = dupState.sortBy || 'savings';
-  if (sortBy === 'copies') {
-    filteredGroups.sort((a, b) => b.files.length - a.files.length || getGroupReclaimBytes(b) - getGroupReclaimBytes(a));
-  } else if (sortBy === 'name') {
-    filteredGroups.sort((a, b) => String(a.files[0]?.name || '').localeCompare(String(b.files[0]?.name || '')));
-  } else {
-    filteredGroups.sort((a, b) => getGroupReclaimBytes(b) - getGroupReclaimBytes(a) || b.files.length - a.files.length);
-  }
+  const { filteredGroups, visibleGroups, visibleRedundantCount, isSubset } = getFilteredAndVisibleDupGroups(activeGroups);
 
   if (dupSelectAutoBtn) {
-    dupSelectAutoBtn.classList.toggle('hidden', activeGroups.length === 0 || isSnapshot);
+    dupSelectAutoBtn.classList.toggle('hidden', visibleGroups.length === 0 || isSnapshot);
     dupSelectAutoBtn.textContent =
       dupState.activeTab === 'exact'
-        ? isEn ? 'Select Redundant Copies' : 'Pilih Salinan Duplikat'
-        : isEn ? 'Select Lower-Res Copies' : 'Pilih Resolusi Lebih Rendah';
+        ? isSubset
+          ? isEn
+            ? \`Select Visible Copies (\${visibleRedundantCount})\`
+            : \`Pilih Duplikat Terlihat (\${visibleRedundantCount})\`
+          : isEn
+            ? \`Select Redundant Copies (\${visibleRedundantCount})\`
+            : \`Pilih Salinan Duplikat (\${visibleRedundantCount})\`
+        : isSubset
+          ? isEn
+            ? \`Select Visible Lower-Res (\${visibleRedundantCount})\`
+            : \`Pilih Resolusi Rendah Terlihat (\${visibleRedundantCount})\`
+          : isEn
+            ? \`Select Lower-Res Copies (\${visibleRedundantCount})\`
+            : \`Pilih Resolusi Lebih Rendah (\${visibleRedundantCount})\`;
+    dupSelectAutoBtn.title = isEn
+      ? \`Selects only the \${visibleRedundantCount} redundant copy/copies inside the \${visibleGroups.length} group(s) currently shown on screen\`
+      : \`Hanya memilih \${visibleRedundantCount} salinan duplikat dari \${visibleGroups.length} grup yang sedang tampil di halaman ini\`;
   }
   if (dupClearSelBtn) dupClearSelBtn.classList.toggle('hidden', dupState.selectedIds.size === 0 || isSnapshot);
   if (dupDeleteBtn) {
@@ -3068,8 +3066,6 @@ function renderDupResults() {
   if (dupSortSelect && dupSortSelect.value !== sortBy) {
     dupSortSelect.value = sortBy;
   }
-
-  const visibleGroups = filteredGroups.slice(0, limit);
 
   if (dupPageSummary) {
     const folderPrefix = dupState.folderName ? \`\${dupState.folderName} · \` : '';
@@ -3969,12 +3965,51 @@ dupUndoDismissBtn?.addEventListener('click', () => {
 dupRestoreAllBtn?.addEventListener('click', () => {
   restoreAllDismissedPairs();
 });
+function getFilteredAndVisibleDupGroups(activeGroups) {
+  const all = Array.isArray(activeGroups) ? activeGroups : [];
+  const query = String(dupState.filterQuery || '').trim().toLowerCase();
+  const filteredGroups = query
+    ? all.filter((grp) => {
+        if (grp.sha256 && grp.sha256.toLowerCase().includes(query)) return true;
+        return (grp.files || []).some(
+          (f) =>
+            String(f.name || '').toLowerCase().includes(query) ||
+            String(f.relativePath || '').toLowerCase().includes(query)
+        );
+      })
+    : [...all];
+
+  const sortBy = dupState.sortBy || 'savings';
+  if (sortBy === 'copies') {
+    filteredGroups.sort((a, b) => b.files.length - a.files.length || getGroupReclaimBytes(b) - getGroupReclaimBytes(a));
+  } else if (sortBy === 'name') {
+    filteredGroups.sort((a, b) => String(a.files[0]?.name || '').localeCompare(String(b.files[0]?.name || '')));
+  } else {
+    filteredGroups.sort((a, b) => getGroupReclaimBytes(b) - getGroupReclaimBytes(a) || b.files.length - a.files.length);
+  }
+
+  const limit = Math.max(DUP_PAGE_SIZE, dupState.visibleLimit || DUP_PAGE_SIZE);
+  const visibleGroups = filteredGroups.slice(0, limit);
+  const visibleRedundantCount = visibleGroups.reduce(
+    (sum, grp) => sum + Math.max(0, (grp.files?.length || 0) - 1),
+    0
+  );
+  return {
+    filteredGroups,
+    visibleGroups,
+    visibleRedundantCount,
+    isSubset: visibleGroups.length < all.length,
+  };
+}
+
 dupSelectAutoBtn?.addEventListener('click', () => {
-  if (dupState.isRestoredSnapshot) return;
+  if (dupState.isRestoredSnapshot || dupState.activeTab === 'dismissed') return;
   const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
-  for (const grp of activeGroups) {
+  const { visibleGroups } = getFilteredAndVisibleDupGroups(activeGroups);
+  for (const grp of visibleGroups) {
+    const keepId = grp.keepFileId || grp.files[0]?.id;
     for (const f of grp.files) {
-      if (f.id === grp.keepFileId) dupState.selectedIds.delete(f.id);
+      if (f.id === keepId) dupState.selectedIds.delete(f.id);
       else dupState.selectedIds.add(f.id);
     }
   }

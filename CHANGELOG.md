@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-17
+
+### Fixed
+- **Paginated & Filtered Bulk Selection Scope in Duplicate Scanner (`scanner.js`)**:
+  - Scoped the bulk **Select Redundant Copies / Select Lower-Res Copies** button strictly to the duplicate groups currently visible on screen (respecting both pagination `visibleLimit` and active search/sort filters) instead of silently selecting off-page groups beyond the current page.
+  - Updated the button label and tooltip to show the exact number of visible copies that will be selected (`Pilih Duplikat Terlihat (N)` / `Select Visible Copies (N)` and `Pilih Resolusi Rendah Terlihat (N)` / `Select Visible Lower-Res (N)` whenever results are paginated or filtered).
+
 ## [1.16.0] - 2026-12-17
 
 ### Added

@@ -688,3 +688,92 @@ export function pruneDismissedPairsForDeletedPaths(
   return { remaining, removedPairKeys };
 }
 
+export interface DupDisplayGroupLike {
+  sha256?: string;
+  keepFileId: string;
+  files: ReadonlyArray<{
+    id: string;
+    name?: string;
+    relativePath?: string;
+    sizeBytes?: number;
+  }>;
+}
+
+/**
+ * Computes the exact filtered, sorted, and paginated slice of duplicate groups currently visible
+ * on screen. Both list rendering and bulk "Select" actions MUST use this exact slice so bulk
+ * selection never silently selects off-page or filtered-out files.
+ */
+export function selectVisibleDupGroupsForDisplay<T extends DupDisplayGroupLike>(
+  groups: ReadonlyArray<T>,
+  opts: {
+    filterQuery?: string;
+    sortBy?: 'savings' | 'copies' | 'name' | string;
+    visibleLimit?: number;
+    pageSize?: number;
+  } = {}
+): {
+  filteredGroups: T[];
+  visibleGroups: T[];
+  visibleRedundantCount: number;
+  isSubset: boolean;
+} {
+  const all: readonly T[] = Array.isArray(groups) ? groups : [];
+  const query = String(opts.filterQuery || '').trim().toLowerCase();
+  const filteredGroups = query
+    ? all.filter((grp) => {
+        if (grp.sha256 && grp.sha256.toLowerCase().includes(query)) return true;
+        return grp.files.some(
+          (f) =>
+            String(f.name || '').toLowerCase().includes(query) ||
+            String(f.relativePath || '').toLowerCase().includes(query)
+        );
+      })
+    : [...all];
+
+  const getReclaim = (grp: T) =>
+    grp.files.reduce((sum, f) => (f.id === grp.keepFileId ? sum : sum + (f.sizeBytes || 0)), 0);
+
+  const sortBy = opts.sortBy || 'savings';
+  if (sortBy === 'copies') {
+    filteredGroups.sort((a, b) => b.files.length - a.files.length || getReclaim(b) - getReclaim(a));
+  } else if (sortBy === 'name') {
+    filteredGroups.sort((a, b) => String(a.files[0]?.name || '').localeCompare(String(b.files[0]?.name || '')));
+  } else {
+    filteredGroups.sort((a, b) => getReclaim(b) - getReclaim(a) || b.files.length - a.files.length);
+  }
+
+  const pageSize = Math.max(1, opts.pageSize || 30);
+  const limit = Math.max(pageSize, opts.visibleLimit || pageSize);
+  const visibleGroups = filteredGroups.slice(0, limit);
+  const visibleRedundantCount = visibleGroups.reduce(
+    (sum, grp) => sum + Math.max(0, (grp.files?.length || 0) - 1),
+    0
+  );
+
+  return {
+    filteredGroups,
+    visibleGroups,
+    visibleRedundantCount,
+    isSubset: visibleGroups.length < all.length,
+  };
+}
+
+/**
+ * Collects redundant file IDs strictly from the currently visible duplicate groups (excluding each
+ * group's kept file). Guarantees paginated or filtered-out groups are never touched.
+ */
+export function collectVisibleRedundantFileIds<T extends DupDisplayGroupLike>(
+  visibleGroups: ReadonlyArray<T>
+): { toSelect: string[]; toKeep: string[] } {
+  const toSelect: string[] = [];
+  const toKeep: string[] = [];
+  for (const grp of visibleGroups || []) {
+    const keepId = grp.keepFileId || grp.files?.[0]?.id;
+    for (const f of grp.files || []) {
+      if (f.id === keepId) toKeep.push(f.id);
+      else toSelect.push(f.id);
+    }
+  }
+  return { toSelect, toKeep };
+}

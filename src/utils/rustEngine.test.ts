@@ -90,6 +90,7 @@ import {
   buildDismissedPairsForGroup,
   canReuseCachedSha256,
   canReuseCachedVisual,
+  collectVisibleRedundantFileIds,
   computeDupFolderScopeKey,
   computeIncrementalVisualPairMatches,
   filterVisualPairsByDismissed,
@@ -98,6 +99,7 @@ import {
   pruneDeletedPathsFromFolderSnapshot,
   pruneDismissedPairsForDeletedPaths,
   rebuildResolutionGroupsFromVisualPairs,
+  selectVisibleDupGroupsForDisplay,
   type DupCachedFileEntry,
   type DupFolderCacheSnapshot,
   type DupScannedFileMeta,
@@ -1615,7 +1617,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.16.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.16.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2021,10 +2023,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.16.0'), '1.16.0');
-  assert.equal(normalizeSemverTriplet('v1.16.0'), '1.16.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.16.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.16.0');
+  assert.equal(normalizeSemverTriplet('1.16.1'), '1.16.1');
+  assert.equal(normalizeSemverTriplet('v1.16.1'), '1.16.1');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.16.1');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.16.1');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2680,6 +2682,9 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
   assert.ok(scannerJs.includes('async function restoreLastDupSnapshotForMainFolder('));
   assert.ok(scannerJs.includes('function openFileLightbox('));
+  assert.ok(scannerJs.includes('function getFilteredAndVisibleDupGroups('));
+  assert.ok(scannerJs.includes('Pilih Duplikat Terlihat'));
+  assert.ok(scannerJs.includes('Select Visible Lower-Res'));
   assert.ok(scannerJs.includes('revokeDupPreviewUrls()'));
 
   assert.ok(popupHtml.includes('id="openScannerBtn"'));
@@ -2751,4 +2756,46 @@ test('false-positive visual flagging dismisses groups, splits 1 file from 3+-fil
   assert.equal(pruned.removedPairKeys.length, 2);
   assert.equal(pruned.remaining.length, 1);
   assert.equal(pruned.remaining[0].pairKey, groupRecords[0].pairKey);
+});
+
+test('paginated & filtered bulk selection in Duplicate Scanner selects ONLY currently visible redundant copies', () => {
+  const groups = Array.from({ length: 45 }, (_, i) => ({
+    sha256: `hash_${i}`,
+    keepFileId: `keep_${i}`,
+    files: [
+      { id: `keep_${i}`, name: `photo_${String(i).padStart(2, '0')}.jpg`, relativePath: `acct_${i % 3}/photo_${i}.jpg`, sizeBytes: (i + 1) * 1000 },
+      { id: `dup_${i}`, name: `photo_${String(i).padStart(2, '0')} (1).jpg`, relativePath: `acct_${i % 3}/photo_${i} (1).jpg`, sizeBytes: (i + 1) * 1000 },
+    ],
+  }));
+
+  // Page 1 (30 of 45 groups visible, sorted by largest savings -> indices 44 down to 15)
+  const page1 = selectVisibleDupGroupsForDisplay(groups, { sortBy: 'savings', visibleLimit: 30, pageSize: 30 });
+  assert.equal(page1.filteredGroups.length, 45);
+  assert.equal(page1.visibleGroups.length, 30);
+  assert.equal(page1.visibleRedundantCount, 30);
+  assert.equal(page1.isSubset, true);
+
+  const sel1 = collectVisibleRedundantFileIds(page1.visibleGroups);
+  assert.equal(sel1.toSelect.length, 30);
+  assert.ok(sel1.toSelect.includes('dup_44'));
+  assert.ok(sel1.toSelect.includes('dup_15'));
+  // Off-page groups (0..14) MUST NOT be selected
+  assert.equal(sel1.toSelect.includes('dup_14'), false);
+  assert.equal(sel1.toSelect.includes('dup_0'), false);
+  // Kept files MUST NEVER be selected
+  assert.equal(sel1.toSelect.includes('keep_44'), false);
+
+  // Search filter + pagination: only matching visible groups are selected
+  const filtered = selectVisibleDupGroupsForDisplay(groups, { filterQuery: 'acct_0', sortBy: 'name', visibleLimit: 30, pageSize: 30 });
+  assert.equal(filtered.visibleGroups.length, 15);
+  assert.equal(filtered.isSubset, true);
+  const selFiltered = collectVisibleRedundantFileIds(filtered.visibleGroups);
+  assert.equal(selFiltered.toSelect.length, 15);
+  assert.ok(selFiltered.toSelect.every((id) => Number(id.replace('dup_', '')) % 3 === 0));
+
+  // After "Show all" (all 45 visible, no filter): isSubset becomes false
+  const allShown = selectVisibleDupGroupsForDisplay(groups, { sortBy: 'savings', visibleLimit: 100000, pageSize: 30 });
+  assert.equal(allShown.visibleGroups.length, 45);
+  assert.equal(allShown.isSubset, false);
+  assert.equal(collectVisibleRedundantFileIds(allShown.visibleGroups).toSelect.length, 45);
 });
