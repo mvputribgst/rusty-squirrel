@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.2] - 2026-12-18
+
+### Fixed
+- **WhatsApp Web Status Video Service-Worker Streaming & Auto-Wait (`wa_hook.js`, `wa_content.js`)**:
+  - Routed same-origin `https://web.whatsapp.com/...` Status video stream URLs through the `MAIN`-world hook (`wa_hook.js`) so fetches pass through WhatsApp Web's Service Worker instead of failing with `HTTP 404` when bypassed by an isolated content script.
+  - Added automatic `Range: bytes=0-` retry and `206 Partial Content` `Content-Range` chunk reassembly (up to 60 MB, cached for direct-save fallback on large videos) so progressive Status streams save as complete MP4 files.
+  - Added a brief automatic readiness wait (`Menunggu media...` / `Waiting for media...`, up to 5.5s) and `http -> blob:` transition polling when clicking **Stash** on a Status video that is still buffering, plus safe pathname + `readyState` diagnostic logging.
+
 ## [1.17.1] - 2026-12-18
 
 ### Fixed

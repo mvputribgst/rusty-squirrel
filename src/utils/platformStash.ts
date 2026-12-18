@@ -230,6 +230,51 @@ export function evaluateWaStatusViewerSignals(signals: WaStatusViewerSignals | n
   return false;
 }
 
+export interface ParsedContentRange {
+  start: number;
+  end: number;
+  total: number | null;
+}
+
+/**
+ * Mirrors wa_hook.js::parseContentRangeHeader.
+ * Parses HTTP Content-Range headers (e.g. "bytes 0-524287/3145728") returned by
+ * WhatsApp Web's Service Worker streaming endpoints so 206 chunks can be reassembled.
+ */
+export function parseContentRangeHeader(rawHeader: string | null | undefined): ParsedContentRange | null {
+  const m = String(rawHeader || '')
+    .trim()
+    .match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  const total = m[3] === '*' ? null : Number(m[3]);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  if (total !== null && (!Number.isFinite(total) || total <= end)) return null;
+  return { start, end, total };
+}
+
+/**
+ * Mirrors wa_content.js::shouldPreferMainWorldFetchForWaUrl.
+ * In Chrome MV3, ISOLATED-world content script fetch() bypasses the page's Service Worker,
+ * causing HTTP 404 on WhatsApp Web's virtual SW media URLs (e.g. https://web.whatsapp.com/stream/...).
+ * Routing same-origin http(s) URLs through MAIN-world wa_hook.js lets them hit the SW cleanly.
+ */
+export function shouldPreferMainWorldFetchForWaUrl(
+  rawUrl: string | null | undefined,
+  pageOrigin = 'https://web.whatsapp.com'
+): boolean {
+  const str = String(rawUrl || '').trim();
+  if (!str || !/^https?:\/\//i.test(str)) return false;
+  try {
+    const parsed = new URL(str);
+    const origin = new URL(pageOrigin).origin;
+    return parsed.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Mirrors wa_content.js::pickActiveWaStatusMediaCandidate.
  * Picks the primary visible media element inside the WhatsApp Web Status Viewer

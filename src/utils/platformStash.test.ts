@@ -14,12 +14,14 @@ import {
   extractFacebookAssetFingerprint,
   extractFacebookMediaRecordsFromPayload,
   mimeTypeToExtension,
+  parseContentRangeHeader,
   parseFacebookMediaUrl,
   pickActiveFacebookStorySlide,
   pickActiveWaStatusMediaCandidate,
   pickBestFacebookMediaRecord,
   resolveFacebookProgressBarIndex,
   sanitizePlatformContactName,
+  shouldPreferMainWorldFetchForWaUrl,
 } from './platformStash';
 
 test('mimeTypeToExtension maps photo/video MIME types cleanly with safe fallbacks', () => {
@@ -962,6 +964,85 @@ test('pickActiveWaStatusMediaCandidate rejects full-bleed blurred backdrop image
   assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
   assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
 });
+
+test('parseContentRangeHeader parses valid 206 byte ranges and rejects malformed headers', () => {
+  assert.deepEqual(parseContentRangeHeader('bytes 0-524287/3145728'), {
+    start: 0,
+    end: 524287,
+    total: 3145728,
+  });
+  assert.deepEqual(parseContentRangeHeader('BYTES 524288-1048575/*'), {
+    start: 524288,
+    end: 1048575,
+    total: null,
+  });
+  assert.equal(parseContentRangeHeader(''), null);
+  assert.equal(parseContentRangeHeader('bytes */3145728'), null);
+  assert.equal(parseContentRangeHeader('bytes 100-50/1000'), null);
+  assert.equal(parseContentRangeHeader('bytes 0-1000/1000'), null);
+  assert.equal(parseContentRangeHeader('items 0-10/20'), null);
+});
+
+test('shouldPreferMainWorldFetchForWaUrl routes same-origin WhatsApp HTTP(S) stream URLs through MAIN-world Service Worker only', () => {
+  assert.equal(
+    shouldPreferMainWorldFetchForWaUrl(
+      'https://web.whatsapp.com/stream/video?token=abc',
+      'https://web.whatsapp.com'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferMainWorldFetchForWaUrl(
+      'https://web.whatsapp.com/pp?e=1',
+      'https://web.whatsapp.com'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPreferMainWorldFetchForWaUrl(
+      'blob:https://web.whatsapp.com/9f8e7d6c-1234',
+      'https://web.whatsapp.com'
+    ),
+    false
+  );
+  assert.equal(
+    shouldPreferMainWorldFetchForWaUrl(
+      'data:image/jpeg;base64,/9j/4AAQ',
+      'https://web.whatsapp.com'
+    ),
+    false
+  );
+  assert.equal(
+    shouldPreferMainWorldFetchForWaUrl(
+      'https://mmg.whatsapp.net/v/t62.7161-24/video.enc',
+      'https://web.whatsapp.com'
+    ),
+    false
+  );
+  assert.equal(shouldPreferMainWorldFetchForWaUrl('', 'https://web.whatsapp.com'), false);
+});
+
+test('generated wa_hook.js and wa_content.js wire MAIN-world Service Worker fetch, 206 reassembly, and auto-wait for buffering Status videos', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const waHook = files.find((f) => f.path === 'wa_hook.js')!.content;
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+
+  assert.ok(waHook.includes('RUSTY_WA_FETCH_URL_REQ'));
+  assert.ok(waHook.includes('RUSTY_WA_FETCH_URL_RES'));
+  assert.ok(waHook.includes('fetchViaPageServiceWorker'));
+  assert.ok(waHook.includes('parseContentRangeHeader'));
+  assert.ok(waHook.includes('respondBlobAsDataUrl'));
+
+  assert.ok(waContent.includes('shouldPreferMainWorldFetchForWaUrl'));
+  assert.ok(waContent.includes('requestUrlFetchFromMainHook'));
+  assert.ok(waContent.includes('waitForReadyStatusMedia'));
+  assert.ok(waContent.includes('wa_src_upgraded'));
+  assert.ok(waContent.includes("waitingMedia: 'Menunggu media...'"));
+
+  assert.doesNotThrow(() => new vm.Script(waHook, { filename: 'wa_hook.js' }));
+  assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
+});
+
 
 
 

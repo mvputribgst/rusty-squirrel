@@ -58,10 +58,177 @@ export function generateExtraPlatformScripts(params: {
     return url;
   };
 
+  function parseContentRangeHeader(rawHeader) {
+    const m = String(rawHeader || '').trim().match(/^bytes\\s+(\\d+)-(\\d+)\\/(\\d+|\\*)$/i);
+    if (!m) return null;
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    const total = m[3] === '*' ? null : Number(m[3]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+    if (total !== null && (!Number.isFinite(total) || total <= end)) return null;
+    return { start, end, total };
+  }
+
+  async function fetchViaPageServiceWorker(targetUrl, timeoutMs = 25000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const doFetch = (headers) =>
+      fetch(targetUrl, {
+        credentials: 'include',
+        ...(headers ? { headers } : {}),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    try {
+      let res = await doFetch(null);
+      // WhatsApp Web's SW video streaming route may require a Range header like <video> sends
+      if (!res.ok) {
+        res = await doFetch({ Range: 'bytes=0-' });
+      }
+      if (!res.ok) {
+        return { ok: false, error: \`HTTP \${res.status}\`, status: res.status };
+      }
+
+      const contentType = String(res.headers.get('content-type') || '').split(';')[0].trim();
+      const rangeInfo = res.status === 206 ? parseContentRangeHeader(res.headers.get('content-range')) : null;
+      if (rangeInfo && rangeInfo.total && rangeInfo.end + 1 < rangeInfo.total) {
+        if (rangeInfo.total > MAX_CACHE_BYTES) {
+          return { ok: false, error: 'wa_oversized_ipc', mimeType: contentType, size: rangeInfo.total };
+        }
+        const firstBuf = new Uint8Array(await res.arrayBuffer());
+        const chunks = [firstBuf];
+        let nextStart = rangeInfo.start + firstBuf.byteLength;
+        const chunkStep = Math.max(firstBuf.byteLength, 1024 * 1024);
+        let guard = 0;
+        while (nextStart < rangeInfo.total && guard < 128) {
+          guard++;
+          const nextEnd = Math.min(nextStart + chunkStep - 1, rangeInfo.total - 1);
+          const partRes = await doFetch({ Range: \`bytes=\${nextStart}-\${nextEnd}\` });
+          if (!partRes.ok) {
+            return { ok: false, error: \`HTTP \${partRes.status}\`, status: partRes.status };
+          }
+          const partBuf = new Uint8Array(await partRes.arrayBuffer());
+          if (partBuf.byteLength === 0) break;
+          chunks.push(partBuf);
+          nextStart += partBuf.byteLength;
+        }
+        const fullBlob = new Blob(chunks, { type: contentType || 'video/mp4' });
+        return { ok: true, blob: fullBlob };
+      }
+
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) {
+        return { ok: false, error: 'empty_blob' };
+      }
+      return { ok: true, blob };
+    } catch (err) {
+      return { ok: false, error: err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch_failed' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function respondBlobAsDataUrl(resType, reqId, blob) {
+    if (blob.size > MAX_IPC_BYTES) {
+      window.postMessage(
+        {
+          type: resType,
+          reqId,
+          ok: false,
+          error: 'wa_oversized_ipc',
+          mimeType: blob.type || '',
+          size: blob.size || 0,
+        },
+        '*'
+      );
+      return;
+    }
+
+    try {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const ok = typeof reader.result === 'string' && reader.result.length > 0;
+        window.postMessage(
+          {
+            type: resType,
+            reqId,
+            ok,
+            dataUrl: ok ? reader.result : '',
+            mimeType: blob.type || '',
+            size: blob.size || 0,
+            error: ok ? '' : 'read_empty',
+          },
+          '*'
+        );
+      };
+      reader.onerror = () => {
+        window.postMessage(
+          { type: resType, reqId, ok: false, error: 'read_failed' },
+          '*'
+        );
+      };
+      reader.onabort = () => {
+        window.postMessage(
+          { type: resType, reqId, ok: false, error: 'read_aborted' },
+          '*'
+        );
+      };
+      reader.readAsDataURL(blob);
+    } catch (err) {
+      window.postMessage(
+        {
+          type: resType,
+          reqId,
+          ok: false,
+          error: err?.message || 'exception',
+        },
+        '*'
+      );
+    }
+  }
+
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const data = event.data;
     if (!data || !data.reqId) return;
+
+    if (data.type === 'RUSTY_WA_FETCH_URL_REQ') {
+      const targetUrl = String(data.url || '');
+      if (!targetUrl) {
+        window.postMessage(
+          { type: 'RUSTY_WA_FETCH_URL_RES', reqId: data.reqId, ok: false, error: 'empty_url' },
+          '*'
+        );
+        return;
+      }
+      fetchViaPageServiceWorker(targetUrl, Number(data.timeoutMs) || 25000).then((res) => {
+        if (!res.ok || !res.blob) {
+          window.postMessage(
+            {
+              type: 'RUSTY_WA_FETCH_URL_RES',
+              reqId: data.reqId,
+              ok: false,
+              error: res.error || 'fetch_failed',
+              status: res.status || 0,
+              mimeType: res.mimeType || '',
+              size: res.size || 0,
+            },
+            '*'
+          );
+          return;
+        }
+        // Cache assembled stream blob so oversized (>35MB) direct-save can reuse it
+        if (res.blob.size > 0 && res.blob.size <= MAX_CACHE_BYTES) {
+          blobCache.set(targetUrl, res.blob);
+          while (blobCache.size > MAX_CACHE) {
+            const oldestKey = blobCache.keys().next().value;
+            if (!oldestKey) break;
+            blobCache.delete(oldestKey);
+          }
+        }
+        respondBlobAsDataUrl('RUSTY_WA_FETCH_URL_RES', data.reqId, res.blob);
+      });
+      return;
+    }
 
     if (data.type === 'RUSTY_WA_DIRECT_SAVE_BLOB_REQ') {
       const blob = blobCache.get(String(data.url || ''));
@@ -123,62 +290,7 @@ export function generateExtraPlatformScripts(params: {
       return;
     }
 
-    if (blob.size > MAX_IPC_BYTES) {
-      window.postMessage(
-        {
-          type: 'RUSTY_WA_READ_BLOB_RES',
-          reqId: data.reqId,
-          ok: false,
-          error: 'wa_oversized_ipc',
-          mimeType: blob.type || '',
-          size: blob.size || 0,
-        },
-        '*'
-      );
-      return;
-    }
-
-    try {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const ok = typeof reader.result === 'string' && reader.result.length > 0;
-        window.postMessage(
-          {
-            type: 'RUSTY_WA_READ_BLOB_RES',
-            reqId: data.reqId,
-            ok,
-            dataUrl: ok ? reader.result : '',
-            mimeType: blob.type || '',
-            size: blob.size || 0,
-            error: ok ? '' : 'read_empty',
-          },
-          '*'
-        );
-      };
-      reader.onerror = () => {
-        window.postMessage(
-          { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'read_failed' },
-          '*'
-        );
-      };
-      reader.onabort = () => {
-        window.postMessage(
-          { type: 'RUSTY_WA_READ_BLOB_RES', reqId: data.reqId, ok: false, error: 'read_aborted' },
-          '*'
-        );
-      };
-      reader.readAsDataURL(blob);
-    } catch (err) {
-      window.postMessage(
-        {
-          type: 'RUSTY_WA_READ_BLOB_RES',
-          reqId: data.reqId,
-          ok: false,
-          error: err?.message || 'exception',
-        },
-        '*'
-      );
-    }
+    respondBlobAsDataUrl('RUSTY_WA_READ_BLOB_RES', data.reqId, blob);
   });
 })();
 `;
@@ -212,6 +324,7 @@ export function generateExtraPlatformScripts(params: {
       dockTitle: 'Rusty · WA Status',
       stashBtn: 'Stash',
       stashing: 'Memungut...',
+      waitingMedia: 'Menunggu media...',
       stashed: '✓ Stashed',
       failed: 'Gagal',
       stashTitle: 'Stash — memungut foto/video Status yang sedang tampil',
@@ -245,6 +358,7 @@ export function generateExtraPlatformScripts(params: {
       dockTitle: 'Rusty · WA Status',
       stashBtn: 'Stash',
       stashing: 'Stashing...',
+      waitingMedia: 'Waiting for media...',
       stashed: '✓ Stashed',
       failed: 'Failed',
       stashTitle: 'Stash — save the active Status photo or video',
@@ -845,6 +959,75 @@ export function generateExtraPlatformScripts(params: {
     return null;
   }
 
+  function shouldPreferMainWorldFetchForWaUrl(rawUrl) {
+    const str = String(rawUrl || '').trim();
+    if (!str || !/^https?:\\/\\//i.test(str)) return false;
+    try {
+      return new URL(str).origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function requestUrlFetchFromMainHook(targetUrl, timeoutMs = 25000) {
+    return new Promise((resolve) => {
+      const reqId = \`wa_fetch_\${Date.now()}_\${Math.random().toString(36).slice(2, 8)}\`;
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMsg);
+        resolve({ ok: false, error: 'timeout' });
+      }, timeoutMs + 2000);
+      const onMsg = (event) => {
+        if (event.source !== window) return;
+        const d = event.data;
+        if (!d || d.type !== 'RUSTY_WA_FETCH_URL_RES' || d.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMsg);
+        resolve(d);
+      };
+      window.addEventListener('message', onMsg);
+      window.postMessage({ type: 'RUSTY_WA_FETCH_URL_REQ', reqId, url: targetUrl, timeoutMs }, '*');
+    });
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function waitForReadyStatusMedia(initialOverlay, initialFound, maxWaitMs = 5500) {
+    let overlay = initialOverlay;
+    let found = initialFound;
+    const isMediaReady = (cand) => {
+      if (!cand) return false;
+      const { el, meta } = cand;
+      if (meta.tag === 'canvas') return true;
+      const src = String(meta.src || '');
+      if (src.startsWith('data:')) return true;
+      if (meta.tag === 'img') {
+        return Boolean(src) && (src.startsWith('blob:') || (el.complete && el.naturalWidth > 0));
+      }
+      if (meta.tag === 'video') {
+        if (src.startsWith('blob:') && el.readyState >= 1) return true;
+        if (src && el.readyState >= 2) return true;
+        return false;
+      }
+      return Boolean(src);
+    };
+
+    if (isMediaReady(found)) return { overlay, found, waitedMs: 0 };
+
+    const started = Date.now();
+    while (Date.now() - started < maxWaitMs) {
+      await sleepMs(250);
+      overlay = findActiveStatusOverlay() || overlay;
+      const latest = findActiveStatusMedia(overlay);
+      if (latest) found = latest;
+      if (isMediaReady(found)) {
+        return { overlay, found, waitedMs: Date.now() - started };
+      }
+    }
+    return { overlay, found, waitedMs: Date.now() - started };
+  }
+
   function requestBlobFromMainHook(blobUrl) {
     return new Promise((resolve) => {
       const reqId = \`wa_\${Date.now()}_\${Math.random().toString(36).slice(2, 8)}\`;
@@ -929,8 +1112,8 @@ export function generateExtraPlatformScripts(params: {
     }
   }
 
-  async function extractStatusMediaPayload(found) {
-    const { el, meta } = found;
+  async function extractStatusMediaPayload(found, overlay = null) {
+    let { el, meta } = found;
     if (meta.tag === 'canvas') {
       try {
         const dataUrl = el.toDataURL('image/png');
@@ -951,7 +1134,7 @@ export function generateExtraPlatformScripts(params: {
     }
 
     const fallbackFormat = meta.tag === 'video' ? 'video' : 'photo';
-    const src = meta.src;
+    let src = meta.src;
 
     if (meta.tag === 'video' && el.readyState < 1 && !src) {
       throw new Error('wa_video_buffering');
@@ -970,34 +1153,80 @@ export function generateExtraPlatformScripts(params: {
     }
 
     let lastFetchErr = '';
-    // 1. Direct fetch on blob: or https: inside the web.whatsapp.com tab (with timeout)
-    try {
-      const res = await fetchWithTimeout(src, FETCH_TIMEOUT_MS);
-      if (res.ok) {
-        const blob = await res.blob();
-        if (blob && blob.size > 0) {
-          const ext = mimeTypeToExtension(blob.type, fallbackFormat);
-          const width = el.naturalWidth || el.videoWidth || Math.round(meta.width);
-          const height = el.naturalHeight || el.videoHeight || Math.round(meta.height);
-          // Avoid Chrome's 64MB IPC limit & base64 RAM spike for huge Status videos
-          if (blob.size > MAX_IPC_BYTES) {
-            return {
-              blob,
-              oversized: true,
-              format: fallbackFormat,
-              ext,
-              width,
-              height,
-            };
-          }
-          const dataUrl = await blobToDataUrl(blob);
-          return { dataUrl, blob, format: fallbackFormat, ext, width, height };
-        }
-      } else {
-        lastFetchErr = \`HTTP \${res.status}\`;
+
+    // 0. Same-origin https://web.whatsapp.com/... streaming URLs MUST be fetched from MAIN world
+    // so Chrome routes the request through WhatsApp Web's Service Worker (ISOLATED fetch bypasses SW -> HTTP 404).
+    if (shouldPreferMainWorldFetchForWaUrl(src)) {
+      const mainRes = await requestUrlFetchFromMainHook(src, 25000);
+      if (mainRes?.ok && mainRes?.dataUrl) {
+        return {
+          dataUrl: mainRes.dataUrl,
+          format: fallbackFormat,
+          ext: mimeTypeToExtension(mainRes.mimeType, fallbackFormat),
+          width: el.naturalWidth || el.videoWidth || Math.round(meta.width),
+          height: el.naturalHeight || el.videoHeight || Math.round(meta.height),
+        };
       }
-    } catch (err) {
-      lastFetchErr = err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch_failed';
+      if (mainRes?.error === 'wa_oversized_ipc') {
+        return {
+          oversizedInMainHook: true,
+          blobUrl: src,
+          format: fallbackFormat,
+          ext: mimeTypeToExtension(mainRes.mimeType, fallbackFormat),
+          width: el.naturalWidth || el.videoWidth || Math.round(meta.width),
+          height: el.naturalHeight || el.videoHeight || Math.round(meta.height),
+        };
+      }
+      lastFetchErr = mainRes?.error || 'main_fetch_failed';
+
+      // If SW route wasn't ready yet or video is transitioning from http -> blob:, poll briefly for blob: upgrade
+      const upgradeStart = Date.now();
+      while (Date.now() - upgradeStart < 3000) {
+        await sleepMs(250);
+        const latest = findActiveStatusMedia(overlay || findActiveStatusOverlay());
+        const latestSrc = latest?.meta?.src || el?.currentSrc || el?.src || '';
+        if (latestSrc && latestSrc.startsWith('blob:')) {
+          if (latest) {
+            el = latest.el;
+            meta = latest.meta;
+          }
+          src = latestSrc;
+          addWaLog('INFO', 'wa_src_upgraded', 'http->blob ready');
+          break;
+        }
+      }
+    }
+
+    // 1. Direct fetch on blob: or non-SW https: inside the web.whatsapp.com tab (with timeout)
+    if (src && (!shouldPreferMainWorldFetchForWaUrl(src) || !lastFetchErr)) {
+      try {
+        const res = await fetchWithTimeout(src, FETCH_TIMEOUT_MS);
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 0) {
+            const ext = mimeTypeToExtension(blob.type, fallbackFormat);
+            const width = el.naturalWidth || el.videoWidth || Math.round(meta.width);
+            const height = el.naturalHeight || el.videoHeight || Math.round(meta.height);
+            // Avoid Chrome's 64MB IPC limit & base64 RAM spike for huge Status videos
+            if (blob.size > MAX_IPC_BYTES) {
+              return {
+                blob,
+                oversized: true,
+                format: fallbackFormat,
+                ext,
+                width,
+                height,
+              };
+            }
+            const dataUrl = await blobToDataUrl(blob);
+            return { dataUrl, blob, format: fallbackFormat, ext, width, height };
+          }
+        } else {
+          lastFetchErr = \`HTTP \${res.status}\`;
+        }
+      } catch (err) {
+        lastFetchErr = err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch_failed';
+      }
     }
 
     // 2. MAIN-world URL.createObjectURL cache (survives immediate URL.revokeObjectURL)
@@ -1357,26 +1586,40 @@ export function generateExtraPlatformScripts(params: {
 
     stashBtn.addEventListener('click', async () => {
       if (stashBusy) return;
-      const overlay = findActiveStatusOverlay();
-      const found = findActiveStatusMedia(overlay);
-      if (!found) {
-        addWaLog('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
-        setStatus(t('noMedia'), true);
-        return;
-      }
+      let overlay = findActiveStatusOverlay();
+      let found = findActiveStatusMedia(overlay);
 
       stashBusy = true;
       const labelSpan = stashBtn.querySelector('span');
-      if (labelSpan) labelSpan.textContent = t('stashing');
+      if (labelSpan) labelSpan.textContent = found ? t('stashing') : t('waitingMedia');
       stashBtn.style.opacity = '0.75';
 
       try {
+        // Auto-wait briefly if the Status photo/video is still buffering or attaching its stream/blob
+        if (!found || (found.meta?.tag === 'video' && (!found.meta?.src?.startsWith('blob:') || (found.el?.readyState || 0) < 2))) {
+          if (labelSpan) labelSpan.textContent = t('waitingMedia');
+          const waited = await waitForReadyStatusMedia(overlay, found, 5500);
+          overlay = waited.overlay;
+          found = waited.found;
+        }
+        if (!found) {
+          addWaLog('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
+          setStatus(t('noMedia'), true);
+          return;
+        }
+        if (labelSpan) labelSpan.textContent = t('stashing');
+
         const contactName = detectStatusContactName(overlay);
         const rawSrc = found.meta?.src || found.el?.currentSrc || found.el?.src || '';
-        const srcKind = rawSrc.startsWith('blob:') ? 'blob' : rawSrc.startsWith('data:') ? 'data' : rawSrc ? 'http' : 'none';
-        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.meta?.tag || 'media'} src=\${srcKind} mode=\${activeConfig.downloadMode || 'browser'}\`);
+        let srcKind = rawSrc.startsWith('blob:') ? 'blob' : rawSrc.startsWith('data:') ? 'data' : rawSrc ? 'http' : 'none';
+        if (srcKind === 'http') {
+          try {
+            srcKind = \`http(\${new URL(rawSrc).pathname.slice(0, 40)})\`;
+          } catch {}
+        }
+        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.meta?.tag || 'media'} src=\${srcKind} ready=\${found.el?.readyState ?? '-'} mode=\${activeConfig.downloadMode || 'browser'}\`);
 
-        const payload = await extractStatusMediaPayload(found);
+        const payload = await extractStatusMediaPayload(found, overlay);
         addWaLog(
           'INFO',
           'wa_extracted',
