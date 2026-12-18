@@ -442,3 +442,249 @@ export function pruneDeletedPathsFromFolderSnapshot(
     resolutionGroups: pruneGroupFiles(snapshot.resolutionGroups || []),
   };
 }
+
+export interface DupDismissedVisualPair {
+  pairKey: string;
+  folderKey: string;
+  canonPair: string;
+  pathA: string;
+  pathB: string;
+  nameA: string;
+  nameB: string;
+  createdAt: number;
+}
+
+/**
+ * Builds canonical false-positive exclusion records for every unordered pair in a visual group.
+ */
+export function buildDismissedPairsForGroup(
+  folderKey: string,
+  files: ReadonlyArray<Pick<DupScannedFileMeta, 'relativePath' | 'name'>>,
+  createdAt: number = Date.now()
+): DupDismissedVisualPair[] {
+  if (!folderKey || !Array.isArray(files) || files.length < 2) return [];
+  const seen = new Set<string>();
+  const out: DupDismissedVisualPair[] = [];
+  for (let i = 0; i < files.length; i++) {
+    for (let j = i + 1; j < files.length; j++) {
+      const a = files[i];
+      const b = files[j];
+      if (!a?.relativePath || !b?.relativePath || a.relativePath === b.relativePath) continue;
+      const first = a.relativePath <= b.relativePath ? a : b;
+      const second = a.relativePath <= b.relativePath ? b : a;
+      const canonPair = buildCanonicalPathPairKey(first.relativePath, second.relativePath);
+      if (seen.has(canonPair)) continue;
+      seen.add(canonPair);
+      out.push({
+        pairKey: `${folderKey}::${canonPair}`,
+        folderKey,
+        canonPair,
+        pathA: first.relativePath,
+        pathB: second.relativePath,
+        nameA: first.name || first.relativePath.split('/').pop() || first.relativePath,
+        nameB: second.name || second.relativePath.split('/').pop() || second.relativePath,
+        createdAt,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Builds canonical false-positive exclusion records isolating a single file from every other
+ * member of a 3+-file visual group so remaining true duplicates stay grouped together.
+ */
+export function buildDismissedPairsForFileInGroup(
+  folderKey: string,
+  targetFile: Pick<DupScannedFileMeta, 'relativePath' | 'name'>,
+  groupFiles: ReadonlyArray<Pick<DupScannedFileMeta, 'relativePath' | 'name'>>,
+  createdAt: number = Date.now()
+): DupDismissedVisualPair[] {
+  if (!folderKey || !targetFile?.relativePath || !Array.isArray(groupFiles) || groupFiles.length < 2) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: DupDismissedVisualPair[] = [];
+  for (const other of groupFiles) {
+    if (!other?.relativePath || other.relativePath === targetFile.relativePath) continue;
+    const first = targetFile.relativePath <= other.relativePath ? targetFile : other;
+    const second = targetFile.relativePath <= other.relativePath ? other : targetFile;
+    const canonPair = buildCanonicalPathPairKey(first.relativePath, second.relativePath);
+    if (seen.has(canonPair)) continue;
+    seen.add(canonPair);
+    out.push({
+      pairKey: `${folderKey}::${canonPair}`,
+      folderKey,
+      canonPair,
+      pathA: first.relativePath,
+      pathB: second.relativePath,
+      nameA: first.name || first.relativePath.split('/').pop() || first.relativePath,
+      nameB: second.name || second.relativePath.split('/').pop() || second.relativePath,
+      createdAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Filters raw algorithmic visual matches by removing any pair the user flagged as a false positive.
+ */
+export function filterVisualPairsByDismissed(
+  visualPairs: ReadonlyArray<DupCachedVisualPair>,
+  dismissedCanonPairKeys: ReadonlySet<string>
+): DupCachedVisualPair[] {
+  if (!Array.isArray(visualPairs) || visualPairs.length === 0) return [];
+  if (!dismissedCanonPairKeys || dismissedCanonPairKeys.size === 0) return [...visualPairs];
+  return visualPairs.filter((pair) => {
+    if (!pair?.pathA || !pair?.pathB || pair.pathA === pair.pathB) return false;
+    return !dismissedCanonPairKeys.has(buildCanonicalPathPairKey(pair.pathA, pair.pathB));
+  });
+}
+
+/**
+ * Rebuilds different-resolution visual duplicate groups from raw visual pair matches after
+ * applying user-flagged false-positive exclusions. Used on scans, snapshot restores, flag clicks,
+ * and Undo/Restore actions so UI state stays 100% consistent without re-scanning.
+ */
+export function rebuildResolutionGroupsFromVisualPairs<
+  T extends Pick<
+    DupScannedFileMeta,
+    'id' | 'name' | 'relativePath' | 'sizeBytes' | 'lastModified' | 'kind' | 'width' | 'height' | 'durationSec' | 'sha256'
+  >
+>(
+  filesByPath: ReadonlyMap<string, T>,
+  rawVisualPairs: ReadonlyArray<DupCachedVisualPair>,
+  dismissedCanonPairKeys: ReadonlySet<string>
+): Array<{
+  keepFileId: string;
+  hasDifferentResolutions: boolean;
+  highestRes: string;
+  matchSimilarityPct: number;
+  maxHammingDist: number;
+  files: T[];
+}> {
+  const activePairs = filterVisualPairsByDismissed(rawVisualPairs, dismissedCanonPairKeys);
+  if (activePairs.length === 0) return [];
+
+  const parent = new Map<string, string>();
+  const ensure = (pathStr: string) => {
+    if (!parent.has(pathStr)) parent.set(pathStr, pathStr);
+  };
+  const findRoot = (pathStr: string): string => {
+    let curr = pathStr;
+    while (parent.get(curr) !== curr) {
+      curr = parent.get(curr)!;
+    }
+    let walk = pathStr;
+    while (parent.get(walk) !== curr) {
+      const next = parent.get(walk)!;
+      parent.set(walk, curr);
+      walk = next;
+    }
+    return curr;
+  };
+
+  const pairStatsByCanon = new Map<string, DupVisualPairMatch>();
+  const participatingPaths = new Set<string>();
+  for (const pair of activePairs) {
+    const a = filesByPath.get(pair.pathA);
+    const b = filesByPath.get(pair.pathB);
+    if (!a || !b) continue;
+    if (a.sha256 && b.sha256 && a.sha256 === b.sha256 && a.sizeBytes === b.sizeBytes) continue;
+    ensure(pair.pathA);
+    ensure(pair.pathB);
+    participatingPaths.add(pair.pathA);
+    participatingPaths.add(pair.pathB);
+    const ra = findRoot(pair.pathA);
+    const rb = findRoot(pair.pathB);
+    if (ra !== rb) parent.set(rb, ra);
+    pairStatsByCanon.set(buildCanonicalPathPairKey(pair.pathA, pair.pathB), {
+      similarityPct: pair.similarityPct,
+      maxHammingDist: pair.maxHammingDist,
+    });
+  }
+
+  const clusters = new Map<string, T[]>();
+  for (const pathStr of participatingPaths) {
+    const file = filesByPath.get(pathStr);
+    if (!file) continue;
+    const root = findRoot(pathStr);
+    const list = clusters.get(root) || [];
+    list.push(file);
+    clusters.set(root, list);
+  }
+
+  const groups: Array<{
+    keepFileId: string;
+    hasDifferentResolutions: boolean;
+    highestRes: string;
+    matchSimilarityPct: number;
+    maxHammingDist: number;
+    files: T[];
+  }> = [];
+
+  for (const list of clusters.values()) {
+    if (list.length < 2) continue;
+    const ordered = [...list].sort(
+      (a, b) =>
+        (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0) ||
+        (b.sizeBytes || 0) - (a.sizeBytes || 0) ||
+        a.relativePath.localeCompare(b.relativePath)
+    );
+    let simSum = 0;
+    let cnt = 0;
+    let worstH = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      for (let j = i + 1; j < ordered.length; j++) {
+        const st = pairStatsByCanon.get(
+          buildCanonicalPathPairKey(ordered[i].relativePath, ordered[j].relativePath)
+        );
+        if (st) {
+          simSum += st.similarityPct;
+          cnt++;
+          worstH = Math.max(worstH, st.maxHammingDist);
+        }
+      }
+    }
+    const resSet = new Set(ordered.map((f) => `${f.width || 0}x${f.height || 0}`));
+    const top = ordered[0];
+    groups.push({
+      keepFileId: top.id,
+      hasDifferentResolutions: resSet.size > 1,
+      highestRes: top.width && top.height ? `${top.width}×${top.height}` : '—',
+      matchSimilarityPct: cnt > 0 ? Number((simSum / cnt).toFixed(1)) : 99.0,
+      maxHammingDist: worstH,
+      files: ordered,
+    });
+  }
+
+  return groups;
+}
+
+/**
+ * Prunes dismissed false-positive pairs that reference any deleted file path.
+ */
+export function pruneDismissedPairsForDeletedPaths(
+  dismissedPairs: ReadonlyArray<DupDismissedVisualPair>,
+  deletedPaths: Iterable<string>
+): { remaining: DupDismissedVisualPair[]; removedPairKeys: string[] } {
+  const deletedSet = new Set<string>();
+  for (const p of deletedPaths) {
+    const trimmed = String(p || '').trim();
+    if (trimmed) deletedSet.add(trimmed);
+  }
+  if (deletedSet.size === 0) {
+    return { remaining: [...dismissedPairs], removedPairKeys: [] };
+  }
+  const remaining: DupDismissedVisualPair[] = [];
+  const removedPairKeys: string[] = [];
+  for (const rec of dismissedPairs || []) {
+    if (deletedSet.has(rec.pathA) || deletedSet.has(rec.pathB)) {
+      removedPairKeys.push(rec.pairKey);
+    } else {
+      remaining.push(rec);
+    }
+  }
+  return { remaining, removedPairKeys };
+}
+

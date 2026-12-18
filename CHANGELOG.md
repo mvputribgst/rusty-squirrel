@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-17
+
+### Added
+- **False-Positive Flagging for Visual / Different-Resolution Duplicates (`scanner.html`, `scanner.js`)**:
+  - Added a **Not a duplicate** (`Bukan duplikat`) flag action on every visual-duplicate group header (and inside the full-size **Lightbox** preview alongside `←` / `→` keyboard & button flip controls) to dismiss similar-composition shots with subtle pose/expression differences — intentionally never shown on verified byte-for-byte **Exact** duplicates.
+  - Added a per-file **Different** (`Beda foto`) split button on 3+-file visual groups so one distinct pose can be isolated without dissolving the remaining true duplicates in that group.
+  - Persisted dismissed pairs locally per folder in IndexedDB (`rusty_squirrel_dup_cache_v1` v2, `false_positives` store) so flagged pairs stay hidden across repeat scans, **Full Rescan**, and **Clear Index**, while automatically pruning pairs if either file is deleted.
+  - Added an inline **Undo** (`Urungkan`) button after flagging and a reversible **Not Duplicates (N)** (`Ditandai Keliru (N)`) review tab with search filter, side-by-side Lightbox inspection, per-pair **Restore** (`Pulihkan`), and **Restore All** (`Pulihkan Semua`) that re-clusters results immediately without rescanning.
+
+### Fixed
+- **Settings Launcher IndexedDB Sync (`options.js`)**: Aligned `loadDupFolderSnapshotOnly()` with the `rusty_squirrel_dup_cache_v1` v2 schema (`files`, `folders`, `false_positives`) so the Settings Duplicate Scanner launcher card accurately displays cached media, duplicate group counts, and flagged false-positive counts.
+
 ## [1.15.0] - 2026-12-17
 
 ### Added

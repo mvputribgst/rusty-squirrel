@@ -12704,7 +12704,10 @@ const dupCacheBar = document.getElementById('dupCacheBar');
 const dupCacheInfoText = document.getElementById('dupCacheInfoText');
 
 const DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1';
-const DUP_CACHE_SNAPSHOTS_STORE = 'folder_snapshots';
+const DUP_CACHE_DB_VERSION = 2;
+const DUP_CACHE_FILES_STORE = 'files';
+const DUP_CACHE_FOLDERS_STORE = 'folders';
+const DUP_CACHE_DISMISSED_STORE = 'false_positives';
 const DUP_CACHE_SCHEMA_VERSION = 1;
 
 function resolveDupScannerFolderSyncState(input) {
@@ -12758,33 +12761,58 @@ function loadDupFolderSnapshotOnly(folderKey) {
       return;
     }
     try {
-      const req = indexedDB.open(DUP_CACHE_DB_NAME, 1);
+      const req = indexedDB.open(DUP_CACHE_DB_NAME, DUP_CACHE_DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains('file_fingerprints')) {
-          const store = db.createObjectStore('file_fingerprints', { keyPath: 'cacheKey' });
-          store.createIndex('folderKey', 'folderKey', { unique: false });
+        if (!db.objectStoreNames.contains(DUP_CACHE_FILES_STORE)) {
+          const store = db.createObjectStore(DUP_CACHE_FILES_STORE, { keyPath: 'cacheKey' });
+          store.createIndex('byFolder', 'folderKey', { unique: false });
         }
-        if (!db.objectStoreNames.contains(DUP_CACHE_SNAPSHOTS_STORE)) {
-          db.createObjectStore(DUP_CACHE_SNAPSHOTS_STORE, { keyPath: 'folderKey' });
+        if (!db.objectStoreNames.contains(DUP_CACHE_FOLDERS_STORE)) {
+          db.createObjectStore(DUP_CACHE_FOLDERS_STORE, { keyPath: 'folderKey' });
+        }
+        if (!db.objectStoreNames.contains(DUP_CACHE_DISMISSED_STORE)) {
+          const store = db.createObjectStore(DUP_CACHE_DISMISSED_STORE, { keyPath: 'pairKey' });
+          store.createIndex('byFolder', 'folderKey', { unique: false });
         }
       };
       req.onsuccess = () => {
         const db = req.result;
         try {
-          if (!db.objectStoreNames.contains(DUP_CACHE_SNAPSHOTS_STORE)) {
+          if (!db.objectStoreNames.contains(DUP_CACHE_FOLDERS_STORE)) {
             db.close();
             resolve(null);
             return;
           }
-          const tx = db.transaction(DUP_CACHE_SNAPSHOTS_STORE, 'readonly');
-          const getReq = tx.objectStore(DUP_CACHE_SNAPSHOTS_STORE).get(folderKey);
+          const storeNames = db.objectStoreNames.contains(DUP_CACHE_DISMISSED_STORE)
+            ? [DUP_CACHE_FOLDERS_STORE, DUP_CACHE_DISMISSED_STORE]
+            : [DUP_CACHE_FOLDERS_STORE];
+          const tx = db.transaction(storeNames, 'readonly');
+          let snapVal = null;
+          let dismissedCount = 0;
+          const getReq = tx.objectStore(DUP_CACHE_FOLDERS_STORE).get(folderKey);
           getReq.onsuccess = () => {
-            const val = getReq.result || null;
-            db.close();
-            resolve(val);
+            snapVal = getReq.result || null;
           };
-          getReq.onerror = () => {
+          if (storeNames.includes(DUP_CACHE_DISMISSED_STORE)) {
+            try {
+              const cntReq = tx.objectStore(DUP_CACHE_DISMISSED_STORE).index('byFolder').count(IDBKeyRange.only(folderKey));
+              cntReq.onsuccess = () => {
+                dismissedCount = Number(cntReq.result) || 0;
+              };
+            } catch {
+              // Ignore index count errors
+            }
+          }
+          tx.oncomplete = () => {
+            db.close();
+            resolve(snapVal ? { ...snapVal, dismissedCount } : null);
+          };
+          tx.onerror = () => {
+            db.close();
+            resolve(null);
+          };
+          tx.onabort = () => {
             db.close();
             resolve(null);
           };
@@ -12835,9 +12863,13 @@ async function refreshDupLauncherCard() {
   const exactCnt = Array.isArray(snap.exactGroups) ? snap.exactGroups.length : 0;
   const resCnt = Array.isArray(snap.resolutionGroups) ? snap.resolutionGroups.length : 0;
   const totalCnt = Number(snap.totalFilesScanned) || 0;
+  const dismissedCnt = Number(snap.dismissedCount) || 0;
+  const dismissedPart = dismissedCnt > 0
+    ? isEn ? \` · \${dismissedCnt} marked not duplicate\` : \` · \${dismissedCnt} ditandai keliru\`
+    : '';
   dupCacheInfoText.textContent = isEn
-    ? \`⚡ Local index ready (\${totalCnt} media · \${exactCnt} exact · \${resCnt} diff-res groups\${when ? ' · last scan ' + when : ''})\`
-    : \`⚡ Indeks lokal siap (\${totalCnt} media · \${exactCnt} grup identik · \${resCnt} beda resolusi\${when ? ' · terakhir ' + when : ''})\`;
+    ? \`⚡ Local index ready (\${totalCnt} media · \${exactCnt} exact · \${resCnt} diff-res groups\${dismissedPart}\${when ? ' · last scan ' + when : ''})\`
+    : \`⚡ Indeks lokal siap (\${totalCnt} media · \${exactCnt} grup identik · \${resCnt} beda resolusi\${dismissedPart}\${when ? ' · terakhir ' + when : ''})\`;
   dupCacheBar.classList.remove('hidden');
 }
 
@@ -12904,7 +12936,7 @@ Enable either site opt-in anytime in extension **Settings -> Optional Extra Plat
 - **Bilingual English & Indonesian UI**: Switch between English and Bahasa Indonesia anytime inside the extension **Settings** page — updates Popup, Settings, and all floating docks immediately.
 - **Sequential Stash Queue & Persistent ✓ Stashed Badges**: Clicking **Stash** on multiple posts adds them to a rate-limit-safe FIFO queue (with a live mini queue bar & cancel button), waits for verified completion, and marks each post permanently as **✓ Stashed** across scrolling and reloads.
 - **Public & Private Shortcode Decoding**: Automatically slices the first 11 characters of 38–39-char private shortcodes to decode \`media_id\` and call same-origin \`/api/v1/media/<media_id>/info/\` using your active session.
-- **Verified Local Duplicate Scanner (Dedicated Full-Tab Page)**: Open from the Popup (**Duplicates**) or Settings (**Open Duplicate Scanner**) to scan your \`RustySquirrel\` folder 100% locally in a dedicated full-tab workspace with persistent incremental IndexedDB caching, SHA-256 + direct byte-for-byte exact verification, visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates, space-savings sort, and full-size Lightbox inspection.
+- **Verified Local Duplicate Scanner (Dedicated Full-Tab Page)**: Open from the Popup (**Duplicates**) or Settings (**Open Duplicate Scanner**) to scan your \`RustySquirrel\` folder 100% locally in a dedicated full-tab workspace with persistent incremental IndexedDB caching, SHA-256 + direct byte-for-byte exact verification, visual dHash/aHash + 32×32 RGB pixel correlation (including 3-frame video check) for different-resolution duplicates, persistent false-positive flagging ("Not a duplicate" / per-file split / reversible "Not Duplicates" tab), space-savings sort, and full-size Lightbox comparison.
 - **100% Local & Private**: Zero external servers, zero telemetry, and Instagram-only default \`host_permissions\`.
 
 ## How to Install in Google Chrome / Brave
@@ -12947,7 +12979,7 @@ Aktifkan kapan saja di halaman **Pengaturan ekstensi -> Platform Tambahan Opsion
 - **Dukungan Dwibahasa (Bahasa Indonesia & English)**: Ubah bahasa kapan saja di halaman **Pengaturan** ekstensi — langsung memperbarui Popup, Pengaturan, dan seluruh dock mengambang.
 - **Antrean Stash Berurutan & Penanda ✓ Stashed Persisten**: Klik **Stash** di beberapa postingan berurutan untuk masuk antrean FIFO anti rate-limit lengkap dengan bilah antrean mini & penanda **✓ Stashed** yang tetap utuh lintas scroll dan reload.
 - **Shortcode Privat 38–39 Karakter**: Otomatis memotong 11 karakter awal untuk dekode Base64 -> \`media_id\` lalu memanggil endpoint same-origin \`/api/v1/media/<media_id>/info/\` menggunakan sesi login aktif Anda.
-- **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Tab Khusus)**: Buka dari Popup (**Duplikat**) atau Pengaturan (**Buka Pemindai Duplikat**) untuk memindai folder \`RustySquirrel\` secara 100% lokal di ruang kerja tab penuh dengan indeks cache IndexedDB inkremental, SHA-256 + byte-per-byte untuk duplikat identik, visual dHash/aHash + piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi, urutkan hemat ruang, dan pratinjau Lightbox layar penuh.
+- **Pemindai & Penghapus Duplikat Terverifikasi (Halaman Tab Khusus)**: Buka dari Popup (**Duplikat**) atau Pengaturan (**Buka Pemindai Duplikat**) untuk memindai folder \`RustySquirrel\` secara 100% lokal di ruang kerja tab penuh dengan indeks cache IndexedDB inkremental, SHA-256 + byte-per-byte untuk duplikat identik, visual dHash/aHash + piksel RGB 32×32 (termasuk 3 frame video) untuk duplikat beda resolusi, penandaan deteksi keliru ("Bukan duplikat" / pisah 1 foto / tab "Ditandai Keliru" yang bisa dipulihkan), urutkan hemat ruang, dan perbandingan Lightbox layar penuh.
 - **100% Lokal & Privat**: Nol server luar, nol pelacakan, tanpa kredensial keluar dari browser.
 
 ## Cara Memasang di Google Chrome / Brave

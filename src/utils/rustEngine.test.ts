@@ -85,16 +85,23 @@ import { generateExtensionPngIcon } from './pngGenerator';
 import {
   DUP_CACHE_SCHEMA_VERSION,
   DUP_RGB32_BYTE_LENGTH,
+  buildCanonicalPathPairKey,
+  buildDismissedPairsForFileInGroup,
+  buildDismissedPairsForGroup,
   canReuseCachedSha256,
   canReuseCachedVisual,
   computeDupFolderScopeKey,
   computeIncrementalVisualPairMatches,
+  filterVisualPairsByDismissed,
   hydrateFilesFromDupCache,
   isDupCacheMetadataFresh,
   pruneDeletedPathsFromFolderSnapshot,
+  pruneDismissedPairsForDeletedPaths,
+  rebuildResolutionGroupsFromVisualPairs,
   type DupCachedFileEntry,
   type DupFolderCacheSnapshot,
   type DupScannedFileMeta,
+  type DupCachedVisualPair,
 } from './dupScanCache';
 
 test('shortcodeToMediaId decodes 11-char public and 39-char private shortcodes identically', () => {
@@ -1608,7 +1615,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.15.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.16.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2014,10 +2021,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.15.0'), '1.15.0');
-  assert.equal(normalizeSemverTriplet('v1.15.0'), '1.15.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.15.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.15.0');
+  assert.equal(normalizeSemverTriplet('1.16.0'), '1.16.0');
+  assert.equal(normalizeSemverTriplet('v1.16.0'), '1.16.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.16.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.16.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2645,13 +2652,30 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerHtml.includes('id="dupClearCacheBtn"'));
   assert.ok(scannerHtml.includes('id="dupSortSelect"'));
   assert.ok(scannerHtml.includes('id="dupLightbox"'));
+  assert.ok(scannerHtml.includes('id="dupTabDismissed"'));
+  assert.ok(scannerHtml.includes('id="dupRestoreAllBtn"'));
+  assert.ok(scannerHtml.includes('id="dupUndoDismissBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxPrevBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxNextBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxFlagBtn"'));
   assert.ok(scannerCss.includes('.sticky-toolbar'));
   assert.ok(scannerCss.includes('.lightbox'));
+  assert.ok(scannerCss.includes('.dup-flag-btn'));
+  assert.ok(scannerCss.includes('.dup-split-btn'));
+  assert.ok(scannerCss.includes('.dismissed-pair-files'));
 
   assert.ok(scannerJs.includes("DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1'"));
+  assert.ok(scannerJs.includes('DUP_CACHE_DB_VERSION = 2'));
+  assert.ok(scannerJs.includes("DUP_CACHE_DISMISSED_STORE = 'false_positives'"));
   assert.ok(scannerJs.includes('function hydrateFilesFromDupCache('));
   assert.ok(scannerJs.includes('function computeIncrementalVisualPairMatches('));
   assert.ok(scannerJs.includes('function pruneDeletedPathsFromFolderSnapshot('));
+  assert.ok(scannerJs.includes('function buildDismissedPairsForGroup('));
+  assert.ok(scannerJs.includes('function buildDismissedPairsForFileInGroup('));
+  assert.ok(scannerJs.includes('function rebuildResolutionGroupsFromVisualPairs('));
+  assert.ok(scannerJs.includes('function pruneDismissedPairsForDeletedPaths('));
+  assert.ok(scannerJs.includes('async function flagVisualGroupAsFalsePositive('));
+  assert.ok(scannerJs.includes('async function splitFileFromVisualGroup('));
   assert.ok(scannerJs.includes('async function generateLazyDupThumb('));
   assert.ok(scannerJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
   assert.ok(scannerJs.includes('async function restoreLastDupSnapshotForMainFolder('));
@@ -2662,8 +2686,69 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(popupJs.includes("chrome.runtime.getURL('scanner.html')"));
   assert.ok(optionsHtml.includes('id="openDupScannerPageBtn"'));
   assert.ok(optionsJs.includes("chrome.runtime.getURL('scanner.html')"));
+  assert.ok(optionsJs.includes('DUP_CACHE_DB_VERSION = 2'));
+  assert.ok(optionsJs.includes("DUP_CACHE_FOLDERS_STORE = 'folders'"));
+  assert.ok(optionsJs.includes("DUP_CACHE_DISMISSED_STORE = 'false_positives'"));
 
   assert.doesNotThrow(() => new vm.Script(scannerJs, { filename: 'scanner.js' }));
   assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
   assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
+});
+
+test('false-positive visual flagging dismisses groups, splits 1 file from 3+-file groups, restores cleanly, and prunes on deletion', () => {
+  const folderKey = 'main::rustysquirrel';
+  const fA = { id: 'fA', name: 'pose1_hd.jpg', relativePath: 'u/pose1_hd.jpg', sizeBytes: 1200, lastModified: 1, kind: 'photo' as const, width: 1080, height: 1350 };
+  const fB = { id: 'fB', name: 'pose1_sd.jpg', relativePath: 'u/pose1_sd.jpg', sizeBytes: 600, lastModified: 2, kind: 'photo' as const, width: 720, height: 900 };
+  const fC = { id: 'fC', name: 'pose2_subtle.jpg', relativePath: 'u/pose2_subtle.jpg', sizeBytes: 1100, lastModified: 3, kind: 'photo' as const, width: 1080, height: 1350 };
+  const filesByPath = new Map([
+    [fA.relativePath, fA],
+    [fB.relativePath, fB],
+    [fC.relativePath, fC],
+  ]);
+  const rawVisualPairs: DupCachedVisualPair[] = [
+    { pathA: fA.relativePath, pathB: fB.relativePath, similarityPct: 99.1, maxHammingDist: 1 },
+    { pathA: fA.relativePath, pathB: fC.relativePath, similarityPct: 95.8, maxHammingDist: 4 },
+    { pathA: fB.relativePath, pathB: fC.relativePath, similarityPct: 95.4, maxHammingDist: 5 },
+  ];
+
+  // Before any flags: all 3 cluster into 1 visual group
+  const initialGroups = rebuildResolutionGroupsFromVisualPairs(filesByPath, rawVisualPairs, new Set());
+  assert.equal(initialGroups.length, 1);
+  assert.equal(initialGroups[0].files.length, 3);
+  assert.equal(initialGroups[0].keepFileId, 'fA');
+
+  // Split ONLY fC (subtle pose difference) -> fA & fB remain grouped as true different-resolution duplicates!
+  const splitRecords = buildDismissedPairsForFileInGroup(folderKey, fC, [fA, fB, fC], 1700000001000);
+  assert.equal(splitRecords.length, 2);
+  const splitCanonSet = new Set(splitRecords.map((r) => r.canonPair));
+  assert.equal(filterVisualPairsByDismissed(rawVisualPairs, splitCanonSet).length, 1);
+
+  const afterSplitGroups = rebuildResolutionGroupsFromVisualPairs(filesByPath, rawVisualPairs, splitCanonSet);
+  assert.equal(afterSplitGroups.length, 1);
+  assert.deepEqual(afterSplitGroups[0].files.map((f) => f.id), ['fA', 'fB']);
+  assert.equal(afterSplitGroups[0].hasDifferentResolutions, true);
+
+  // Flag entire 2-file group (fA, fB) as false positive -> 0 visual groups remain
+  const groupRecords = buildDismissedPairsForGroup(folderKey, [fA, fB], 1700000002000);
+  assert.equal(groupRecords.length, 1);
+  assert.equal(groupRecords[0].canonPair, buildCanonicalPathPairKey(fA.relativePath, fB.relativePath));
+  const allDismissed = [...splitRecords, ...groupRecords];
+  const allCanonSet = new Set(allDismissed.map((r) => r.canonPair));
+  assert.equal(rebuildResolutionGroupsFromVisualPairs(filesByPath, rawVisualPairs, allCanonSet).length, 0);
+
+  // Undo / Restore the (fA, fB) pair -> group reappears immediately without rescanning
+  const afterUndo = allDismissed.filter((r) => r.pairKey !== groupRecords[0].pairKey);
+  const afterUndoGroups = rebuildResolutionGroupsFromVisualPairs(
+    filesByPath,
+    rawVisualPairs,
+    new Set(afterUndo.map((r) => r.canonPair))
+  );
+  assert.equal(afterUndoGroups.length, 1);
+  assert.deepEqual(afterUndoGroups[0].files.map((f) => f.id), ['fA', 'fB']);
+
+  // Deleting fC prunes both dismissed pairs referencing fC while keeping unrelated dismissed pair (fA, fB)
+  const pruned = pruneDismissedPairsForDeletedPaths(allDismissed, [fC.relativePath]);
+  assert.equal(pruned.removedPairKeys.length, 2);
+  assert.equal(pruned.remaining.length, 1);
+  assert.equal(pruned.remaining[0].pairKey, groupRecords[0].pairKey);
 });

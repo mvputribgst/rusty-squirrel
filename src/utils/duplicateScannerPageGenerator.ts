@@ -137,6 +137,7 @@ export function generateDuplicateScannerPage(opts: {
             <div class="segmented-tabs" role="tablist">
               <button id="dupTabExact" type="button" role="tab" aria-selected="true" class="seg-tab active"></button>
               <button id="dupTabRes" type="button" role="tab" aria-selected="false" class="seg-tab"></button>
+              <button id="dupTabDismissed" type="button" role="tab" aria-selected="false" class="seg-tab hidden"></button>
             </div>
             <input id="dupFilterInput" type="search" class="filter-input" placeholder="${isEn ? 'Filter by filename, account, or folder...' : 'Cari nama file, akun, atau folder...'}" />
             <select id="dupSortSelect" class="sort-select" aria-label="${isEn ? 'Sort duplicate groups' : 'Urutkan grup duplikat'}">
@@ -149,6 +150,7 @@ export function generateDuplicateScannerPage(opts: {
             <button id="dupSelectAutoBtn" type="button" class="btn-secondary"></button>
             <button id="dupClearSelBtn" type="button" class="btn-ghost hidden" data-i18n="dupClearSel">${isEn ? 'Clear' : 'Batal Pilih'}</button>
             <button id="dupDeleteBtn" type="button" class="btn-danger hidden"></button>
+            <button id="dupRestoreAllBtn" type="button" class="btn-secondary hidden" data-i18n="dupRestoreAllBtn">${isEn ? 'Restore All' : 'Pulihkan Semua'}</button>
           </div>
         </div>
 
@@ -161,7 +163,10 @@ export function generateDuplicateScannerPage(opts: {
         </div>
 
         <div class="list-meta-bar">
-          <span id="dupStatusMsg" class="status-msg" role="status" aria-live="polite"></span>
+          <div class="status-cluster">
+            <span id="dupStatusMsg" class="status-msg" role="status" aria-live="polite"></span>
+            <button id="dupUndoDismissBtn" type="button" class="inline-undo-btn hidden" data-i18n="dupUndoBtn">${isEn ? 'Undo' : 'Urungkan'}</button>
+          </div>
           <span id="dupPageSummary" class="page-summary mono-num"></span>
         </div>
 
@@ -187,7 +192,15 @@ export function generateDuplicateScannerPage(opts: {
             <strong id="dupLightboxTitle"></strong>
             <span id="dupLightboxMeta" class="mono-num"></span>
           </div>
-          <button id="dupLightboxCloseBtn" type="button" class="btn-ghost" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
+          <div class="lightbox-actions">
+            <div id="dupLightboxNav" class="lightbox-nav hidden">
+              <button id="dupLightboxPrevBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Previous image in group' : 'Media sebelumnya di grup'}">←</button>
+              <span id="dupLightboxCounter" class="lightbox-counter mono-num">1/2</span>
+              <button id="dupLightboxNextBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Next image in group' : 'Media berikutnya di grup'}">→</button>
+            </div>
+            <button id="dupLightboxFlagBtn" type="button" class="dup-flag-btn hidden" data-i18n="dupFlagGroupBtn">${isEn ? 'Not a duplicate' : 'Bukan duplikat'}</button>
+            <button id="dupLightboxCloseBtn" type="button" class="btn-ghost" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
+          </div>
         </div>
         <div id="dupLightboxMedia" class="lightbox-media"></div>
       </div>
@@ -679,10 +692,31 @@ html.dark .sticky-toolbar {
   margin-bottom: 12px;
   min-height: 20px;
 }
+.status-cluster {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
 .status-msg {
   font-size: 12.5px;
   color: var(--keep);
   font-weight: 500;
+}
+.inline-undo-btn {
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.inline-undo-btn:hover {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 .page-summary {
   font-size: 12px;
@@ -719,6 +753,34 @@ html.dark .sticky-toolbar {
   color: var(--text);
   font-size: 13px;
   font-weight: 700;
+}
+.dup-group-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.dup-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+.dup-flag-btn:hover, .dup-flag-btn:focus-visible {
+  color: var(--warn);
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  outline: none;
 }
 .dup-row {
   display: flex;
@@ -828,6 +890,42 @@ html.dark .sticky-toolbar {
   white-space: nowrap;
 }
 .dup-keep-btn:hover { background: var(--surface-subtle); }
+.dup-split-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dup-split-btn:hover {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.dismissed-pair-files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border);
+}
+.dismissed-pair-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--surface);
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .dismissed-pair-files {
+    grid-template-columns: 1fr;
+  }
+}
 
 .empty-list-msg {
   padding: 36px 20px;
@@ -910,6 +1008,28 @@ html.dark .sticky-toolbar {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.lightbox-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-compact {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.lightbox-counter {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 34px;
+  text-align: center;
+}
 .lightbox-media {
   padding: 18px;
   display: flex;
@@ -977,6 +1097,13 @@ html.dark .sticky-toolbar {
     footerPrivacy: '100% lokal & privat — tidak ada file yang keluar dari browser Anda',
     lightboxClose: 'Tutup',
     lightboxNoHandle: 'Pratinjau penuh tersedia setelah pindai langsung selesai (bukan snapshot tersimpan).',
+    dupFlagGroupBtn: 'Bukan duplikat',
+    dupFlagGroupTitle: 'Tandai grup ini sebagai deteksi keliru (mis. pose/ekspresi sedikit berbeda) agar tidak muncul lagi di pemindaian berikutnya',
+    dupSplitFileBtn: 'Beda foto',
+    dupSplitFileTitle: 'Tandai file ini berbeda dari file lain di grup ini (mis. beda pose) tanpa membubarkan duplikat lainnya',
+    dupUndoBtn: 'Urungkan',
+    dupRestorePairBtn: 'Pulihkan',
+    dupRestoreAllBtn: 'Pulihkan Semua',
   },
   en: {
     pageTitle: 'Duplicate Scanner — Rusty Squirrel',
@@ -1016,6 +1143,13 @@ html.dark .sticky-toolbar {
     footerPrivacy: '100% local & private — zero files leave your browser',
     lightboxClose: 'Close',
     lightboxNoHandle: 'Full preview is available after running a live scan (not on restored snapshots).',
+    dupFlagGroupBtn: 'Not a duplicate',
+    dupFlagGroupTitle: 'Mark this group as a false positive (e.g. subtle pose or expression difference) so it stays hidden on future scans',
+    dupSplitFileBtn: 'Different',
+    dupSplitFileTitle: 'Mark this file as different from the others in this group (e.g. different pose) while keeping true duplicates grouped',
+    dupUndoBtn: 'Undo',
+    dupRestorePairBtn: 'Restore',
+    dupRestoreAllBtn: 'Restore All',
   },
 };
 
@@ -1025,9 +1159,10 @@ const EXT_FS_HANDLE_KEY = 'targetDir';
 const DIRECT_FOLDER_META_KEY = 'rustySquirrelDirectFolderMeta';
 
 const DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1';
-const DUP_CACHE_DB_VERSION = 1;
+const DUP_CACHE_DB_VERSION = 2;
 const DUP_CACHE_FILES_STORE = 'files';
 const DUP_CACHE_FOLDERS_STORE = 'folders';
+const DUP_CACHE_DISMISSED_STORE = 'false_positives';
 const DUP_CACHE_SCHEMA_VERSION = 1;
 const DUP_RGB32_BYTE_LENGTH = 32 * 32 * 3;
 const DUP_PAGE_SIZE = 30;
@@ -1062,16 +1197,19 @@ const dupStatSelected = document.getElementById('dupStatSelected');
 const dupStatReclaim = document.getElementById('dupStatReclaim');
 const dupTabExact = document.getElementById('dupTabExact');
 const dupTabRes = document.getElementById('dupTabRes');
+const dupTabDismissed = document.getElementById('dupTabDismissed');
 const dupFilterInput = document.getElementById('dupFilterInput');
 const dupSortSelect = document.getElementById('dupSortSelect');
 const dupSelectAutoBtn = document.getElementById('dupSelectAutoBtn');
 const dupClearSelBtn = document.getElementById('dupClearSelBtn');
 const dupDeleteBtn = document.getElementById('dupDeleteBtn');
+const dupRestoreAllBtn = document.getElementById('dupRestoreAllBtn');
 const dupConfirmBox = document.getElementById('dupConfirmBox');
 const dupConfirmText = document.getElementById('dupConfirmText');
 const dupConfirmCancelBtn = document.getElementById('dupConfirmCancelBtn');
 const dupConfirmOkBtn = document.getElementById('dupConfirmOkBtn');
 const dupStatusMsg = document.getElementById('dupStatusMsg');
+const dupUndoDismissBtn = document.getElementById('dupUndoDismissBtn');
 const dupPageSummary = document.getElementById('dupPageSummary');
 const dupList = document.getElementById('dupList');
 const dupLoadMoreWrap = document.getElementById('dupLoadMoreWrap');
@@ -1081,6 +1219,11 @@ const dupLightbox = document.getElementById('dupLightbox');
 const dupLightboxTitle = document.getElementById('dupLightboxTitle');
 const dupLightboxMeta = document.getElementById('dupLightboxMeta');
 const dupLightboxMedia = document.getElementById('dupLightboxMedia');
+const dupLightboxNav = document.getElementById('dupLightboxNav');
+const dupLightboxPrevBtn = document.getElementById('dupLightboxPrevBtn');
+const dupLightboxCounter = document.getElementById('dupLightboxCounter');
+const dupLightboxNextBtn = document.getElementById('dupLightboxNextBtn');
+const dupLightboxFlagBtn = document.getElementById('dupLightboxFlagBtn');
 const dupLightboxCloseBtn = document.getElementById('dupLightboxCloseBtn');
 
 let activeLang = document.documentElement.lang === 'en' ? 'en' : 'id';
@@ -1089,6 +1232,7 @@ let currentExtHasHandle = false;
 let currentExtFolderGranted = false;
 let dupActiveObjectUrls = [];
 let dupLightboxTempUrl = null;
+let dupLightboxContext = null; // { files: [], index: number, visualGroup: object | null }
 let dupLastDirHandle = null;
 let dupLastIsMainSyncedFolder = false;
 
@@ -1101,6 +1245,10 @@ let dupState = {
   totalFilesScanned: 0,
   exactGroups: [],
   resolutionGroups: [],
+  rawVisualPairs: [],
+  filesByPath: new Map(),
+  dismissedPairs: [],
+  lastUndoDismissPairKeys: [],
   activeTab: 'exact',
   selectedIds: new Set(),
   visibleLimit: DUP_PAGE_SIZE,
@@ -1458,6 +1606,164 @@ function pruneDeletedPathsFromFolderSnapshot(snapshot, deletedPaths) {
   };
 }
 
+function buildDismissedPairsForGroup(folderKey, files, createdAt = Date.now()) {
+  if (!folderKey || !Array.isArray(files) || files.length < 2) return [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    for (let j = i + 1; j < files.length; j++) {
+      const a = files[i];
+      const b = files[j];
+      if (!a?.relativePath || !b?.relativePath || a.relativePath === b.relativePath) continue;
+      const first = a.relativePath <= b.relativePath ? a : b;
+      const second = a.relativePath <= b.relativePath ? b : a;
+      const canonPair = buildCanonicalPathPairKey(first.relativePath, second.relativePath);
+      if (seen.has(canonPair)) continue;
+      seen.add(canonPair);
+      out.push({
+        pairKey: \`\${folderKey}::\${canonPair}\`,
+        folderKey,
+        canonPair,
+        pathA: first.relativePath,
+        pathB: second.relativePath,
+        nameA: first.name || first.relativePath.split('/').pop() || first.relativePath,
+        nameB: second.name || second.relativePath.split('/').pop() || second.relativePath,
+        createdAt,
+      });
+    }
+  }
+  return out;
+}
+
+function buildDismissedPairsForFileInGroup(folderKey, targetFile, groupFiles, createdAt = Date.now()) {
+  if (!folderKey || !targetFile?.relativePath || !Array.isArray(groupFiles) || groupFiles.length < 2) return [];
+  const seen = new Set();
+  const out = [];
+  for (const other of groupFiles) {
+    if (!other?.relativePath || other.relativePath === targetFile.relativePath) continue;
+    const first = targetFile.relativePath <= other.relativePath ? targetFile : other;
+    const second = targetFile.relativePath <= other.relativePath ? other : targetFile;
+    const canonPair = buildCanonicalPathPairKey(first.relativePath, second.relativePath);
+    if (seen.has(canonPair)) continue;
+    seen.add(canonPair);
+    out.push({
+      pairKey: \`\${folderKey}::\${canonPair}\`,
+      folderKey,
+      canonPair,
+      pathA: first.relativePath,
+      pathB: second.relativePath,
+      nameA: first.name || first.relativePath.split('/').pop() || first.relativePath,
+      nameB: second.name || second.relativePath.split('/').pop() || second.relativePath,
+      createdAt,
+    });
+  }
+  return out;
+}
+
+function filterVisualPairsByDismissed(visualPairs, dismissedCanonPairKeys) {
+  if (!Array.isArray(visualPairs) || visualPairs.length === 0) return [];
+  if (!dismissedCanonPairKeys || dismissedCanonPairKeys.size === 0) return [...visualPairs];
+  return visualPairs.filter((pair) => {
+    if (!pair?.pathA || !pair?.pathB || pair.pathA === pair.pathB) return false;
+    return !dismissedCanonPairKeys.has(buildCanonicalPathPairKey(pair.pathA, pair.pathB));
+  });
+}
+
+function rebuildResolutionGroupsFromVisualPairs(filesByPath, rawVisualPairs, dismissedCanonPairKeys) {
+  const activePairs = filterVisualPairsByDismissed(rawVisualPairs, dismissedCanonPairKeys);
+  if (activePairs.length === 0) return [];
+
+  const parent = new Map();
+  const ensure = (p) => { if (!parent.has(p)) parent.set(p, p); };
+  const findRoot = (p) => {
+    let curr = p;
+    while (parent.get(curr) !== curr) curr = parent.get(curr);
+    let walk = p;
+    while (parent.get(walk) !== curr) {
+      const next = parent.get(walk);
+      parent.set(walk, curr);
+      walk = next;
+    }
+    return curr;
+  };
+
+  const pairStatsByCanon = new Map();
+  const participatingPaths = new Set();
+  for (const pair of activePairs) {
+    const a = filesByPath.get(pair.pathA);
+    const b = filesByPath.get(pair.pathB);
+    if (!a || !b) continue;
+    if (a.sha256 && b.sha256 && a.sha256 === b.sha256 && a.sizeBytes === b.sizeBytes) continue;
+    ensure(pair.pathA);
+    ensure(pair.pathB);
+    participatingPaths.add(pair.pathA);
+    participatingPaths.add(pair.pathB);
+    const ra = findRoot(pair.pathA);
+    const rb = findRoot(pair.pathB);
+    if (ra !== rb) parent.set(rb, ra);
+    pairStatsByCanon.set(buildCanonicalPathPairKey(pair.pathA, pair.pathB), {
+      similarityPct: pair.similarityPct,
+      maxHammingDist: pair.maxHammingDist,
+    });
+  }
+
+  const clusters = new Map();
+  for (const p of participatingPaths) {
+    const file = filesByPath.get(p);
+    if (!file) continue;
+    const root = findRoot(p);
+    if (!clusters.has(root)) clusters.set(root, []);
+    clusters.get(root).push(file);
+  }
+
+  const groups = [];
+  for (const list of clusters.values()) {
+    if (list.length < 2) continue;
+    const ordered = [...list].sort(
+      (a, b) =>
+        (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0) ||
+        (b.sizeBytes || 0) - (a.sizeBytes || 0) ||
+        a.relativePath.localeCompare(b.relativePath)
+    );
+    let simSum = 0;
+    let cnt = 0;
+    let worstH = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      for (let j = i + 1; j < ordered.length; j++) {
+        const st = pairStatsByCanon.get(buildCanonicalPathPairKey(ordered[i].relativePath, ordered[j].relativePath));
+        if (st) { simSum += st.similarityPct; cnt++; worstH = Math.max(worstH, st.maxHammingDist); }
+      }
+    }
+    const resSet = new Set(ordered.map((f) => \`\${f.width || 0}x\${f.height || 0}\`));
+    const top = ordered[0];
+    groups.push({
+      keepFileId: top.id,
+      hasDifferentResolutions: resSet.size > 1,
+      highestRes: top.width && top.height ? \`\${top.width}×\${top.height}\` : '—',
+      matchSimilarityPct: cnt > 0 ? Number((simSum / cnt).toFixed(1)) : 99.0,
+      maxHammingDist: worstH,
+      files: ordered,
+    });
+  }
+  return groups;
+}
+
+function pruneDismissedPairsForDeletedPaths(dismissedPairs, deletedPaths) {
+  const deletedSet = new Set();
+  for (const p of deletedPaths || []) {
+    const trimmed = String(p || '').trim();
+    if (trimmed) deletedSet.add(trimmed);
+  }
+  if (deletedSet.size === 0) return { remaining: [...(dismissedPairs || [])], removedPairKeys: [] };
+  const remaining = [];
+  const removedPairKeys = [];
+  for (const rec of dismissedPairs || []) {
+    if (deletedSet.has(rec.pathA) || deletedSet.has(rec.pathB)) removedPairKeys.push(rec.pairKey);
+    else remaining.push(rec);
+  }
+  return { remaining, removedPairKeys };
+}
+
 // ============================================================================
 // IndexedDB Persistent Duplicate Cache (rusty_squirrel_dup_cache_v1)
 // ============================================================================
@@ -1478,11 +1784,121 @@ function openDupCacheDb() {
         if (!db.objectStoreNames.contains(DUP_CACHE_FOLDERS_STORE)) {
           db.createObjectStore(DUP_CACHE_FOLDERS_STORE, { keyPath: 'folderKey' });
         }
+        if (!db.objectStoreNames.contains(DUP_CACHE_DISMISSED_STORE)) {
+          const store = db.createObjectStore(DUP_CACHE_DISMISSED_STORE, { keyPath: 'pairKey' });
+          store.createIndex('byFolder', 'folderKey', { unique: false });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
+    }
+  });
+}
+
+async function loadDismissedVisualPairs(folderKey) {
+  if (!folderKey) return [];
+  const db = await openDupCacheDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      if (!db.objectStoreNames.contains(DUP_CACHE_DISMISSED_STORE)) {
+        db.close();
+        resolve([]);
+        return;
+      }
+      const tx = db.transaction(DUP_CACHE_DISMISSED_STORE, 'readonly');
+      const idx = tx.objectStore(DUP_CACHE_DISMISSED_STORE).index('byFolder');
+      const req = idx.getAll(IDBKeyRange.only(folderKey));
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? req.result : [];
+        rows.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        db.close();
+        resolve(rows);
+      };
+      req.onerror = () => { db.close(); resolve([]); };
+    } catch {
+      try { db.close(); } catch {}
+      resolve([]);
+    }
+  });
+}
+
+async function saveDismissedVisualPairs(records) {
+  if (!Array.isArray(records) || records.length === 0) return true;
+  const db = await openDupCacheDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DUP_CACHE_DISMISSED_STORE, 'readwrite');
+      const store = tx.objectStore(DUP_CACHE_DISMISSED_STORE);
+      for (const rec of records) store.put(rec);
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+      tx.onabort = () => { db.close(); resolve(false); };
+    } catch {
+      try { db.close(); } catch {}
+      resolve(false);
+    }
+  });
+}
+
+async function deleteDismissedVisualPairs(pairKeys) {
+  if (!Array.isArray(pairKeys) || pairKeys.length === 0) return true;
+  const db = await openDupCacheDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DUP_CACHE_DISMISSED_STORE, 'readwrite');
+      const store = tx.objectStore(DUP_CACHE_DISMISSED_STORE);
+      for (const k of pairKeys) store.delete(k);
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+      tx.onabort = () => { db.close(); resolve(false); };
+    } catch {
+      try { db.close(); } catch {}
+      resolve(false);
+    }
+  });
+}
+
+async function clearDismissedVisualPairs(folderKey) {
+  if (!folderKey) return false;
+  const db = await openDupCacheDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DUP_CACHE_DISMISSED_STORE, 'readwrite');
+      const store = tx.objectStore(DUP_CACHE_DISMISSED_STORE);
+      const keyReq = store.index('byFolder').getAllKeys(IDBKeyRange.only(folderKey));
+      keyReq.onsuccess = () => {
+        for (const k of keyReq.result || []) store.delete(k);
+      };
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+      tx.onabort = () => { db.close(); resolve(false); };
+    } catch {
+      try { db.close(); } catch {}
+      resolve(false);
+    }
+  });
+}
+
+async function saveDupFolderSnapshotOnly(snapshot) {
+  if (!snapshot?.folderKey) return false;
+  const db = await openDupCacheDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DUP_CACHE_FOLDERS_STORE, 'readwrite');
+      tx.objectStore(DUP_CACHE_FOLDERS_STORE).put(snapshot);
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => { db.close(); resolve(false); };
+      tx.onabort = () => { db.close(); resolve(false); };
+    } catch {
+      try { db.close(); } catch {}
+      resolve(false);
     }
   });
 }
@@ -1922,20 +2338,64 @@ function closeLightbox() {
     dupLightboxTempUrl = null;
   }
   if (dupLightboxMedia) dupLightboxMedia.textContent = '';
+  dupLightboxContext = null;
   dupLightbox?.classList.add('hidden');
 }
 
-async function openFileLightbox(file) {
-  if (!dupLightbox || !dupLightboxTitle || !dupLightboxMeta || !dupLightboxMedia) return;
-  closeLightbox();
+function updateLightboxChrome() {
+  const ctx = dupLightboxContext;
+  const count = ctx?.files?.length || 0;
+  if (dupLightboxNav) {
+    dupLightboxNav.classList.toggle('hidden', count <= 1);
+  }
+  if (dupLightboxCounter && count > 1) {
+    dupLightboxCounter.textContent = \`\${(ctx.index || 0) + 1} / \${count}\`;
+  }
+  if (dupLightboxFlagBtn) {
+    const showFlag = Boolean(ctx?.visualGroup);
+    dupLightboxFlagBtn.classList.toggle('hidden', !showFlag);
+    if (showFlag) {
+      dupLightboxFlagBtn.textContent = t('dupFlagGroupBtn');
+      dupLightboxFlagBtn.title = t('dupFlagGroupTitle');
+    }
+  }
+}
+
+async function openFileLightbox(file, groupContext = null) {
+  if (!file || !dupLightbox || !dupLightboxTitle || !dupLightboxMeta || !dupLightboxMedia) return;
+  if (dupLightboxTempUrl) {
+    try { URL.revokeObjectURL(dupLightboxTempUrl); } catch {}
+    dupLightboxTempUrl = null;
+  }
+  dupLightboxMedia.textContent = '';
+
+  if (groupContext && Array.isArray(groupContext.files) && groupContext.files.length > 0) {
+    const safeIdx = Math.max(0, Math.min(groupContext.files.length - 1, groupContext.index || 0));
+    dupLightboxContext = {
+      files: groupContext.files,
+      index: safeIdx,
+      visualGroup: groupContext.visualGroup || null,
+    };
+  } else {
+    dupLightboxContext = { files: [file], index: 0, visualGroup: null };
+  }
+  updateLightboxChrome();
+
   dupLightboxTitle.textContent = file.name || file.relativePath;
   const parts = [file.relativePath];
   if (file.width && file.height) parts.push(\`\${file.width}×\${file.height}\`);
-  parts.push(dupFmtBytes(file.sizeBytes || 0));
+  if (file.sizeBytes) parts.push(dupFmtBytes(file.sizeBytes));
   dupLightboxMeta.textContent = parts.join(' · ');
   dupLightbox.classList.remove('hidden');
 
   if (!file.fileHandle) {
+    if (file.previewUrl) {
+      const img = document.createElement('img');
+      img.src = file.previewUrl;
+      img.alt = file.name || file.relativePath;
+      dupLightboxMedia.appendChild(img);
+      return;
+    }
     const note = document.createElement('p');
     note.className = 'meta-muted';
     note.textContent = t('lightboxNoHandle');
@@ -1966,13 +2426,38 @@ async function openFileLightbox(file) {
   }
 }
 
+function stepLightbox(delta) {
+  const ctx = dupLightboxContext;
+  if (!ctx || !Array.isArray(ctx.files) || ctx.files.length <= 1) return;
+  const nextIdx = (ctx.index + delta + ctx.files.length) % ctx.files.length;
+  openFileLightbox(ctx.files[nextIdx], {
+    files: ctx.files,
+    index: nextIdx,
+    visualGroup: ctx.visualGroup,
+  });
+}
+
 dupLightboxCloseBtn?.addEventListener('click', closeLightbox);
+dupLightboxPrevBtn?.addEventListener('click', () => stepLightbox(-1));
+dupLightboxNextBtn?.addEventListener('click', () => stepLightbox(1));
+dupLightboxFlagBtn?.addEventListener('click', async () => {
+  const grp = dupLightboxContext?.visualGroup || null;
+  closeLightbox();
+  if (grp) await flagVisualGroupAsFalsePositive(grp);
+});
 dupLightbox?.addEventListener('click', (ev) => {
   if (ev.target === dupLightbox) closeLightbox();
 });
 window.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && !dupLightbox?.classList.contains('hidden')) {
+  if (dupLightbox?.classList.contains('hidden')) return;
+  if (ev.key === 'Escape') {
     closeLightbox();
+  } else if (ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    stepLightbox(-1);
+  } else if (ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    stepLightbox(1);
   }
 });
 
@@ -2056,6 +2541,207 @@ function getGroupReclaimBytes(grp) {
   return (grp.files || []).reduce((sum, f) => (f.id === grp.keepFileId ? sum : sum + (f.sizeBytes || 0)), 0);
 }
 
+function createFlagSvgIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p1 = document.createElementNS(ns, 'path');
+  p1.setAttribute('d', 'M4 22V4');
+  const p2 = document.createElementNS(ns, 'path');
+  p2.setAttribute('d', 'M4 5h12l-2 4 2 4H4');
+  svg.appendChild(p1);
+  svg.appendChild(p2);
+  return svg;
+}
+
+function getDismissedCanonSet(records = dupState.dismissedPairs) {
+  const set = new Set();
+  for (const r of records || []) {
+    if (r?.canonPair) set.add(r.canonPair);
+    else if (r?.pathA && r?.pathB) set.add(buildCanonicalPathPairKey(r.pathA, r.pathB));
+  }
+  return set;
+}
+
+function syncUndoDismissButton() {
+  if (!dupUndoDismissBtn) return;
+  const hasUndo = Array.isArray(dupState.lastUndoDismissPairKeys) && dupState.lastUndoDismissPairKeys.length > 0;
+  dupUndoDismissBtn.classList.toggle('hidden', !hasUndo);
+  dupUndoDismissBtn.textContent = t('dupUndoBtn');
+}
+
+function rebuildResolutionGroupsPreservingKeep(dismissedCanonSet) {
+  const prevKeepBySig = new Map();
+  for (const grp of dupState.resolutionGroups || []) {
+    const sig = (grp.files || []).map((f) => f.relativePath).sort().join('|');
+    if (sig && grp.keepFileId) prevKeepBySig.set(sig, grp.keepFileId);
+  }
+
+  let nextGroups = [];
+  if (Array.isArray(dupState.rawVisualPairs) && dupState.rawVisualPairs.length > 0) {
+    nextGroups = rebuildResolutionGroupsFromVisualPairs(
+      dupState.filesByPath,
+      dupState.rawVisualPairs,
+      dismissedCanonSet
+    );
+  } else {
+    // Fallback for legacy snapshots without rawVisualPairs
+    for (const grp of dupState.resolutionGroups || []) {
+      const files = grp.files || [];
+      const synthPairs = [];
+      for (let i = 0; i < files.length; i++) {
+        for (let j = i + 1; j < files.length; j++) {
+          synthPairs.push({
+            pathA: files[i].relativePath,
+            pathB: files[j].relativePath,
+            similarityPct: grp.matchSimilarityPct || 99.0,
+            maxHammingDist: grp.maxHammingDist || 0,
+          });
+        }
+      }
+      const subMap = new Map(files.map((f) => [f.relativePath, f]));
+      nextGroups.push(...rebuildResolutionGroupsFromVisualPairs(subMap, synthPairs, dismissedCanonSet));
+    }
+  }
+
+  for (const grp of nextGroups) {
+    const sig = (grp.files || []).map((f) => f.relativePath).sort().join('|');
+    const prevKeep = prevKeepBySig.get(sig);
+    if (prevKeep && grp.files.some((f) => f.id === prevKeep)) {
+      grp.keepFileId = prevKeep;
+    }
+  }
+  return nextGroups;
+}
+
+async function applyDismissedStateChange({
+  recordsToAdd = [],
+  pairKeysToRemove = [],
+  clearAll = false,
+  statusText = '',
+  undoPairKeys = [],
+}) {
+  if (!dupState.folderKey) return;
+
+  if (clearAll) {
+    await clearDismissedVisualPairs(dupState.folderKey);
+    dupState.dismissedPairs = [];
+  } else {
+    if (recordsToAdd.length > 0) {
+      await saveDismissedVisualPairs(recordsToAdd);
+    }
+    if (pairKeysToRemove.length > 0) {
+      await deleteDismissedVisualPairs(pairKeysToRemove);
+    }
+    const byKey = new Map((dupState.dismissedPairs || []).map((r) => [r.pairKey, r]));
+    for (const rec of recordsToAdd) byKey.set(rec.pairKey, rec);
+    for (const k of pairKeysToRemove) byKey.delete(k);
+    dupState.dismissedPairs = Array.from(byKey.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+
+  const dismissedCanonSet = getDismissedCanonSet(dupState.dismissedPairs);
+  dupState.resolutionGroups = rebuildResolutionGroupsPreservingKeep(dismissedCanonSet);
+
+  const liveFileIds = new Set();
+  for (const g of getAllDupGroups()) for (const f of g.files) liveFileIds.add(f.id);
+  for (const id of Array.from(dupState.selectedIds)) {
+    if (!liveFileIds.has(id)) dupState.selectedIds.delete(id);
+  }
+  sanitizeDupSelection();
+  dupConfirmBox?.classList.add('hidden');
+
+  if (dupState.cacheMeta) {
+    dupState.cacheMeta = {
+      ...dupState.cacheMeta,
+      resolutionGroups: serializeResolutionGroupsForSnapshot(dupState.resolutionGroups),
+    };
+    await saveDupFolderSnapshotOnly(dupState.cacheMeta);
+  }
+
+  dupState.lastUndoDismissPairKeys = Array.isArray(undoPairKeys) ? undoPairKeys : [];
+  if (dupState.activeTab === 'dismissed' && dupState.dismissedPairs.length === 0) {
+    dupState.activeTab = dupState.resolutionGroups.length > 0 ? 'resolution' : 'exact';
+  }
+  if (dupStatusMsg && statusText) {
+    dupStatusMsg.textContent = statusText;
+  }
+  syncUndoDismissButton();
+  renderDupCacheBar();
+  renderDupResults();
+}
+
+async function flagVisualGroupAsFalsePositive(grp) {
+  if (!dupState.folderKey || !grp?.files || grp.files.length < 2) return;
+  const isEn = getLang() === 'en';
+  const records = buildDismissedPairsForGroup(dupState.folderKey, grp.files, Date.now());
+  if (records.length === 0) return;
+  await applyDismissedStateChange({
+    recordsToAdd: records,
+    undoPairKeys: records.map((r) => r.pairKey),
+    statusText: isEn
+      ? \`Marked \${records.length} pair\${records.length === 1 ? '' : 's'} as not duplicate — hidden on future scans.\`
+      : \`Ditandai bukan duplikat (\${records.length} pasangan) — tidak akan muncul lagi di pindai berikutnya.\`,
+  });
+}
+
+async function splitFileFromVisualGroup(grp, targetFile) {
+  if (!dupState.folderKey || !grp?.files || grp.files.length < 3 || !targetFile) return;
+  const isEn = getLang() === 'en';
+  const records = buildDismissedPairsForFileInGroup(dupState.folderKey, targetFile, grp.files, Date.now());
+  if (records.length === 0) return;
+  await applyDismissedStateChange({
+    recordsToAdd: records,
+    undoPairKeys: records.map((r) => r.pairKey),
+    statusText: isEn
+      ? \`Excluded "\${targetFile.name}" from this visual group (remaining copies stay grouped).\`
+      : \`"\${targetFile.name}" dipisahkan dari grup ini (duplikat lain tetap dikelompokkan).\`,
+  });
+}
+
+async function undoLastDismiss() {
+  const keys = Array.isArray(dupState.lastUndoDismissPairKeys) ? [...dupState.lastUndoDismissPairKeys] : [];
+  if (keys.length === 0) return;
+  const isEn = getLang() === 'en';
+  await applyDismissedStateChange({
+    pairKeysToRemove: keys,
+    undoPairKeys: [],
+    statusText: isEn
+      ? 'Undid false-positive flag and restored visual group.'
+      : 'Tanda bukan duplikat dibatalkan; grup visual dipulihkan.',
+  });
+}
+
+async function restoreDismissedPair(rec) {
+  if (!rec?.pairKey) return;
+  const isEn = getLang() === 'en';
+  await applyDismissedStateChange({
+    pairKeysToRemove: [rec.pairKey],
+    undoPairKeys: [],
+    statusText: isEn
+      ? \`Restored pair "\${rec.nameA}" ↔ "\${rec.nameB}".\`
+      : \`Memulihkan pasangan "\${rec.nameA}" ↔ "\${rec.nameB}".\`,
+  });
+}
+
+async function restoreAllDismissedPairs() {
+  if (!dupState.dismissedPairs.length) return;
+  const isEn = getLang() === 'en';
+  const count = dupState.dismissedPairs.length;
+  await applyDismissedStateChange({
+    clearAll: true,
+    undoPairKeys: [],
+    statusText: isEn
+      ? \`Restored all \${count} flagged pair\${count === 1 ? '' : 's'}.\`
+      : \`Semua \${count} pasangan yang ditandai keliru berhasil dipulihkan.\`,
+  });
+}
+
 function renderDupCacheBar() {
   const meta = dupState.cacheMeta;
   const isEn = getLang() === 'en';
@@ -2081,8 +2767,49 @@ function renderDupCacheBar() {
       : \`Indeks lokal: \${meta.totalFilesScanned || 0} media tersimpan\`,
   ];
   if (ts) parts.push(isEn ? \`Last scan \${ts}\` : \`Pindai terakhir \${ts}\`);
+  if (dupState.dismissedPairs.length > 0) {
+    parts.push(
+      isEn
+        ? \`\${dupState.dismissedPairs.length} flagged not duplicate\`
+        : \`\${dupState.dismissedPairs.length} ditandai bukan duplikat\`
+    );
+  }
   if (dupState.isRestoredSnapshot) parts.push(isEn ? 'Saved snapshot' : 'Snapshot tersimpan');
   if (dupCacheInfoText) dupCacheInfoText.textContent = parts.join(' · ');
+}
+
+function buildThumbButtonForFile(file, onInspect, isEn) {
+  const thumbBtn = document.createElement('button');
+  thumbBtn.type = 'button';
+  thumbBtn.className = 'dup-thumb-btn';
+  thumbBtn.title = isEn ? 'Inspect preview' : 'Lihat pratinjau penuh';
+  thumbBtn.addEventListener('click', onInspect);
+
+  if (file?.previewUrl) {
+    const img = document.createElement('img');
+    img.src = file.previewUrl;
+    img.alt = file.name || file.relativePath || '';
+    img.loading = 'lazy';
+    img.className = 'dup-thumb';
+    thumbBtn.appendChild(img);
+  } else {
+    const fallback = document.createElement('span');
+    fallback.className = 'dup-thumb-fallback';
+    fallback.textContent = file?.kind === 'video' ? 'VID' : 'IMG';
+    thumbBtn.appendChild(fallback);
+    if (file?.fileHandle) {
+      generateLazyDupThumb(file).then((url) => {
+        if (!url || !fallback.isConnected) return;
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = file.name || file.relativePath || '';
+        img.loading = 'lazy';
+        img.className = 'dup-thumb';
+        fallback.replaceWith(img);
+      });
+    }
+  }
+  return thumbBtn;
 }
 
 function renderDupResults() {
@@ -2094,9 +2821,11 @@ function renderDupResults() {
 
   const isEn = getLang() === 'en';
   const isSnapshot = Boolean(dupState.isRestoredSnapshot);
-  if (dupState.selectedIds.size === 0 || isSnapshot) {
+  const isDismissedTab = dupState.activeTab === 'dismissed';
+  if (dupState.selectedIds.size === 0 || isSnapshot || isDismissedTab) {
     dupConfirmBox?.classList.add('hidden');
   }
+  syncUndoDismissButton();
 
   const exactDupCount = dupState.exactGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
   const resDupCount = dupState.resolutionGroups.reduce((s, g) => s + Math.max(0, g.files.length - 1), 0);
@@ -2125,9 +2854,183 @@ function renderDupResults() {
     dupTabRes.classList.toggle('active', dupState.activeTab === 'resolution');
     dupTabRes.setAttribute('aria-selected', String(dupState.activeTab === 'resolution'));
   }
+  if (dupTabDismissed) {
+    const dismissedCount = dupState.dismissedPairs.length;
+    dupTabDismissed.classList.toggle('hidden', dismissedCount === 0 && !isDismissedTab);
+    dupTabDismissed.textContent = isEn
+      ? \`Not Duplicates (\${dismissedCount})\`
+      : \`Ditandai Keliru (\${dismissedCount})\`;
+    dupTabDismissed.classList.toggle('active', isDismissedTab);
+    dupTabDismissed.setAttribute('aria-selected', String(isDismissedTab));
+  }
+
+  if (dupFilterInput) {
+    dupFilterInput.placeholder = isEn
+      ? 'Filter by filename, account, or folder...'
+      : 'Cari nama file, akun, atau folder...';
+    if (dupFilterInput.value !== (dupState.filterQuery || '')) {
+      dupFilterInput.value = dupState.filterQuery || '';
+    }
+  }
+
+  const query = String(dupState.filterQuery || '').trim().toLowerCase();
+  const limit = Math.max(DUP_PAGE_SIZE, dupState.visibleLimit || DUP_PAGE_SIZE);
+
+  // ---- Tab 3: Dismissed False-Positive Visual Pairs ----
+  if (isDismissedTab) {
+    dupSortSelect?.classList.add('hidden');
+    dupSelectAutoBtn?.classList.add('hidden');
+    dupClearSelBtn?.classList.add('hidden');
+    dupDeleteBtn?.classList.add('hidden');
+    if (dupRestoreAllBtn) {
+      dupRestoreAllBtn.classList.toggle('hidden', dupState.dismissedPairs.length === 0);
+      dupRestoreAllBtn.textContent = t('dupRestoreAllBtn');
+    }
+
+    const filteredPairs = query
+      ? dupState.dismissedPairs.filter(
+          (rec) =>
+            String(rec.nameA || '').toLowerCase().includes(query) ||
+            String(rec.nameB || '').toLowerCase().includes(query) ||
+            String(rec.pathA || '').toLowerCase().includes(query) ||
+            String(rec.pathB || '').toLowerCase().includes(query)
+        )
+      : [...dupState.dismissedPairs];
+
+    const visiblePairs = filteredPairs.slice(0, limit);
+    if (dupPageSummary) {
+      const folderPrefix = dupState.folderName ? \`\${dupState.folderName} · \` : '';
+      dupPageSummary.textContent = isEn
+        ? \`\${folderPrefix}Showing \${visiblePairs.length} of \${filteredPairs.length} flagged pair\${filteredPairs.length === 1 ? '' : 's'}\`
+        : \`\${folderPrefix}Menampilkan \${visiblePairs.length} dari \${filteredPairs.length} pasangan ditandai keliru\`;
+    }
+
+    dupList.textContent = '';
+    if (filteredPairs.length === 0) {
+      dupLoadMoreWrap?.classList.add('hidden');
+      const empty = document.createElement('div');
+      empty.className = 'empty-list-msg';
+      empty.textContent = query
+        ? isEn
+          ? \`No flagged pairs match "\${dupState.filterQuery}".\`
+          : \`Tidak ada pasangan ditandai keliru yang cocok dengan "\${dupState.filterQuery}".\`
+        : isEn
+          ? 'No visual pairs have been flagged as false positives for this folder.'
+          : 'Belum ada pasangan visual yang ditandai sebagai deteksi keliru di folder ini.';
+      dupList.appendChild(empty);
+      return;
+    }
+
+    visiblePairs.forEach((rec, idx) => {
+      const card = document.createElement('div');
+      card.className = 'dup-group';
+
+      const head = document.createElement('div');
+      head.className = 'dup-group-head';
+      const left = document.createElement('strong');
+      left.textContent = isEn
+        ? \`Marked Not Duplicate #\${idx + 1}\`
+        : \`Ditandai Bukan Duplikat #\${idx + 1}\`;
+
+      const rightWrap = document.createElement('div');
+      rightWrap.className = 'dup-group-head-right';
+      const ts = formatDupTimestamp(rec.createdAt);
+      if (ts) {
+        const metaSpan = document.createElement('span');
+        metaSpan.className = 'mono-num';
+        metaSpan.textContent = ts;
+        rightWrap.appendChild(metaSpan);
+      }
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'dup-keep-btn';
+      restoreBtn.textContent = t('dupRestorePairBtn');
+      restoreBtn.addEventListener('click', () => restoreDismissedPair(rec));
+      rightWrap.appendChild(restoreBtn);
+
+      head.appendChild(left);
+      head.appendChild(rightWrap);
+      card.appendChild(head);
+
+      const pairGrid = document.createElement('div');
+      pairGrid.className = 'dismissed-pair-files';
+
+      const fileA = dupState.filesByPath.get(rec.pathA) || {
+        name: rec.nameA,
+        relativePath: rec.pathA,
+        kind: dupClassifyKind(rec.nameA, '') || 'photo',
+        sizeBytes: 0,
+      };
+      const fileB = dupState.filesByPath.get(rec.pathB) || {
+        name: rec.nameB,
+        relativePath: rec.pathB,
+        kind: dupClassifyKind(rec.nameB, '') || 'photo',
+        sizeBytes: 0,
+      };
+      const pairFiles = [fileA, fileB];
+
+      pairFiles.forEach((f, pairIdx) => {
+        const cell = document.createElement('div');
+        cell.className = 'dismissed-pair-cell';
+        cell.appendChild(
+          buildThumbButtonForFile(
+            f,
+            () => openFileLightbox(f, { files: pairFiles, index: pairIdx, visualGroup: null }),
+            isEn
+          )
+        );
+        const info = document.createElement('div');
+        info.className = 'dup-row-main';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'dup-name';
+        nameEl.textContent = f.name || f.relativePath;
+        nameEl.title = f.name || f.relativePath;
+        const pathEl = document.createElement('div');
+        pathEl.className = 'dup-path';
+        pathEl.textContent = getDupFolderPath(f.relativePath);
+        pathEl.title = f.relativePath;
+        info.appendChild(nameEl);
+        info.appendChild(pathEl);
+        if (f.width && f.height || f.sizeBytes) {
+          const metaEl = document.createElement('div');
+          metaEl.className = 'dup-meta mono-num';
+          const mp = [];
+          if (f.width && f.height) mp.push(\`\${f.width}×\${f.height}\`);
+          if (f.sizeBytes) mp.push(dupFmtBytes(f.sizeBytes));
+          metaEl.textContent = mp.join(' · ');
+          info.appendChild(metaEl);
+        }
+        cell.appendChild(info);
+        pairGrid.appendChild(cell);
+      });
+
+      card.appendChild(pairGrid);
+      dupList.appendChild(card);
+    });
+
+    const remDismissed = filteredPairs.length - visiblePairs.length;
+    if (dupLoadMoreWrap) dupLoadMoreWrap.classList.toggle('hidden', remDismissed <= 0);
+    if (remDismissed > 0) {
+      const nextStep = Math.min(DUP_PAGE_SIZE, remDismissed);
+      if (dupLoadMoreBtn) {
+        dupLoadMoreBtn.textContent = isEn
+          ? \`Show \${nextStep} more (\${remDismissed} left)\`
+          : \`Tampilkan \${nextStep} lagi (sisa \${remDismissed})\`;
+      }
+      if (dupShowAllBtn) {
+        dupShowAllBtn.textContent = isEn
+          ? \`Show all (\${filteredPairs.length})\`
+          : \`Tampilkan semua (\${filteredPairs.length})\`;
+      }
+    }
+    return;
+  }
+
+  // ---- Tabs 1 & 2: Exact & Different Resolution Duplicates ----
+  dupSortSelect?.classList.remove('hidden');
+  dupRestoreAllBtn?.classList.add('hidden');
 
   const activeGroups = dupState.activeTab === 'exact' ? dupState.exactGroups : dupState.resolutionGroups;
-  const query = String(dupState.filterQuery || '').trim().toLowerCase();
   let filteredGroups = query
     ? activeGroups.filter((grp) => {
         if (grp.sha256 && grp.sha256.toLowerCase().includes(query)) return true;
@@ -2162,27 +3065,10 @@ function renderDupResults() {
       ? \`Delete (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`
       : \`Hapus (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`;
   }
-
-  if (isSnapshot && dupStatusMsg && dupState.cacheMeta?.scannedAt) {
-    const ts = formatDupTimestamp(dupState.cacheMeta.scannedAt);
-    dupStatusMsg.textContent = isEn
-      ? \`Showing saved snapshot (\${ts}). Click Scan to quickly verify live files before deleting.\`
-      : \`Menampilkan snapshot tersimpan (\${ts}). Klik Pindai untuk verifikasi cepat sebelum menghapus.\`;
-  }
-
-  if (dupFilterInput) {
-    dupFilterInput.placeholder = isEn
-      ? 'Filter by filename, account, or folder...'
-      : 'Cari nama file, akun, atau folder...';
-    if (dupFilterInput.value !== (dupState.filterQuery || '')) {
-      dupFilterInput.value = dupState.filterQuery || '';
-    }
-  }
   if (dupSortSelect && dupSortSelect.value !== sortBy) {
     dupSortSelect.value = sortBy;
   }
 
-  const limit = Math.max(DUP_PAGE_SIZE, dupState.visibleLimit || DUP_PAGE_SIZE);
   const visibleGroups = filteredGroups.slice(0, limit);
 
   if (dupPageSummary) {
@@ -2212,6 +3098,8 @@ function renderDupResults() {
     return;
   }
 
+  const isVisualTab = dupState.activeTab === 'resolution';
+
   visibleGroups.forEach((grp, idx) => {
     const card = document.createElement('div');
     card.className = 'dup-group';
@@ -2220,29 +3108,45 @@ function renderDupResults() {
     head.className = 'dup-group-head';
     const left = document.createElement('strong');
     const reclaimBytes = getGroupReclaimBytes(grp);
-    left.textContent =
-      dupState.activeTab === 'exact'
+    left.textContent = !isVisualTab
+      ? isEn
+        ? \`Exact #\${idx + 1} · \${grp.files.length} identical copies\`
+        : \`Identik #\${idx + 1} · \${grp.files.length} salinan identik\`
+      : grp.hasDifferentResolutions
         ? isEn
-          ? \`Exact #\${idx + 1} · \${grp.files.length} identical copies\`
-          : \`Identik #\${idx + 1} · \${grp.files.length} salinan identik\`
-        : grp.hasDifferentResolutions
-          ? isEn
-            ? \`Different Resolution #\${idx + 1} · \${grp.matchSimilarityPct}% visual match (Best \${grp.highestRes})\`
-            : \`Beda Resolusi #\${idx + 1} · Kemiripan \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`
-          : isEn
-            ? \`Same Resolution, Different File #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`
-            : \`Resolusi Sama · Beda Kompresi #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`;
+          ? \`Different Resolution #\${idx + 1} · \${grp.matchSimilarityPct}% visual match (Best \${grp.highestRes})\`
+          : \`Beda Resolusi #\${idx + 1} · Kemiripan \${grp.matchSimilarityPct}% (Tertinggi \${grp.highestRes})\`
+        : isEn
+          ? \`Same Resolution, Different File #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`
+          : \`Resolusi Sama · Beda Kompresi #\${idx + 1} · \${grp.matchSimilarityPct}% (\${grp.highestRes})\`;
+
+    const rightWrap = document.createElement('div');
+    rightWrap.className = 'dup-group-head-right';
     const right = document.createElement('span');
     right.className = 'mono-num';
-    right.textContent =
-      dupState.activeTab === 'exact'
-        ? \`\${dupFmtBytes(grp.sizeBytes)} each · save \${dupFmtBytes(reclaimBytes)} · SHA \${String(grp.sha256 || '').slice(0, 8)}\`
-        : \`dHash \${grp.maxHammingDist}/64 · save \${dupFmtBytes(reclaimBytes)}\`;
+    right.textContent = !isVisualTab
+      ? \`\${dupFmtBytes(grp.sizeBytes)} each · save \${dupFmtBytes(reclaimBytes)} · SHA \${String(grp.sha256 || '').slice(0, 8)}\`
+      : \`dHash \${grp.maxHammingDist}/64 · save \${dupFmtBytes(reclaimBytes)}\`;
+    rightWrap.appendChild(right);
+
+    if (isVisualTab) {
+      const flagBtn = document.createElement('button');
+      flagBtn.type = 'button';
+      flagBtn.className = 'dup-flag-btn';
+      flagBtn.title = t('dupFlagGroupTitle');
+      flagBtn.appendChild(createFlagSvgIcon());
+      const flagLabel = document.createElement('span');
+      flagLabel.textContent = t('dupFlagGroupBtn');
+      flagBtn.appendChild(flagLabel);
+      flagBtn.addEventListener('click', () => flagVisualGroupAsFalsePositive(grp));
+      rightWrap.appendChild(flagBtn);
+    }
+
     head.appendChild(left);
-    head.appendChild(right);
+    head.appendChild(rightWrap);
     card.appendChild(head);
 
-    for (const file of grp.files) {
+    grp.files.forEach((file, fileIdx) => {
       const isKeep = file.id === grp.keepFileId;
       const isSel = !isSnapshot && dupState.selectedIds.has(file.id);
       const row = document.createElement('div');
@@ -2263,36 +3167,11 @@ function renderDupResults() {
       });
       row.appendChild(cb);
 
-      const thumbBtn = document.createElement('button');
-      thumbBtn.type = 'button';
-      thumbBtn.className = 'dup-thumb-btn';
-      thumbBtn.title = isEn ? 'Inspect preview' : 'Lihat pratinjau penuh';
-      thumbBtn.addEventListener('click', () => openFileLightbox(file));
-
-      if (file.previewUrl) {
-        const img = document.createElement('img');
-        img.src = file.previewUrl;
-        img.alt = file.name;
-        img.loading = 'lazy';
-        img.className = 'dup-thumb';
-        thumbBtn.appendChild(img);
-      } else {
-        const fallback = document.createElement('span');
-        fallback.className = 'dup-thumb-fallback';
-        fallback.textContent = file.kind === 'video' ? 'VID' : 'IMG';
-        thumbBtn.appendChild(fallback);
-        if (file.fileHandle) {
-          generateLazyDupThumb(file).then((url) => {
-            if (!url || !fallback.isConnected) return;
-            const img = document.createElement('img');
-            img.src = url;
-            img.alt = file.name;
-            img.loading = 'lazy';
-            img.className = 'dup-thumb';
-            fallback.replaceWith(img);
-          });
-        }
-      }
+      const thumbBtn = buildThumbButtonForFile(
+        file,
+        () => openFileLightbox(file, { files: grp.files, index: fileIdx, visualGroup: isVisualTab ? grp : null }),
+        isEn
+      );
       row.appendChild(thumbBtn);
 
       const main = document.createElement('div');
@@ -2311,7 +3190,7 @@ function renderDupResults() {
         ? isEn ? '· Keep' : '· Dipertahankan'
         : isSel
           ? isEn ? '· Will delete' : '· Akan dihapus'
-          : dupState.activeTab === 'resolution'
+          : isVisualTab
             ? isEn ? '· Lower / variant' : '· Varian lebih rendah'
             : isEn ? '· Duplicate' : '· Duplikat';
       nameLine.appendChild(nameEl);
@@ -2335,25 +3214,38 @@ function renderDupResults() {
       main.appendChild(metaEl);
       row.appendChild(main);
 
-      if (!isKeep && !isSnapshot) {
+      const showKeepAction = !isKeep && !isSnapshot;
+      const showSplitAction = isVisualTab && grp.files.length >= 3;
+      if (showKeepAction || showSplitAction) {
         const actions = document.createElement('div');
         actions.className = 'dup-row-actions';
-        const keepBtn = document.createElement('button');
-        keepBtn.type = 'button';
-        keepBtn.className = 'dup-keep-btn';
-        keepBtn.textContent = isEn ? 'Keep instead' : 'Pertahankan ini';
-        keepBtn.addEventListener('click', () => {
-          grp.keepFileId = file.id;
-          dupState.selectedIds.delete(file.id);
-          dupConfirmBox?.classList.add('hidden');
-          renderDupResults();
-        });
-        actions.appendChild(keepBtn);
+        if (showKeepAction) {
+          const keepBtn = document.createElement('button');
+          keepBtn.type = 'button';
+          keepBtn.className = 'dup-keep-btn';
+          keepBtn.textContent = isEn ? 'Keep instead' : 'Pertahankan ini';
+          keepBtn.addEventListener('click', () => {
+            grp.keepFileId = file.id;
+            dupState.selectedIds.delete(file.id);
+            dupConfirmBox?.classList.add('hidden');
+            renderDupResults();
+          });
+          actions.appendChild(keepBtn);
+        }
+        if (showSplitAction) {
+          const splitBtn = document.createElement('button');
+          splitBtn.type = 'button';
+          splitBtn.className = 'dup-split-btn';
+          splitBtn.textContent = t('dupSplitFileBtn');
+          splitBtn.title = t('dupSplitFileTitle');
+          splitBtn.addEventListener('click', () => splitFileFromVisualGroup(grp, file));
+          actions.appendChild(splitBtn);
+        }
         row.appendChild(actions);
       }
 
       card.appendChild(row);
-    }
+    });
     dupList.appendChild(card);
   });
 
@@ -2457,15 +3349,43 @@ async function restoreLastDupSnapshotForMainFolder() {
   }
   const folderKey = computeDupFolderScopeKey(sync.folderName, true);
   if (!folderKey) return;
-  const snapshot = await loadDupFolderSnapshotOnly(folderKey);
+  const [snapshot, dismissedPairs] = await Promise.all([
+    loadDupFolderSnapshotOnly(folderKey),
+    loadDismissedVisualPairs(folderKey),
+  ]);
   if (!snapshot) {
     renderDupCacheBar();
     renderDupResults();
     return;
   }
   if (!dupState.folderName) {
+    const isEn = getLang() === 'en';
     const exactGroups = Array.isArray(snapshot.exactGroups) ? snapshot.exactGroups : [];
-    const resolutionGroups = Array.isArray(snapshot.resolutionGroups) ? snapshot.resolutionGroups : [];
+    const snapResGroups = Array.isArray(snapshot.resolutionGroups) ? snapshot.resolutionGroups : [];
+    const rawVisualPairs = Array.isArray(snapshot.visualPairs) ? snapshot.visualPairs : [];
+    const filesByPath = new Map();
+    for (const g of [...exactGroups, ...snapResGroups]) {
+      for (const f of g.files || []) {
+        if (f?.relativePath) filesByPath.set(f.relativePath, f);
+      }
+    }
+    const dismissedCanonSet = getDismissedCanonSet(dismissedPairs);
+    const resolutionGroups =
+      rawVisualPairs.length > 0 && filesByPath.size > 0
+        ? rebuildResolutionGroupsFromVisualPairs(filesByPath, rawVisualPairs, dismissedCanonSet)
+        : snapResGroups.filter((g) => {
+            const files = g.files || [];
+            if (files.length < 2) return false;
+            for (let i = 0; i < files.length; i++) {
+              for (let j = i + 1; j < files.length; j++) {
+                if (!dismissedCanonSet.has(buildCanonicalPathPairKey(files[i].relativePath, files[j].relativePath))) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          });
+
     dupState = {
       folderKey,
       folderName: snapshot.folderName || sync.folderName,
@@ -2475,12 +3395,29 @@ async function restoreLastDupSnapshotForMainFolder() {
       totalFilesScanned: snapshot.totalFilesScanned || 0,
       exactGroups,
       resolutionGroups,
-      activeTab: exactGroups.length > 0 ? 'exact' : resolutionGroups.length > 0 ? 'resolution' : 'exact',
+      rawVisualPairs,
+      filesByPath,
+      dismissedPairs,
+      lastUndoDismissPairKeys: [],
+      activeTab:
+        exactGroups.length > 0
+          ? 'exact'
+          : resolutionGroups.length > 0
+            ? 'resolution'
+            : dismissedPairs.length > 0
+              ? 'dismissed'
+              : 'exact',
       selectedIds: new Set(),
       visibleLimit: DUP_PAGE_SIZE,
       filterQuery: '',
       sortBy: 'savings',
     };
+    if (dupStatusMsg && snapshot.scannedAt) {
+      const ts = formatDupTimestamp(snapshot.scannedAt);
+      dupStatusMsg.textContent = isEn
+        ? \`Showing saved snapshot (\${ts}). Click Scan to quickly verify live files before deleting.\`
+        : \`Menampilkan snapshot tersimpan (\${ts}). Klik Pindai untuk verifikasi cepat sebelum menghapus.\`;
+    }
   }
   renderDupCacheBar();
   renderDupResults();
@@ -2505,11 +3442,28 @@ async function runDuplicateScanForHandle(dirHandle, opts = {}) {
     dupLastDirHandle = dirHandle;
     dupLastIsMainSyncedFolder = isMainSyncedFolder;
 
-    const { cachedByPath, snapshot: priorSnapshot } = await loadDupFolderCache(folderKey);
+    const [{ cachedByPath, snapshot: priorSnapshot }, rawDismissedPairs] = await Promise.all([
+      loadDupFolderCache(folderKey),
+      loadDismissedVisualPairs(folderKey),
+    ]);
     const files = [];
     await walkDirectoryForMedia(dirHandle, '', files, (count) => {
       setDupProgress(true, isEn ? \`Listing media files (\${count})...\` : \`Membaca file media (\${count})...\`, 18);
     });
+
+    const livePathSet = new Set(files.map((f) => f.relativePath));
+    const missingDismissedKeys = [];
+    const dismissedPairs = [];
+    for (const rec of rawDismissedPairs || []) {
+      if (livePathSet.has(rec.pathA) && livePathSet.has(rec.pathB)) {
+        dismissedPairs.push(rec);
+      } else if (rec?.pairKey) {
+        missingDismissedKeys.push(rec.pairKey);
+      }
+    }
+    if (missingDismissedKeys.length > 0) {
+      await deleteDismissedVisualPairs(missingDismissedKeys);
+    }
 
     const cachePart = hydrateFilesFromDupCache(files, cachedByPath, forceFullRescan);
 
@@ -2626,52 +3580,14 @@ async function runDuplicateScanForHandle(dirHandle, opts = {}) {
       forceFullRescan
     );
 
-    const parent = new Map(visualCands.map((f) => [f.id, f.id]));
-    const findRoot = (id) => {
-      let c = id;
-      while (parent.get(c) !== c) c = parent.get(c);
-      return c;
-    };
-    for (const pair of visualMatchRes.matchedPairs) {
-      const a = visualCandByPath.get(pair.pathA);
-      const b = visualCandByPath.get(pair.pathB);
-      if (!a || !b) continue;
-      const ra = findRoot(a.id);
-      const rb = findRoot(b.id);
-      if (ra !== rb) parent.set(rb, ra);
-    }
-
-    const clusters = new Map();
-    for (const c of visualCands) {
-      const r = findRoot(c.id);
-      if (!clusters.has(r)) clusters.set(r, []);
-      clusters.get(r).push(c);
-    }
-    const resolutionGroups = [];
-    for (const list of clusters.values()) {
-      if (list.length < 2) continue;
-      const ordered = [...list].sort((a, b) => (b.width * b.height) - (a.width * a.height) || b.sizeBytes - a.sizeBytes);
-      let simSum = 0;
-      let cnt = 0;
-      let worstH = 0;
-      for (let i = 0; i < ordered.length; i++) {
-        for (let j = i + 1; j < ordered.length; j++) {
-          const st =
-            visualMatchRes.pairStatsByIdKey.get(\`\${ordered[i].id}::\${ordered[j].id}\`) ||
-            visualMatchRes.pairStatsByIdKey.get(\`\${ordered[j].id}::\${ordered[i].id}\`);
-          if (st) { simSum += st.similarityPct; cnt++; worstH = Math.max(worstH, st.maxHammingDist); }
-        }
-      }
-      const resSet = new Set(ordered.map((f) => \`\${f.width}x\${f.height}\`));
-      resolutionGroups.push({
-        keepFileId: ordered[0].id,
-        hasDifferentResolutions: resSet.size > 1,
-        highestRes: \`\${ordered[0].width}×\${ordered[0].height}\`,
-        matchSimilarityPct: cnt > 0 ? Number((simSum / cnt).toFixed(1)) : 99.0,
-        maxHammingDist: worstH,
-        files: ordered,
-      });
-    }
+    const dismissedCanonSet = getDismissedCanonSet(dismissedPairs);
+    const activeVisualPairs = filterVisualPairsByDismissed(visualMatchRes.matchedPairs, dismissedCanonSet);
+    const skippedDismissedCount = Math.max(0, visualMatchRes.matchedPairs.length - activeVisualPairs.length);
+    const resolutionGroups = rebuildResolutionGroupsFromVisualPairs(
+      visualCandByPath,
+      visualMatchRes.matchedPairs,
+      dismissedCanonSet
+    );
 
     // Stage 6: Persist incremental fingerprints & folder snapshot to IndexedDB
     setDupProgress(true, isEn ? 'Saving local index...' : 'Menyimpan indeks lokal...', 97);
@@ -2719,6 +3635,7 @@ async function runDuplicateScanForHandle(dirHandle, opts = {}) {
     await saveDupFolderCache(folderKey, entriesToPut, cachePart.removedPaths, nextSnapshot);
 
     const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+    const filesByPath = new Map(files.map((f) => [f.relativePath, f]));
     dupState = {
       folderKey,
       folderName: dirHandle.name,
@@ -2728,13 +3645,25 @@ async function runDuplicateScanForHandle(dirHandle, opts = {}) {
       totalFilesScanned: files.length,
       exactGroups,
       resolutionGroups,
-      activeTab: exactGroups.length > 0 ? 'exact' : resolutionGroups.length > 0 ? 'resolution' : 'exact',
+      rawVisualPairs: visualMatchRes.matchedPairs,
+      filesByPath,
+      dismissedPairs,
+      lastUndoDismissPairKeys: [],
+      activeTab:
+        exactGroups.length > 0
+          ? 'exact'
+          : resolutionGroups.length > 0
+            ? 'resolution'
+            : dismissedPairs.length > 0
+              ? 'dismissed'
+              : 'exact',
       selectedIds: new Set(),
       visibleLimit: DUP_PAGE_SIZE,
       filterQuery: '',
       sortBy: dupState.sortBy || 'savings',
     };
     setDupProgress(false, '', 100);
+    syncUndoDismissButton();
     renderDupCacheBar();
     if (dupStatusMsg) {
       const prunedPart =
@@ -2743,13 +3672,19 @@ async function runDuplicateScanForHandle(dirHandle, opts = {}) {
             ? \`, \${cachePart.removedPaths.length} pruned\`
             : \`, \${cachePart.removedPaths.length} dihapus dari indeks\`
           : '';
+      const skippedPart =
+        skippedDismissedCount > 0
+          ? isEn
+            ? \` · \${skippedDismissedCount} flagged false-positive skipped\`
+            : \` · \${skippedDismissedCount} pasangan keliru dilewati\`
+          : '';
       dupStatusMsg.textContent = forceFullRescan
         ? isEn
-          ? \`Full rescan complete in \${elapsedSec}s (\${files.length} media re-verified & indexed).\`
-          : \`Pindai penuh selesai dalam \${elapsedSec} dtk (\${files.length} media diverifikasi ulang & diindeks).\`
+          ? \`Full rescan complete in \${elapsedSec}s (\${files.length} media re-verified & indexed)\${skippedPart}.\`
+          : \`Pindai penuh selesai dalam \${elapsedSec} dtk (\${files.length} media diverifikasi ulang & diindeks)\${skippedPart}.\`
         : isEn
-          ? \`Scan complete in \${elapsedSec}s · \${cachePart.unchangedPaths.size} reused from cache, \${cachePart.changedOrNewPaths.size} new/changed\${prunedPart}.\`
-          : \`Pindai selesai dalam \${elapsedSec} dtk · \${cachePart.unchangedPaths.size} dari cache, \${cachePart.changedOrNewPaths.size} baru/berubah\${prunedPart}.\`;
+          ? \`Scan complete in \${elapsedSec}s · \${cachePart.unchangedPaths.size} reused from cache, \${cachePart.changedOrNewPaths.size} new/changed\${prunedPart}\${skippedPart}.\`
+          : \`Pindai selesai dalam \${elapsedSec} dtk · \${cachePart.unchangedPaths.size} dari cache, \${cachePart.changedOrNewPaths.size} baru/berubah\${prunedPart}\${skippedPart}.\`;
     }
     renderDupResults();
   } catch (err) {
@@ -2968,6 +3903,7 @@ dupClearCacheBtn?.addEventListener('click', async () => {
   if (!targetKey) return;
   await clearDupFolderCache(targetKey);
   dupState.cacheMeta = null;
+  dupState.lastUndoDismissPairKeys = [];
   if (dupState.isRestoredSnapshot) {
     dupState = {
       folderKey: '',
@@ -2978,6 +3914,10 @@ dupClearCacheBtn?.addEventListener('click', async () => {
       totalFilesScanned: 0,
       exactGroups: [],
       resolutionGroups: [],
+      rawVisualPairs: [],
+      filesByPath: new Map(),
+      dismissedPairs: dupState.dismissedPairs || [],
+      lastUndoDismissPairKeys: [],
       activeTab: 'exact',
       selectedIds: new Set(),
       visibleLimit: DUP_PAGE_SIZE,
@@ -2985,6 +3925,7 @@ dupClearCacheBtn?.addEventListener('click', async () => {
       sortBy: 'savings',
     };
   }
+  syncUndoDismissButton();
   renderDupCacheBar();
   renderDupResults();
   if (dupStatusMsg) dupStatusMsg.textContent = t('dupCacheCleared');
@@ -3016,6 +3957,17 @@ dupTabRes?.addEventListener('click', () => {
   dupState.activeTab = 'resolution';
   dupState.visibleLimit = DUP_PAGE_SIZE;
   renderDupResults();
+});
+dupTabDismissed?.addEventListener('click', () => {
+  dupState.activeTab = 'dismissed';
+  dupState.visibleLimit = DUP_PAGE_SIZE;
+  renderDupResults();
+});
+dupUndoDismissBtn?.addEventListener('click', () => {
+  undoLastDismiss();
+});
+dupRestoreAllBtn?.addEventListener('click', () => {
+  restoreAllDismissedPairs();
 });
 dupSelectAutoBtn?.addEventListener('click', () => {
   if (dupState.isRestoredSnapshot) return;
@@ -3083,6 +4035,20 @@ dupConfirmOkBtn?.addEventListener('click', async () => {
     })
     .filter(Boolean);
   dupState.totalFilesScanned = Math.max(0, dupState.totalFilesScanned - deleted.size);
+  if (deletedPaths.length > 0) {
+    const delSet = new Set(deletedPaths);
+    for (const p of delSet) dupState.filesByPath.delete(p);
+    dupState.rawVisualPairs = (dupState.rawVisualPairs || []).filter(
+      (pair) => !delSet.has(pair.pathA) && !delSet.has(pair.pathB)
+    );
+    const prunedDismissed = pruneDismissedPairsForDeletedPaths(dupState.dismissedPairs, deletedPaths);
+    dupState.dismissedPairs = prunedDismissed.remaining;
+    if (prunedDismissed.removedPairKeys.length > 0) {
+      await deleteDismissedVisualPairs(prunedDismissed.removedPairKeys);
+    }
+  }
+  dupState.lastUndoDismissPairKeys = [];
+  syncUndoDismissButton();
 
   if (dupState.folderKey && deletedPaths.length > 0 && dupState.cacheMeta) {
     const pruned = pruneDeletedPathsFromFolderSnapshot(dupState.cacheMeta, deletedPaths);
