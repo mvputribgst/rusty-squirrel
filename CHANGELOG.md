@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.3] - 2026-12-18
+
+### Fixed
+- **Draggable Collapsed Acorn Badge (`wa_content.js`, `fb_content.js`)**:
+  - Enabled drag-to-reposition with a 5px movement threshold directly on the collapsed acorn badge (`acornBtn`) on both WhatsApp Web and Facebook (dragging moves and saves position without expanding; tapping/clicking or pressing Enter/Space expands the dock cleanly and clamps it inside the viewport).
+- **WhatsApp Web Chat Media Filtering & Distinct Profile Photo Mode (`wa_content.js`, `background.js`)**:
+  - Removed `[data-testid="media-viewer"]` and `[data-icon="x-viewer"]` from explicit Status markers and added strict Chat Media Viewer rejection (detecting Download/Forward/Star/Zoom/React/Pin toolbars, bottom thumbnail filmstrips, and multi-button top-right bars) so the dock no longer appears when viewing regular photos or videos inside a chat.
+  - Added dedicated **Profile Photo Viewer** classification (`mode: 'profile_photo'`) with a distinct dock label (`Rusty · WA Profil` / `Rusty · WA Profile`), distinct log title, distinct saved subfolder (`WhatsApp/<Contact>/ProfilePhotos/`), distinct filename prefix (`wa_profile_...`), and support for high-res profile photo CDNs (`pps.whatsapp.net`).
+  - Prevented Popup **Show / Refresh Dock** from staying permanently pinned across normal chats once a real Status or Profile Photo viewer has been opened and closed.
+
 ## [1.17.2] - 2026-12-18
 
 ### Fixed

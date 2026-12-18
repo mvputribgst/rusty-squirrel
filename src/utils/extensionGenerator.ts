@@ -726,6 +726,7 @@ function sanitizeFolderSegment(input) {
 
 function resolveCategoryFolder(category, format) {
   const cat = String(category || '').toLowerCase();
+  if (cat === 'profile_photo' || cat === 'profile') return 'ProfilePhotos';
   if (cat === 'status') return 'Status';
   if (cat === 'reel' || cat === 'reels') return 'Reels';
   if (cat === 'story' || cat === 'stories') return 'Stories';

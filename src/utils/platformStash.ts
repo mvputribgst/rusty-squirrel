@@ -35,16 +35,24 @@ export interface WaStatusMediaCandidate {
   isHiddenOrDecorative?: boolean;
 }
 
+export type WaViewerMode = 'status' | 'profile_photo' | null;
+
 export interface WaStatusViewerSignals {
   hasExplicitViewerAttr?: boolean;
+  hasExplicitChatMediaViewer?: boolean;
+  hasChatMediaToolbar?: boolean;
+  hasMediaThumbStrip?: boolean;
   hasFullscreenOverlay?: boolean;
   hasProgressElement?: boolean;
   topThinTrackCount?: number;
+  topRightActionCount?: number;
   hasCloseOrBackControl?: boolean;
   hasPlaybackOrAudioControl?: boolean;
   hasReplyComposer?: boolean;
   hasStatusNavControl?: boolean;
   hasLargeViewerMedia?: boolean;
+  hasLargeVideoMedia?: boolean;
+  hasLargeProfilePhotoCandidate?: boolean;
 }
 
 export interface FacebookRouteTarget {
@@ -151,7 +159,9 @@ export function buildMultiPlatformSavePath(
 
   if (config.groupByCategory) {
     const cat = String(item.category || '').toLowerCase();
-    if (cat === 'status' || platform === 'whatsapp') {
+    if (cat === 'profile_photo' || cat === 'profile') {
+      folders.push('ProfilePhotos');
+    } else if (cat === 'status' || platform === 'whatsapp') {
       folders.push('Status');
     } else if (cat === 'reel' || cat === 'reels') {
       folders.push('Reels');
@@ -196,38 +206,76 @@ export function buildMultiPlatformSavePath(
 }
 
 /**
- * Mirrors wa_content.js::evaluateWaStatusViewerSignals.
- * Determines whether a WhatsApp Web Status Viewer is currently open across both
- * legacy (data-testid / data-animate-status-v3-viewer) and modern 2024–2026 StyleX
- * WhatsApp Web builds (which stripped data-testid and use plain <div> progress tracks
- * + localized ARIA controls). Strictly returns false for normal chat/list views.
+ * Mirrors wa_content.js::classifyWaViewerMode.
+ * Classifies the active WhatsApp Web fullscreen overlay into:
+ * - 'status': WhatsApp Status Viewer (legacy or modern StyleX)
+ * - 'profile_photo': Fullscreen Contact / Group / Self Profile Photo Viewer
+ * - null: Normal chat view OR Chat Media Viewer (photo/video opened inside a chat)
  */
-export function evaluateWaStatusViewerSignals(signals: WaStatusViewerSignals | null | undefined): boolean {
-  if (!signals) return false;
-  if (signals.hasExplicitViewerAttr) return true;
+export function classifyWaViewerMode(
+  signals: WaStatusViewerSignals | null | undefined
+): WaViewerMode {
+  if (!signals) return null;
+  if (signals.hasExplicitViewerAttr) return 'status';
 
-  const hasProgress = Boolean(signals.hasProgressElement) || Number(signals.topThinTrackCount || 0) >= 1;
-  const hasViewerChrome =
+  // Strictly reject Chat Media Viewer (opened when clicking a photo/video in chat)
+  if (
+    signals.hasExplicitChatMediaViewer ||
+    signals.hasChatMediaToolbar ||
+    signals.hasMediaThumbStrip
+  ) {
+    return null;
+  }
+
+  const hasProgress =
+    Boolean(signals.hasProgressElement) || Number(signals.topThinTrackCount || 0) >= 1;
+  const hasStatusChrome =
     hasProgress || Boolean(signals.hasPlaybackOrAudioControl) || Boolean(signals.hasReplyComposer);
 
   if (signals.hasFullscreenOverlay) {
-    if (hasViewerChrome) return true;
-    if (signals.hasCloseOrBackControl && (signals.hasLargeViewerMedia || signals.hasStatusNavControl)) {
-      return true;
+    if (hasStatusChrome) return 'status';
+    if (
+      signals.hasCloseOrBackControl &&
+      signals.hasStatusNavControl &&
+      signals.hasLargeViewerMedia
+    ) {
+      return 'status';
     }
-    return false;
+    // Profile Photo Viewer: clean fullscreen modal with Close button + large centered photo,
+    // no video, no status progress/reply/nav, no chat toolbar, and at most 2 top-right controls.
+    const topRightCount = Number(signals.topRightActionCount || 0);
+    if (
+      signals.hasCloseOrBackControl &&
+      !signals.hasLargeVideoMedia &&
+      !signals.hasStatusNavControl &&
+      topRightCount <= 2 &&
+      (signals.hasLargeProfilePhotoCandidate || signals.hasLargeViewerMedia)
+    ) {
+      return 'profile_photo';
+    }
+    return null;
   }
 
   // Inline / non-modal Status Viewer fallback (when WhatsApp renders directly inside #app without role="dialog")
   if (
     signals.hasCloseOrBackControl &&
-    hasViewerChrome &&
+    hasStatusChrome &&
     (signals.hasLargeViewerMedia || signals.hasReplyComposer || hasProgress)
   ) {
-    return true;
+    return 'status';
   }
 
-  return false;
+  return null;
+}
+
+/**
+ * Mirrors wa_content.js::evaluateWaStatusViewerSignals.
+ * Returns true whenever a supported WhatsApp Web viewer ('status' or 'profile_photo') is active.
+ */
+export function evaluateWaStatusViewerSignals(
+  signals: WaStatusViewerSignals | null | undefined
+): boolean {
+  return classifyWaViewerMode(signals) !== null;
 }
 
 export interface ParsedContentRange {
@@ -283,9 +331,11 @@ export function shouldPreferMainWorldFetchForWaUrl(
  */
 export function pickActiveWaStatusMediaCandidate(
   candidates: WaStatusMediaCandidate[],
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  options?: { allowProfileAvatarCdn?: boolean }
 ): number {
   if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+  const allowProfileAvatarCdn = Boolean(options?.allowProfileAvatarCdn);
   const vpW = Math.max(320, viewport.width || 1280);
   const vpH = Math.max(320, viewport.height || 800);
   const vpCx = vpW / 2;
@@ -299,9 +349,14 @@ export function pickActiveWaStatusMediaCandidate(
     if (c.width < 120 || c.height < 120) continue;
     const src = String(c.src || '').trim();
     if (c.tag !== 'canvas' && !src) continue;
-    if (c.tag === 'img' && /^(?:https?:\/\/.*(?:pps\.whatsapp\.net|static\.whatsapp\.net))/i.test(src)) {
-      // Profile avatars / static emoji sprites are served from pps.whatsapp.net or static.whatsapp.net
+    if (c.tag === 'img' && /^(?:https?:\/\/.*static\.whatsapp\.net)/i.test(src)) {
       continue;
+    }
+    if (c.tag === 'img' && /^(?:https?:\/\/.*pps\.whatsapp\.net)/i.test(src)) {
+      // Reject small/normal avatars in Status mode; allow large centered profile photo in Profile Photo Viewer mode
+      if (!allowProfileAvatarCdn || c.width < 200 || c.height < 200) {
+        continue;
+      }
     }
 
     const displayArea = c.width * c.height;

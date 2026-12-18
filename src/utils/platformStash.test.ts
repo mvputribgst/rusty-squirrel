@@ -9,6 +9,7 @@ import {
   buildMultiPlatformSavePath,
   checkRecentStashCooldown,
   classifyPlatformStashError,
+  classifyWaViewerMode,
   decodeFacebookStoryTokenIds,
   evaluateWaStatusViewerSignals,
   extractFacebookAssetFingerprint,
@@ -1042,6 +1043,174 @@ test('generated wa_hook.js and wa_content.js wire MAIN-world Service Worker fetc
   assert.doesNotThrow(() => new vm.Script(waHook, { filename: 'wa_hook.js' }));
   assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
 });
+
+test('classifyWaViewerMode distinguishes WA Status, WA Profile Photo, and strictly rejects Chat Media Viewer', () => {
+  // 1. WhatsApp Status Viewer (explicit status-v3 attr, thin top progress tracks, or reply bar) -> 'status'
+  assert.equal(classifyWaViewerMode({ hasExplicitViewerAttr: true }), 'status');
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      topThinTrackCount: 2,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    'status'
+  );
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasReplyComposer: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    'status'
+  );
+
+  // 2. Chat Media Viewer (photo or video clicked inside a chat) -> MUST return null!
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasExplicitChatMediaViewer: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    null
+  );
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasChatMediaToolbar: true,
+      hasPlaybackOrAudioControl: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+      hasLargeVideoMedia: true,
+    }),
+    null
+  );
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasMediaThumbStrip: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+    }),
+    null
+  );
+  // Fallback guard: chat photo lightbox with 4 top-right action buttons (no progress/reply) -> null
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+      topRightActionCount: 4,
+    }),
+    null
+  );
+
+  // 3. Profile Photo Viewer (clean fullscreen modal with Close button + centered photo, <=2 top-right buttons, no video/status chrome) -> 'profile_photo'
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: true,
+      hasLargeProfilePhotoCandidate: true,
+      topRightActionCount: 1,
+    }),
+    'profile_photo'
+  );
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+      hasLargeVideoMedia: false,
+      topRightActionCount: 2,
+    }),
+    'profile_photo'
+  );
+
+  // Fullscreen video with only Close button (not a profile photo, no status chrome) -> null
+  assert.equal(
+    classifyWaViewerMode({
+      hasFullscreenOverlay: true,
+      hasCloseOrBackControl: true,
+      hasLargeViewerMedia: true,
+      hasLargeVideoMedia: true,
+      topRightActionCount: 1,
+    }),
+    null
+  );
+});
+
+test('WA Profile Photo uses distinct ProfilePhotos folder, wa_profile_ filename, allows large pps.whatsapp.net only in profile_photo mode, and collapsed badge is draggable', () => {
+  const profilePath = buildMultiPlatformSavePath(
+    {
+      platform: 'whatsapp',
+      username: 'Budi_Santoso',
+      category: 'profile_photo',
+      format: 'photo',
+      shortcode: 'wa_profile_abc12',
+      takenAt: '2026-12-18',
+      ext: 'jpg',
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(
+    profilePath,
+    'RustySquirrel/WhatsApp/Budi_Santoso/ProfilePhotos/Budi_Santoso_2026-12-18_wa_profile_abc12.jpg'
+  );
+
+  const viewport = { width: 1440, height: 900 };
+  const ppsCandidates = [
+    {
+      tag: 'img' as const,
+      src: 'https://pps.whatsapp.net/v/t61.24694-24/small_avatar.jpg',
+      width: 140,
+      height: 140,
+      centerX: 120,
+      centerY: 60,
+      insideStatusOverlay: true,
+    },
+    {
+      tag: 'img' as const,
+      src: 'https://pps.whatsapp.net/v/t61.24694-24/full_profile_photo.jpg',
+      width: 640,
+      height: 640,
+      centerX: 720,
+      centerY: 450,
+      insideStatusOverlay: true,
+    },
+  ];
+  // Status mode must reject pps.whatsapp.net avatars
+  assert.equal(pickActiveWaStatusMediaCandidate(ppsCandidates, viewport), -1);
+  // Profile photo mode must select the large centered pps.whatsapp.net photo and skip the small header avatar
+  assert.equal(
+    pickActiveWaStatusMediaCandidate(ppsCandidates, viewport, { allowProfileAvatarCdn: true }),
+    1
+  );
+
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+  const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
+  const bgJs = files.find((f) => f.path === 'background.js')!.content;
+
+  assert.ok(waContent.includes('classifyWaViewerMode'));
+  assert.ok(waContent.includes("dockTitleProfile: 'Rusty · WA Profil'"));
+  assert.ok(waContent.includes("dockTitleProfile: 'Rusty · WA Profile'"));
+  assert.ok(waContent.includes('hasExplicitChatMediaViewer'));
+  assert.ok(waContent.includes('hasChatMediaToolbar'));
+  assert.ok(waContent.includes('hasMediaThumbStrip'));
+  assert.ok(waContent.includes("isProfile ? 'wa_profile_' : 'wa_'"));
+  assert.ok(waContent.includes('enableDrag(acornBtn, dock,'));
+  assert.ok(waContent.includes('clampDockIntoViewport'));
+  assert.ok(fbContent.includes('enableDrag(acornBtn, dock, mode,'));
+  assert.ok(fbContent.includes('clampFbDockIntoViewport'));
+  assert.ok(bgJs.includes("if (cat === 'profile_photo' || cat === 'profile') return 'ProfilePhotos';"));
+
+  assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(bgJs, { filename: 'background.js' }));
+});
+
 
 
 

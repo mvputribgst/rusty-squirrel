@@ -316,24 +316,33 @@ export function generateExtraPlatformScripts(params: {
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let stashBusy = false;
   let manualDockPinned = false;
+  let sawActiveViewerWhilePinned = false;
+  let activeViewerMode = 'status';
+  let onViewerModeUpdate = null;
   const diagLogs = [];
   let onDiagLogUpdate = null;
 
   const WA_I18N = {
     id: {
       dockTitle: 'Rusty · WA Status',
+      dockTitleProfile: 'Rusty · WA Profil',
       stashBtn: 'Stash',
       stashing: 'Memungut...',
       waitingMedia: 'Menunggu media...',
       stashed: '✓ Stashed',
       failed: 'Gagal',
       stashTitle: 'Stash — memungut foto/video Status yang sedang tampil',
+      stashTitleProfile: 'Stash — memungut foto profil WhatsApp yang sedang tampil',
       noMedia: 'Status ini berupa teks atau media belum termuat penuh.',
+      noMediaProfile: 'Foto profil belum termuat penuh.',
       stashedOk: 'Rusty memungut Status dari {contact}.',
       stashedDirect: 'Rusty memungut Status dari {contact} ke "{folder}".',
+      stashedProfileOk: 'Rusty memungut Foto Profil {contact}.',
+      stashedProfileDirect: 'Rusty memungut Foto Profil {contact} ke "{folder}".',
       stashedFallbackDirect: 'Tersimpan ke Downloads standar (izin Direct Folder perlu diperbarui di Pengaturan).',
       stashedOversized: 'Video Status besar dari {contact} disimpan langsung lewat unduhan browser.',
       stashedLocalFallback: 'Status dari {contact} disimpan lewat unduhan lokal browser.',
+      stashedProfileLocalFallback: 'Foto Profil {contact} disimpan lewat unduhan lokal browser.',
       stashErr: 'Gagal memungut Status: {error}',
       errContextInvalidated: 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
       errTimeout: 'Waktu habis saat mengambil media — tunggu sebentar lalu klik Stash lagi.',
@@ -344,30 +353,38 @@ export function generateExtraPlatformScripts(params: {
       errDisk: 'Gagal menyimpan file ke disk — periksa izin unduhan browser atau ruang penyimpanan.',
       errPermission: 'Izin situs atau folder ditolak — periksa halaman Pengaturan Rusty Squirrel.',
       collapseTitle: 'Kecilkan dock jadi ikon buah ek',
-      expandTitle: 'Buka dock Rusty · WA Status',
+      expandTitle: 'Buka dock Rusty · WA Status (geser untuk memindahkan)',
+      expandTitleProfile: 'Buka dock Rusty · WA Profil (geser untuk memindahkan)',
       dragTitle: 'Geser untuk memindahkan posisi dock',
       reconfirmFolderBtn: 'Konfirmasi 1 Folder Utama →',
       logShort: 'Log ({count})',
       logHideShort: 'Tutup Log',
       diagLogTitle: 'Log Diagnostik · WA Status',
+      diagLogTitleProfile: 'Log Diagnostik · WA Profil',
       copyLog: 'Salin Log',
       copiedLog: 'Tersalin!',
       clearLog: 'Hapus',
     },
     en: {
       dockTitle: 'Rusty · WA Status',
+      dockTitleProfile: 'Rusty · WA Profile',
       stashBtn: 'Stash',
       stashing: 'Stashing...',
       waitingMedia: 'Waiting for media...',
       stashed: '✓ Stashed',
       failed: 'Failed',
       stashTitle: 'Stash — save the active Status photo or video',
+      stashTitleProfile: 'Stash — save the active WhatsApp profile photo',
       noMedia: 'This Status is text-only or media has not finished loading.',
+      noMediaProfile: 'Profile photo has not finished loading.',
       stashedOk: 'Rusty stashed Status from {contact}.',
       stashedDirect: 'Rusty stashed Status from {contact} into "{folder}".',
+      stashedProfileOk: 'Rusty stashed Profile Photo of {contact}.',
+      stashedProfileDirect: 'Rusty stashed Profile Photo of {contact} into "{folder}".',
       stashedFallbackDirect: 'Saved to standard Downloads (Direct Folder permission needs re-confirming in Settings).',
       stashedOversized: 'Large Status video from {contact} saved directly via browser download.',
       stashedLocalFallback: 'Status from {contact} saved via local browser download.',
+      stashedProfileLocalFallback: 'Profile Photo of {contact} saved via local browser download.',
       stashErr: 'Could not stash Status: {error}',
       errContextInvalidated: 'Extension was reloaded — refresh this tab (F5) and click Stash again.',
       errTimeout: 'Request timed out while preparing media — wait a moment and try Stash again.',
@@ -378,12 +395,14 @@ export function generateExtraPlatformScripts(params: {
       errDisk: 'Could not write file to disk — check browser download permissions or free disk space.',
       errPermission: 'Site or folder permission was denied — check Rusty Squirrel Settings.',
       collapseTitle: 'Collapse dock to acorn icon',
-      expandTitle: 'Expand Rusty · WA Status dock',
+      expandTitle: 'Expand Rusty · WA Status dock (drag to move)',
+      expandTitleProfile: 'Expand Rusty · WA Profile dock (drag to move)',
       dragTitle: 'Drag to reposition dock',
       reconfirmFolderBtn: 'Confirm Unified Main Folder →',
       logShort: 'Log ({count})',
       logHideShort: 'Hide Log',
       diagLogTitle: 'Diagnostic Log · WA Status',
+      diagLogTitleProfile: 'Diagnostic Log · WA Profile',
       copyLog: 'Copy Log',
       copiedLog: 'Copied!',
       clearLog: 'Clear',
@@ -551,31 +570,53 @@ export function generateExtraPlatformScripts(params: {
     return fallbackFormat === 'video' ? 'mp4' : 'jpg';
   }
 
-  function evaluateWaStatusViewerSignals(signals) {
-    if (!signals) return false;
-    if (signals.hasExplicitViewerAttr) return true;
+  function classifyWaViewerMode(signals) {
+    if (!signals) return null;
+    if (signals.hasExplicitViewerAttr) return 'status';
+    if (
+      signals.hasExplicitChatMediaViewer ||
+      signals.hasChatMediaToolbar ||
+      signals.hasMediaThumbStrip
+    ) {
+      return null;
+    }
     const hasProgress = Boolean(signals.hasProgressElement) || Number(signals.topThinTrackCount || 0) >= 1;
-    const hasViewerChrome =
+    const hasStatusChrome =
       hasProgress || Boolean(signals.hasPlaybackOrAudioControl) || Boolean(signals.hasReplyComposer);
     if (signals.hasFullscreenOverlay) {
-      if (hasViewerChrome) return true;
-      if (signals.hasCloseOrBackControl && (signals.hasLargeViewerMedia || signals.hasStatusNavControl)) {
-        return true;
+      if (hasStatusChrome) return 'status';
+      if (signals.hasCloseOrBackControl && signals.hasStatusNavControl && signals.hasLargeViewerMedia) {
+        return 'status';
       }
-      return false;
+      const topRightCount = Number(signals.topRightActionCount || 0);
+      if (
+        signals.hasCloseOrBackControl &&
+        !signals.hasLargeVideoMedia &&
+        !signals.hasStatusNavControl &&
+        topRightCount <= 2 &&
+        (signals.hasLargeProfilePhotoCandidate || signals.hasLargeViewerMedia)
+      ) {
+        return 'profile_photo';
+      }
+      return null;
     }
     if (
       signals.hasCloseOrBackControl &&
-      hasViewerChrome &&
+      hasStatusChrome &&
       (signals.hasLargeViewerMedia || signals.hasReplyComposer || hasProgress)
     ) {
-      return true;
+      return 'status';
     }
-    return false;
+    return null;
   }
 
-  function pickActiveWaStatusMediaCandidate(candidates, viewport) {
+  function evaluateWaStatusViewerSignals(signals) {
+    return classifyWaViewerMode(signals) !== null;
+  }
+
+  function pickActiveWaStatusMediaCandidate(candidates, viewport, options) {
     if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+    const allowProfileAvatarCdn = Boolean(options?.allowProfileAvatarCdn);
     const vpW = Math.max(320, viewport.width || 1280);
     const vpH = Math.max(320, viewport.height || 800);
     const vpCx = vpW / 2;
@@ -588,8 +629,13 @@ export function generateExtraPlatformScripts(params: {
       if (c.width < 120 || c.height < 120) continue;
       const src = String(c.src || '').trim();
       if (c.tag !== 'canvas' && !src) continue;
-      if (c.tag === 'img' && /^(?:https?:\\/\\/.*(?:pps\\.whatsapp\\.net|static\\.whatsapp\\.net))/i.test(src)) {
+      if (c.tag === 'img' && /^(?:https?:\\/\\/.*static\\.whatsapp\\.net)/i.test(src)) {
         continue;
+      }
+      if (c.tag === 'img' && /^(?:https?:\\/\\/.*pps\\.whatsapp\\.net)/i.test(src)) {
+        if (!allowProfileAvatarCdn || c.width < 200 || c.height < 200) {
+          continue;
+        }
       }
       const displayArea = c.width * c.height;
       const naturalArea =
@@ -677,11 +723,13 @@ export function generateExtraPlatformScripts(params: {
 
   function collectWaStatusViewerSignals(scope, isFullscreenOverlay) {
     const root = scope || document;
+    const vpW = window.innerWidth || 1280;
     const vpH = window.innerHeight || 800;
 
+    // Strictly Status-only markers (NEVER x-viewer or media-viewer which also appear on Chat Media & Profile Photo viewers)
     const hasExplicitViewerAttr = Boolean(
       root.querySelector?.(
-        '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"], [data-testid="status-v3-reply"], [data-icon="x-viewer"], [data-icon^="status-v3-"]'
+        '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"], [data-testid="status-v3-reply"], [data-icon^="status-v3-"]'
       ) ||
         (root instanceof Element &&
           root.matches?.('[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"]'))
@@ -690,17 +738,35 @@ export function generateExtraPlatformScripts(params: {
       return { hasExplicitViewerAttr: true, hasFullscreenOverlay: Boolean(isFullscreenOverlay) };
     }
 
+    const hasExplicitChatMediaViewer = Boolean(
+      root.querySelector?.(
+        '[data-testid="media-viewer"], [data-animate-media-viewer="true"], [data-testid="media-canvas"]'
+      ) ||
+        (root instanceof Element &&
+          root.matches?.('[data-testid="media-viewer"], [data-animate-media-viewer="true"]'))
+    );
+    if (hasExplicitChatMediaViewer) {
+      return { hasExplicitChatMediaViewer: true, hasFullscreenOverlay: Boolean(isFullscreenOverlay) };
+    }
+
     const hasProgressElement = hasTopStatusProgressBars(root);
     let hasCloseOrBackControl = false;
     let hasPlaybackOrAudioControl = false;
     let hasReplyComposer = false;
     let hasStatusNavControl = false;
+    let hasChatMediaToolbar = false;
+    let topRightActionCount = 0;
+
+    const chatMediaLabelRe =
+      /\\b(?:download|unduh|forward|teruskan|star|unstar|beri bintang|hapus bintang|berbintang|zoom in|zoom out|perbesar|perkecil|rotate|putar foto|putar gambar|go to message|buka pesan|lihat di chat|show in chat|view in chat|pin|unpin|sematkan|lepas sematan|add reaction|tambah reaksi|react|reaksi)\\b/i;
+    const chatMediaIconRe =
+      /(?:^|-)(?:download|forward|zoom-in|zoom-out|rotate|star-filled|star-outline|unstar|reaction|add-reaction|smiley-reaction|pin|unpin)(?:$|-)/i;
 
     const controls = root.querySelectorAll('button, [role="button"], [data-icon], [contenteditable="true"], input, textarea');
     let inspected = 0;
     for (const ctrl of controls) {
       inspected++;
-      if (inspected > 350) break;
+      if (inspected > 380) break;
       if (ctrl.closest(\`#\${DOCK_ID}\`) || ctrl.closest('#pane-side')) continue;
       const r = ctrl.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
@@ -713,6 +779,26 @@ export function generateExtraPlatformScripts(params: {
         .join(' ')
         .trim();
       const icon = String(ctrl.getAttribute('data-icon') || '').trim();
+
+      if (
+        (isFullscreenOverlay || r.top <= 145) &&
+        (chatMediaLabelRe.test(label) || chatMediaIconRe.test(icon) || icon === 'star' || icon === 'ic-star')
+      ) {
+        hasChatMediaToolbar = true;
+      }
+
+      if (
+        isFullscreenOverlay &&
+        ctrl.matches('button, [role="button"]') &&
+        r.top >= 0 &&
+        r.top <= 125 &&
+        r.left >= vpW * 0.45 &&
+        r.width >= 18 &&
+        r.height >= 18 &&
+        r.width <= 140
+      ) {
+        topRightActionCount++;
+      }
 
       if (r.top >= 0 && r.top <= 145) {
         if (
@@ -727,7 +813,6 @@ export function generateExtraPlatformScripts(params: {
         /\\b(?:pause|play|jeda|putar|mute|unmute|bisukan|bunyikan|suarakan)\\b/i.test(label) ||
         /(?:pause|play|mute|volume|audio-unmuted|audio-muted)/i.test(icon)
       ) {
-        // Avoid matching voice-note play buttons inside chat messages unless inside a fullscreen overlay or top header
         if (isFullscreenOverlay || r.top <= 150) {
           hasPlaybackOrAudioControl = true;
         }
@@ -751,52 +836,104 @@ export function generateExtraPlatformScripts(params: {
     }
 
     let hasLargeViewerMedia = false;
+    let hasLargeVideoMedia = false;
+    let hasLargeProfilePhotoCandidate = false;
+    let bottomThumbCount = 0;
     const mediaNodes = root.querySelectorAll('video, img, canvas');
     for (const el of mediaNodes) {
       if (el.closest(\`#\${DOCK_ID}\`) || el.closest('#pane-side')) continue;
       const r = el.getBoundingClientRect();
+      if (r.right <= 0 || r.left >= vpW || r.bottom <= 0 || r.top >= vpH) continue;
+
+      if (
+        isFullscreenOverlay &&
+        r.top >= vpH * 0.76 &&
+        r.width >= 26 &&
+        r.width <= 115 &&
+        r.height >= 26 &&
+        r.height <= 115
+      ) {
+        bottomThumbCount++;
+      }
+
       if (r.width < 160 || r.height < 160) continue;
-      if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) continue;
       const tag = el.tagName.toLowerCase();
-      const src = tag === 'video' ? (el.currentSrc || el.src || el.querySelector('source')?.src || '') : tag === 'img' ? (el.currentSrc || el.src || '') : 'canvas';
-      if (tag === 'img' && /^(?:https?:\\/\\/.*(?:pps\\.whatsapp\\.net|static\\.whatsapp\\.net))/i.test(src)) continue;
+      const src =
+        tag === 'video'
+          ? el.currentSrc || el.src || el.querySelector('source')?.src || ''
+          : tag === 'img'
+            ? el.currentSrc || el.src || ''
+            : 'canvas';
+      if (tag === 'img' && /^(?:https?:\\/\\/.*static\\.whatsapp\\.net)/i.test(src)) continue;
       if (isElementBlurredBackdrop(el)) continue;
-      if (tag === 'video' || tag === 'canvas' || src.startsWith('blob:') || src.startsWith('data:image/')) {
+
+      if (tag === 'video') {
         hasLargeViewerMedia = true;
-        break;
+        hasLargeVideoMedia = true;
+        continue;
+      }
+
+      const cx = r.left + r.width / 2;
+      const isCenteredLargePhoto =
+        tag === 'img' &&
+        r.width >= 200 &&
+        r.height >= 200 &&
+        Math.abs(cx - vpW / 2) <= vpW * 0.35;
+
+      if (tag === 'img' && /^(?:https?:\\/\\/.*pps\\.whatsapp\\.net)/i.test(src)) {
+        if (isCenteredLargePhoto) {
+          hasLargeProfilePhotoCandidate = true;
+        }
+        continue;
+      }
+
+      if (tag === 'canvas' || src.startsWith('blob:') || src.startsWith('data:image/')) {
+        hasLargeViewerMedia = true;
+        if (isCenteredLargePhoto) {
+          hasLargeProfilePhotoCandidate = true;
+        }
+      } else if (isCenteredLargePhoto && /^https?:\\/\\/.*whatsapp\\.net/i.test(src)) {
+        hasLargeProfilePhotoCandidate = true;
       }
     }
 
+    const hasMediaThumbStrip = isFullscreenOverlay && bottomThumbCount >= 3;
     const topThinTrackCount =
-      !hasProgressElement && (isFullscreenOverlay || hasCloseOrBackControl)
+      !hasProgressElement && !hasChatMediaToolbar && (isFullscreenOverlay || hasCloseOrBackControl)
         ? countTopThinProgressTracks(root)
         : 0;
 
     return {
       hasExplicitViewerAttr: false,
+      hasExplicitChatMediaViewer: false,
+      hasChatMediaToolbar,
+      hasMediaThumbStrip,
       hasFullscreenOverlay: Boolean(isFullscreenOverlay),
       hasProgressElement,
       topThinTrackCount,
+      topRightActionCount,
       hasCloseOrBackControl,
       hasPlaybackOrAudioControl,
       hasReplyComposer,
       hasStatusNavControl,
       hasLargeViewerMedia,
+      hasLargeVideoMedia,
+      hasLargeProfilePhotoCandidate,
     };
   }
 
-  function findActiveStatusOverlay() {
+  function findActiveWaViewer() {
     const vpW = window.innerWidth || 1280;
     const vpH = window.innerHeight || 800;
 
-    // 1. Explicit WhatsApp Web Status Viewer markers (legacy + current)
+    // 1. Explicit WhatsApp Web Status-only Viewer markers (never media-viewer!)
     const explicit = document.querySelector(
-      '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"], [data-testid="media-viewer"]'
+      '[data-animate-status-v3-viewer="true"], [data-testid="status-v3-viewer"]'
     );
     if (explicit) {
       const r = explicit.getBoundingClientRect();
       if (r.width >= vpW * 0.55 && r.height >= vpH * 0.55) {
-        return explicit;
+        return { overlay: explicit, mode: 'status' };
       }
     }
 
@@ -819,28 +956,37 @@ export function generateExtraPlatformScripts(params: {
       }
     }
 
+    let profileFallback = null;
     for (const el of candidateSet) {
-      // Skip the base chat workspace container if it contains #pane-side (chat sidebar)
       if (el.querySelector('#pane-side')) continue;
       const signals = collectWaStatusViewerSignals(el, true);
-      if (evaluateWaStatusViewerSignals(signals)) {
-        return el;
+      const mode = classifyWaViewerMode(signals);
+      if (mode === 'status') {
+        return { overlay: el, mode: 'status' };
+      }
+      if (mode === 'profile_photo' && !profileFallback) {
+        profileFallback = { overlay: el, mode: 'profile_photo' };
       }
     }
+    if (profileFallback) return profileFallback;
 
-    // 3. Inline / non-modal Status Viewer fallback (when WhatsApp mounts Status Viewer without a separate dialog portal)
+    // 3. Inline / non-modal Status Viewer fallback (Status only; never triggers on chat media or profile photos)
     const docSignals = collectWaStatusViewerSignals(document, false);
-    if (evaluateWaStatusViewerSignals(docSignals)) {
-      return document.body;
+    if (classifyWaViewerMode(docSignals) === 'status') {
+      return { overlay: document.body, mode: 'status' };
     }
 
     return null;
   }
 
+  function findActiveStatusOverlay() {
+    return findActiveWaViewer()?.overlay || null;
+  }
+
   function detectStatusContactName(overlay) {
     const scope = overlay || document;
     const uiWordRe =
-      /^(?:status|tutup|close|back|kembali|pause|jeda|play|putar|mute|unmute|bisukan|bunyikan|suarakan|reply|balas|menu|more|lainnya|previous|next|sebelumnya|berikutnya|exit|keluar)$/i;
+      /^(?:status|tutup|close|back|kembali|pause|jeda|play|putar|mute|unmute|bisukan|bunyikan|suarakan|reply|balas|menu|more|lainnya|previous|next|sebelumnya|berikutnya|exit|keluar|profile photo|foto profil|view photo|lihat foto|change profile photo|ubah foto profil|take photo|ambil foto|upload photo|unggah foto|remove photo|hapus foto)$/i;
     const explicitSelectors = [
       '[data-testid="status-v3-contact-name"]',
       '[data-testid="conversation-info-header-chat-title"]',
@@ -862,7 +1008,7 @@ export function generateExtraPlatformScripts(params: {
       }
     }
 
-    // Fallback: inspect top-zone text spans inside the Status Viewer
+    // Fallback: inspect top-zone text spans inside the Viewer
     const spans = Array.from(scope.querySelectorAll('span[dir="auto"], span[title], div[dir="auto"]'));
     for (const sp of spans) {
       if (sp.closest(\`#\${DOCK_ID}\`) || sp.closest('#pane-side')) continue;
@@ -883,7 +1029,7 @@ export function generateExtraPlatformScripts(params: {
     return 'whatsapp_contact';
   }
 
-  function findActiveStatusMedia(overlay) {
+  function findActiveStatusMedia(overlay, viewerMode = activeViewerMode) {
     const scope = overlay || document;
     const isScopedOverlay = Boolean(overlay && overlay !== document.body);
     const nodes = Array.from(scope.querySelectorAll('video, img, canvas'));
@@ -922,10 +1068,14 @@ export function generateExtraPlatformScripts(params: {
       elements.push(el);
     }
 
-    const idx = pickActiveWaStatusMediaCandidate(candidates, {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    });
+    const idx = pickActiveWaStatusMediaCandidate(
+      candidates,
+      {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      { allowProfileAvatarCdn: viewerMode === 'profile_photo' }
+    );
     if (idx >= 0) {
       return { el: elements[idx], meta: candidates[idx] };
     }
@@ -993,7 +1143,7 @@ export function generateExtraPlatformScripts(params: {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function waitForReadyStatusMedia(initialOverlay, initialFound, maxWaitMs = 5500) {
+  async function waitForReadyStatusMedia(initialOverlay, initialFound, maxWaitMs = 5500, viewerMode = activeViewerMode) {
     let overlay = initialOverlay;
     let found = initialFound;
     const isMediaReady = (cand) => {
@@ -1018,8 +1168,9 @@ export function generateExtraPlatformScripts(params: {
     const started = Date.now();
     while (Date.now() - started < maxWaitMs) {
       await sleepMs(250);
-      overlay = findActiveStatusOverlay() || overlay;
-      const latest = findActiveStatusMedia(overlay);
+      const active = findActiveWaViewer();
+      overlay = active?.overlay || overlay;
+      const latest = findActiveStatusMedia(overlay, active?.mode || viewerMode);
       if (latest) found = latest;
       if (isMediaReady(found)) {
         return { overlay, found, waitedMs: Date.now() - started };
@@ -1273,8 +1424,31 @@ export function generateExtraPlatformScripts(params: {
           };
         }
       } catch (err) {
-        if (err?.name === 'SecurityError') throw new Error('wa_tainted_canvas');
+        if (err?.name === 'SecurityError') {
+          // For remote CDN profile photos (e.g. pps.whatsapp.net) that block CORS canvas reads,
+          // let background.js download the URL directly via chrome.downloads / host fetch.
+          if (/^https?:\\/\\//i.test(src)) {
+            return {
+              remoteUrlFallback: src,
+              format: 'photo',
+              ext: 'jpg',
+              width: el.naturalWidth || Math.round(meta.width),
+              height: el.naturalHeight || Math.round(meta.height),
+            };
+          }
+          throw new Error('wa_tainted_canvas');
+        }
       }
+    }
+
+    if (meta.tag === 'img' && /^https?:\\/\\//i.test(src)) {
+      return {
+        remoteUrlFallback: src,
+        format: 'photo',
+        ext: 'jpg',
+        width: el.naturalWidth || Math.round(meta.width),
+        height: el.naturalHeight || Math.round(meta.height),
+      };
     }
 
     if (meta.tag === 'video' && el.readyState < 2) {
@@ -1301,12 +1475,23 @@ export function generateExtraPlatformScripts(params: {
     return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
   }
 
+  function clampDockIntoViewport(dock) {
+    if (!dock || dock.style.left === 'auto' || !dock.style.left) return;
+    const rect = dock.getBoundingClientRect();
+    const maxLeft = Math.max(8, (window.innerWidth || 1280) - Math.max(rect.width, 44) - 8);
+    const maxTop = Math.max(8, (window.innerHeight || 800) - Math.max(rect.height, 44) - 8);
+    const clampedLeft = Math.max(8, Math.min(maxLeft, rect.left));
+    const clampedTop = Math.max(8, Math.min(maxTop, rect.top));
+    dock.style.left = \`\${Math.round(clampedLeft)}px\`;
+    dock.style.top = \`\${Math.round(clampedTop)}px\`;
+  }
+
   function applySavedDockPos(dock) {
     try {
       const saved = JSON.parse(localStorage.getItem(DOCK_POS_KEY) || 'null');
       if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
-        const left = Math.max(12, Math.min(window.innerWidth - 120, saved.left));
-        const top = Math.max(12, Math.min(window.innerHeight - 64, saved.top));
+        const left = Math.max(12, Math.min(window.innerWidth - 52, saved.left));
+        const top = Math.max(12, Math.min(window.innerHeight - 52, saved.top));
         dock.style.left = \`\${left}px\`;
         dock.style.top = \`\${top}px\`;
         dock.style.right = 'auto';
@@ -1322,57 +1507,86 @@ export function generateExtraPlatformScripts(params: {
     dock.style.top = 'auto';
   }
 
-  function enableDrag(handle, dock) {
+  function enableDrag(handle, dock, options = {}) {
     let dragging = false;
+    let moved = false;
     let startX = 0;
     let startY = 0;
     let origLeft = 0;
     let origTop = 0;
-    handle.style.cursor = 'grab';
-    handle.title = t('dragTitle');
+    const idleCursor = options.idleCursor || 'grab';
+    handle.style.cursor = idleCursor;
+    handle.style.touchAction = 'none';
+    if (!options.preserveTitle) {
+      handle.title = t('dragTitle');
+    }
     handle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       dragging = true;
-      handle.style.cursor = 'grabbing';
+      moved = false;
       const rect = dock.getBoundingClientRect();
       startX = e.clientX;
       startY = e.clientY;
       origLeft = rect.left;
       origTop = rect.top;
-      dock.style.left = \`\${origLeft}px\`;
-      dock.style.top = \`\${origTop}px\`;
-      dock.style.right = 'auto';
-      dock.style.bottom = 'auto';
       handle.setPointerCapture?.(e.pointerId);
       e.preventDefault();
     });
-    window.addEventListener('pointermove', (e) => {
+    const onPointerMove = (e) => {
       if (!dragging) return;
-      const nextLeft = Math.max(8, Math.min(window.innerWidth - dock.offsetWidth - 8, origLeft + (e.clientX - startX)));
-      const nextTop = Math.max(8, Math.min(window.innerHeight - dock.offsetHeight - 8, origTop + (e.clientY - startY)));
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) >= 5) {
+        moved = true;
+        handle.style.cursor = 'grabbing';
+        dock.style.left = \`\${origLeft}px\`;
+        dock.style.top = \`\${origTop}px\`;
+        dock.style.right = 'auto';
+        dock.style.bottom = 'auto';
+      }
+      if (!moved) return;
+      const nextLeft = Math.max(8, Math.min(window.innerWidth - dock.offsetWidth - 8, origLeft + dx));
+      const nextTop = Math.max(8, Math.min(window.innerHeight - dock.offsetHeight - 8, origTop + dy));
       dock.style.left = \`\${nextLeft}px\`;
       dock.style.top = \`\${nextTop}px\`;
-    });
-    window.addEventListener('pointerup', () => {
+    };
+    const onPointerEnd = (e) => {
       if (!dragging) return;
       dragging = false;
-      handle.style.cursor = 'grab';
-      const rect = dock.getBoundingClientRect();
+      handle.style.cursor = idleCursor;
       try {
-        localStorage.setItem(DOCK_POS_KEY, JSON.stringify({ left: rect.left, top: rect.top }));
+        handle.releasePointerCapture?.(e.pointerId);
       } catch {
-        // Ignore storage errors
+        // Ignore release errors
       }
-    });
+      if (moved) {
+        const rect = dock.getBoundingClientRect();
+        try {
+          localStorage.setItem(DOCK_POS_KEY, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+        } catch {
+          // Ignore storage errors
+        }
+      } else if (typeof options.onTap === 'function') {
+        options.onTap();
+      }
+    };
+    handle.addEventListener('pointermove', onPointerMove);
+    handle.addEventListener('pointerup', onPointerEnd);
+    handle.addEventListener('pointercancel', onPointerEnd);
   }
 
-  function renderDock() {
+  function renderDock(viewerMode = activeViewerMode) {
+    activeViewerMode = viewerMode === 'profile_photo' ? 'profile_photo' : 'status';
     const existing = document.getElementById(DOCK_ID);
-    if (existing) return existing;
+    if (existing) {
+      onViewerModeUpdate?.(activeViewerMode);
+      return existing;
+    }
 
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
     dock.dataset.rustyWaDock = '1';
+    dock.dataset.rustyWaMode = activeViewerMode;
     dock.style.cssText =
       'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));box-sizing:border-box;';
     applySavedDockPos(dock);
@@ -1389,7 +1603,7 @@ export function generateExtraPlatformScripts(params: {
     iconImg.alt = 'Rusty Squirrel';
     iconImg.style.cssText = 'width:18px;height:18px;border-radius:5px;flex-shrink:0;pointer-events:none;';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = t('dockTitle');
+    titleSpan.textContent = activeViewerMode === 'profile_photo' ? t('dockTitleProfile') : t('dockTitle');
     titleSpan.style.cssText = 'font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;';
     brand.appendChild(iconImg);
     brand.appendChild(titleSpan);
@@ -1397,7 +1611,7 @@ export function generateExtraPlatformScripts(params: {
 
     const stashBtn = document.createElement('button');
     stashBtn.type = 'button';
-    stashBtn.title = t('stashTitle');
+    stashBtn.title = activeViewerMode === 'profile_photo' ? t('stashTitleProfile') : t('stashTitle');
     stashBtn.innerHTML = \`\${createDownloadSvg()}<span>\${t('stashBtn')}</span>\`;
     stashBtn.style.cssText =
       'height:28px;padding:0 12px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;';
@@ -1412,11 +1626,11 @@ export function generateExtraPlatformScripts(params: {
 
     const acornBtn = document.createElement('button');
     acornBtn.type = 'button';
-    acornBtn.title = t('expandTitle');
-    acornBtn.setAttribute('aria-label', t('expandTitle'));
+    acornBtn.title = activeViewerMode === 'profile_photo' ? t('expandTitleProfile') : t('expandTitle');
+    acornBtn.setAttribute('aria-label', acornBtn.title);
     acornBtn.innerHTML = createAcornSvg(20);
     acornBtn.style.cssText =
-      'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
+      'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:grab;padding:0;touch-action:none;';
 
     const statusRow = document.createElement('div');
     statusRow.style.cssText =
@@ -1571,6 +1785,18 @@ export function generateExtraPlatformScripts(params: {
       renderLogs(diagLogs);
     });
 
+    const applyViewerModeUi = (mode) => {
+      const isProfile = mode === 'profile_photo';
+      dock.dataset.rustyWaMode = isProfile ? 'profile_photo' : 'status';
+      titleSpan.textContent = isProfile ? t('dockTitleProfile') : t('dockTitle');
+      stashBtn.title = isProfile ? t('stashTitleProfile') : t('stashTitle');
+      acornBtn.title = isProfile ? t('expandTitleProfile') : t('expandTitle');
+      acornBtn.setAttribute('aria-label', acornBtn.title);
+      logHeaderTitle.textContent = isProfile ? t('diagLogTitleProfile') : t('diagLogTitle');
+    };
+    onViewerModeUpdate = applyViewerModeUi;
+    applyViewerModeUi(activeViewerMode);
+
     const setCollapsed = (collapsed) => {
       isCollapsed = collapsed;
       mainRow.style.display = collapsed ? 'none' : 'flex';
@@ -1579,15 +1805,29 @@ export function generateExtraPlatformScripts(params: {
       dock.style.borderRadius = collapsed ? '999px' : '16px';
       safeStorageSet(DOCK_COLLAPSED_KEY, collapsed ? '1' : '0');
       renderLogs(diagLogs);
+      requestAnimationFrame(() => clampDockIntoViewport(dock));
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
-    acornBtn.addEventListener('click', () => setCollapsed(false));
+    enableDrag(acornBtn, dock, {
+      idleCursor: 'grab',
+      preserveTitle: true,
+      onTap: () => setCollapsed(false),
+    });
+    acornBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        setCollapsed(false);
+      }
+    });
 
     stashBtn.addEventListener('click', async () => {
       if (stashBusy) return;
-      let overlay = findActiveStatusOverlay();
-      let found = findActiveStatusMedia(overlay);
+      const detected = findActiveWaViewer();
+      let overlay = detected?.overlay || null;
+      const viewerMode = detected?.mode || activeViewerMode || 'status';
+      const isProfile = viewerMode === 'profile_photo';
+      let found = findActiveStatusMedia(overlay, viewerMode);
 
       stashBusy = true;
       const labelSpan = stashBtn.querySelector('span');
@@ -1598,13 +1838,13 @@ export function generateExtraPlatformScripts(params: {
         // Auto-wait briefly if the Status photo/video is still buffering or attaching its stream/blob
         if (!found || (found.meta?.tag === 'video' && (!found.meta?.src?.startsWith('blob:') || (found.el?.readyState || 0) < 2))) {
           if (labelSpan) labelSpan.textContent = t('waitingMedia');
-          const waited = await waitForReadyStatusMedia(overlay, found, 5500);
+          const waited = await waitForReadyStatusMedia(overlay, found, 5500, viewerMode);
           overlay = waited.overlay;
           found = waited.found;
         }
         if (!found) {
-          addWaLog('WARN', 'wa_no_media', 'No visible image/video element found inside Status viewer');
-          setStatus(t('noMedia'), true);
+          addWaLog('WARN', 'wa_no_media', \`No visible image/video element found inside \${viewerMode} viewer\`);
+          setStatus(isProfile ? t('noMediaProfile') : t('noMedia'), true);
           return;
         }
         if (labelSpan) labelSpan.textContent = t('stashing');
@@ -1617,22 +1857,24 @@ export function generateExtraPlatformScripts(params: {
             srcKind = \`http(\${new URL(rawSrc).pathname.slice(0, 40)})\`;
           } catch {}
         }
-        addWaLog('INFO', 'wa_stash_start', \`contact=\${contactName} kind=\${found.meta?.tag || 'media'} src=\${srcKind} ready=\${found.el?.readyState ?? '-'} mode=\${activeConfig.downloadMode || 'browser'}\`);
+        addWaLog('INFO', 'wa_stash_start', \`viewer=\${viewerMode} contact=\${contactName} kind=\${found.meta?.tag || 'media'} src=\${srcKind} ready=\${found.el?.readyState ?? '-'} mode=\${activeConfig.downloadMode || 'browser'}\`);
 
         const payload = await extractStatusMediaPayload(found, overlay);
         addWaLog(
           'INFO',
           'wa_extracted',
-          \`format=\${payload.format} ext=\${payload.ext} dims=\${payload.width || 0}x\${payload.height || 0} oversized=\${Boolean(payload.oversized || payload.oversizedInMainHook)}\`
+          \`viewer=\${viewerMode} format=\${payload.format} ext=\${payload.ext} dims=\${payload.width || 0}x\${payload.height || 0} oversized=\${Boolean(payload.oversized || payload.oversizedInMainHook)}\`
         );
         const takenAt = new Date().toISOString().slice(0, 10);
-        const code = \`wa_\${Date.now().toString(36)}\`;
+        const code = \`\${isProfile ? 'wa_profile_' : 'wa_'}\${Date.now().toString(36)}\`;
+        const category = isProfile ? 'profile_photo' : 'status';
+        const sourceTag = isProfile ? 'wa_profile_photo' : 'wa_status';
         const fallbackFilename = \`\${contactName}_\${takenAt}_\${code}.\${payload.ext}\`;
         const item = {
           id: code,
           platform: 'whatsapp',
           username: contactName,
-          category: 'status',
+          category,
           shortcode: code,
           format: payload.format,
           ext: payload.ext,
@@ -1640,6 +1882,31 @@ export function generateExtraPlatformScripts(params: {
           width: payload.width,
           height: payload.height,
         };
+
+        // Handle remote CDN profile photo fallback (when CORS blocked in-tab fetch/canvas)
+        if (payload.remoteUrlFallback) {
+          const remoteRes = await sendRuntimeMessageSafe(
+            {
+              type: 'RUSTY_SQUIRREL_DOWNLOAD_BATCH',
+              items: [{ ...item, url: payload.remoteUrlFallback }],
+              options: { source: sourceTag },
+            },
+            IPC_TIMEOUT_MS
+          );
+          if (remoteRes?.ok) {
+            addWaLog('INFO', 'wa_stash_ok', \`viewer=\${viewerMode} saved=remote_url contact=\${contactName}\`);
+            if (labelSpan) labelSpan.textContent = t('stashed');
+            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+            setStatus(
+              isProfile
+                ? t('stashedProfileOk', { contact: contactName })
+                : t('stashedOk', { contact: contactName }),
+              false
+            );
+            return;
+          }
+          throw new Error(remoteRes?.error || 'download_failed');
+        }
 
         // Handle oversized (>35MB) Status videos safely without hitting Chrome's 64MB IPC limit
         if (payload.oversized && payload.blob) {
@@ -1652,12 +1919,12 @@ export function generateExtraPlatformScripts(params: {
                   id: \`wa_oversized_\${Date.now()}\`,
                   timestamp: new Date().toISOString(),
                   username: contactName,
-                  category: 'status',
+                  category,
                   shortcode: code,
                   parentMediaId: code,
                   format: payload.format,
                   filename: fallbackFilename,
-                  source: 'wa_status:oversized',
+                  source: \`\${sourceTag}:oversized\`,
                   unsaved: false,
                 },
               ],
@@ -1688,7 +1955,7 @@ export function generateExtraPlatformScripts(params: {
             type: 'RUSTY_SQUIRREL_SAVE_DATA_ITEM',
             item,
             dataUrl: payload.dataUrl,
-            source: 'wa_status',
+            source: sourceTag,
           },
           IPC_TIMEOUT_MS
         );
@@ -1700,11 +1967,11 @@ export function generateExtraPlatformScripts(params: {
             addWaLog('WARN', 'wa_fallback_direct', 'Direct Folder permission needed; saved to standard Downloads');
             setStatus(t('stashedFallbackDirect'), false, true);
           } else {
-            addWaLog('INFO', 'wa_stash_ok', \`saved=\${res.folderName ? 'direct:' + res.folderName : 'browser'} contact=\${contactName}\`);
+            addWaLog('INFO', 'wa_stash_ok', \`viewer=\${viewerMode} saved=\${res.folderName ? 'direct:' + res.folderName : 'browser'} contact=\${contactName}\`);
             setStatus(
               res.folderName
-                ? t('stashedDirect', { contact: contactName, folder: res.folderName })
-                : t('stashedOk', { contact: contactName }),
+                ? t(isProfile ? 'stashedProfileDirect' : 'stashedDirect', { contact: contactName, folder: res.folderName })
+                : t(isProfile ? 'stashedProfileOk' : 'stashedOk', { contact: contactName }),
               false
             );
           }
@@ -1728,7 +1995,10 @@ export function generateExtraPlatformScripts(params: {
           }
           if (labelSpan) labelSpan.textContent = t('stashed');
           stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(t('stashedLocalFallback', { contact: contactName }), false);
+          setStatus(
+            t(isProfile ? 'stashedProfileLocalFallback' : 'stashedLocalFallback', { contact: contactName }),
+            false
+          );
         } else {
           throw new Error(res?.error || 'download_failed');
         }
@@ -1757,17 +2027,27 @@ export function generateExtraPlatformScripts(params: {
     dock.appendChild(acornBtn);
     setCollapsed(isCollapsedInit);
     document.body.appendChild(dock);
+    requestAnimationFrame(() => clampDockIntoViewport(dock));
     return dock;
   }
 
   function syncDockVisibility() {
     try {
-      const overlay = findActiveStatusOverlay();
+      const detected = findActiveWaViewer();
       const existing = document.getElementById(DOCK_ID);
-      if (overlay || manualDockPinned) {
-        renderDock();
-      } else if (existing && !stashBusy) {
-        existing.remove();
+      if (detected) {
+        if (manualDockPinned) sawActiveViewerWhilePinned = true;
+        renderDock(detected.mode);
+      } else {
+        if (manualDockPinned && sawActiveViewerWhilePinned) {
+          manualDockPinned = false;
+          sawActiveViewerWhilePinned = false;
+        }
+        if (manualDockPinned) {
+          renderDock('status');
+        } else if (existing && !stashBusy) {
+          existing.remove();
+        }
       }
     } catch {
       // Never throw inside observer/interval callbacks
@@ -1814,19 +2094,25 @@ export function generateExtraPlatformScripts(params: {
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg?.type === 'RUSTY_SQUIRREL_PING_DOCK') {
-        const overlay = findActiveStatusOverlay();
-        if (msg.forceShow) {
+        const detected = findActiveWaViewer();
+        if (detected) {
+          manualDockPinned = false;
+          sawActiveViewerWhilePinned = false;
+          renderDock(detected.mode);
+        } else if (msg.forceShow) {
           manualDockPinned = true;
-          renderDock();
+          sawActiveViewerWhilePinned = false;
+          renderDock('status');
         } else {
           syncDockVisibility();
         }
-        const media = findActiveStatusMedia(overlay);
+        const media = findActiveStatusMedia(detected?.overlay || null, detected?.mode || 'status');
         sendResponse({
           ok: true,
           platform: 'whatsapp',
+          viewerMode: detected?.mode || null,
           dockVisible: Boolean(document.getElementById(DOCK_ID)),
-          overlayDetected: Boolean(overlay),
+          overlayDetected: Boolean(detected),
           hasMedia: Boolean(media),
         });
       }
@@ -3649,48 +3935,81 @@ export function generateExtraPlatformScripts(params: {
     dock.style.bottom = 'auto';
   }
 
-  function enableDrag(handle, dock, mode) {
+  function clampFbDockIntoViewport(dock) {
+    if (!dock || dock.style.left === 'auto' || !dock.style.left) return;
+    const rect = dock.getBoundingClientRect();
+    const maxLeft = Math.max(8, (window.innerWidth || 1280) - Math.max(rect.width, 44) - 8);
+    const maxTop = Math.max(8, (window.innerHeight || 800) - Math.max(rect.height, 44) - 8);
+    dock.style.left = \`\${Math.round(Math.max(8, Math.min(maxLeft, rect.left)))}px\`;
+    dock.style.top = \`\${Math.round(Math.max(8, Math.min(maxTop, rect.top)))}px\`;
+  }
+
+  function enableDrag(handle, dock, mode, options = {}) {
     let dragging = false;
+    let moved = false;
     let startX = 0;
     let startY = 0;
     let origLeft = 0;
     let origTop = 0;
-    handle.style.cursor = 'grab';
-    handle.title = t('dragTitle');
+    const idleCursor = options.idleCursor || 'grab';
+    handle.style.cursor = idleCursor;
+    handle.style.touchAction = 'none';
+    if (!options.preserveTitle) {
+      handle.title = t('dragTitle');
+    }
     handle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       dragging = true;
-      handle.style.cursor = 'grabbing';
+      moved = false;
       const rect = dock.getBoundingClientRect();
       startX = e.clientX;
       startY = e.clientY;
       origLeft = rect.left;
       origTop = rect.top;
-      dock.style.left = \`\${origLeft}px\`;
-      dock.style.top = \`\${origTop}px\`;
-      dock.style.right = 'auto';
-      dock.style.bottom = 'auto';
       handle.setPointerCapture?.(e.pointerId);
       e.preventDefault();
     });
-    window.addEventListener('pointermove', (e) => {
+    const onPointerMove = (e) => {
       if (!dragging) return;
-      const nextLeft = Math.max(8, Math.min(window.innerWidth - dock.offsetWidth - 8, origLeft + (e.clientX - startX)));
-      const nextTop = Math.max(8, Math.min(window.innerHeight - dock.offsetHeight - 8, origTop + (e.clientY - startY)));
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) >= 5) {
+        moved = true;
+        handle.style.cursor = 'grabbing';
+        dock.style.left = \`\${origLeft}px\`;
+        dock.style.top = \`\${origTop}px\`;
+        dock.style.right = 'auto';
+        dock.style.bottom = 'auto';
+      }
+      if (!moved) return;
+      const nextLeft = Math.max(8, Math.min(window.innerWidth - dock.offsetWidth - 8, origLeft + dx));
+      const nextTop = Math.max(8, Math.min(window.innerHeight - dock.offsetHeight - 8, origTop + dy));
       dock.style.left = \`\${nextLeft}px\`;
       dock.style.top = \`\${nextTop}px\`;
-    });
-    window.addEventListener('pointerup', () => {
+    };
+    const onPointerEnd = (e) => {
       if (!dragging) return;
       dragging = false;
-      handle.style.cursor = 'grab';
-      const rect = dock.getBoundingClientRect();
+      handle.style.cursor = idleCursor;
       try {
-        localStorage.setItem(DOCK_POS_PREFIX + mode, JSON.stringify({ left: rect.left, top: rect.top }));
+        handle.releasePointerCapture?.(e.pointerId);
       } catch {
-        // Ignore
+        // Ignore release errors
       }
-    });
+      if (moved) {
+        const rect = dock.getBoundingClientRect();
+        try {
+          localStorage.setItem(DOCK_POS_PREFIX + mode, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+        } catch {
+          // Ignore
+        }
+      } else if (typeof options.onTap === 'function') {
+        options.onTap();
+      }
+    };
+    handle.addEventListener('pointermove', onPointerMove);
+    handle.addEventListener('pointerup', onPointerEnd);
+    handle.addEventListener('pointercancel', onPointerEnd);
   }
 
   function updateLiveStoryContextUi(route) {
@@ -3942,10 +4261,21 @@ export function generateExtraPlatformScripts(params: {
       dock.style.borderRadius = collapsed ? '999px' : '16px';
       safeStorageSet(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
       renderLogs(diagLogs);
+      requestAnimationFrame(() => clampFbDockIntoViewport(dock));
     };
 
     collapseBtn.addEventListener('click', () => setCollapsed(true));
-    acornBtn.addEventListener('click', () => setCollapsed(false));
+    enableDrag(acornBtn, dock, mode, {
+      idleCursor: 'grab',
+      preserveTitle: true,
+      onTap: () => setCollapsed(false),
+    });
+    acornBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        setCollapsed(false);
+      }
+    });
 
     const dispatchSingleFbItem = async (itemObj, sourceTag) => {
       const useDirect = activeConfig.downloadMode === 'direct_folder';
