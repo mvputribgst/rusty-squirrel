@@ -656,6 +656,99 @@ export function sanitizeDeletionSelection(
   return safe;
 }
 
+export type DupLightboxKeyAction =
+  | 'close'
+  | 'prev_file'
+  | 'next_file'
+  | 'toggle_select'
+  | 'not_dup_next'
+  | 'next_group'
+  | 'ignore';
+
+export interface DupLightboxKeyInput {
+  key: string;
+  lightboxOpen: boolean;
+  confirmOpen?: boolean;
+  hasModifier: boolean;
+  isRepeat: boolean;
+  isEditableTarget: boolean;
+  busy?: boolean;
+  canSelect: boolean;
+  isVisualGroup: boolean;
+  hasMultipleFiles: boolean;
+  hasMultipleGroups?: boolean;
+}
+
+/**
+ * Guarded keyboard dispatcher for the Duplicate Scanner comparison lightbox,
+ * aligned with Forage Mode shortcuts:
+ * - `Y`: Toggle select/mark duplicate for deletion (never deletes immediately)
+ * - `N`: On visual groups, flag as Not a duplicate & auto-advance; on exact groups, skip to next group
+ * - `H` / `ArrowRight`: Flip to next photo in the current group
+ * - `ArrowLeft`: Flip to previous photo in the current group
+ * - `Escape`: Close lightbox (yields to confirm overlay when confirmOpen is true)
+ */
+export function classifyDupLightboxKeyEvent(input: DupLightboxKeyInput): DupLightboxKeyAction {
+  if (!input.lightboxOpen || input.confirmOpen || input.hasModifier || input.isRepeat) {
+    return 'ignore';
+  }
+  const normalizedKey = String(input.key || '').trim().toLowerCase();
+  if (normalizedKey === 'escape') {
+    return 'close';
+  }
+  if (input.isEditableTarget || input.busy) {
+    return 'ignore';
+  }
+  if (normalizedKey === 'arrowleft') {
+    return input.hasMultipleFiles ? 'prev_file' : 'ignore';
+  }
+  if (normalizedKey === 'arrowright' || normalizedKey === 'h') {
+    return input.hasMultipleFiles ? 'next_file' : 'ignore';
+  }
+  if (normalizedKey === 'y') {
+    return input.canSelect ? 'toggle_select' : 'ignore';
+  }
+  if (normalizedKey === 'n') {
+    if (input.isVisualGroup) return 'not_dup_next';
+    return input.hasMultipleGroups ? 'next_group' : 'ignore';
+  }
+  return 'ignore';
+}
+
+/**
+ * Resolves the next group signature to display inside the lightbox after the
+ * current group is flagged as "Not a duplicate" (or skipped), preserving the
+ * user's active filter/sort order and wrapping around when at the last group.
+ */
+export function resolveNextLightboxGroupSig(
+  prevOrderedSigs: string[],
+  currentSig: string,
+  nextAvailableSigs: Iterable<string>
+): string | null {
+  const available = new Set<string>();
+  for (const sig of nextAvailableSigs) {
+    if (sig && sig !== currentSig) available.add(sig);
+  }
+  if (available.size === 0) return null;
+
+  const list = Array.isArray(prevOrderedSigs) ? prevOrderedSigs : [];
+  const startIdx = list.indexOf(currentSig);
+  if (list.length > 0) {
+    const offset = startIdx >= 0 ? startIdx + 1 : 0;
+    for (let step = 0; step < list.length; step++) {
+      const candidate = list[(offset + step) % list.length];
+      if (candidate && available.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  for (const fallback of available) {
+    return fallback;
+  }
+  return null;
+}
+
 // ============================================================================
 // Browser File System Access API & Canvas Fingerprinting Implementation
 // ============================================================================

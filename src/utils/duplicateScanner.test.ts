@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   areByteArraysIdentical,
   buildFrameVisualSignatureFromRgba,
+  classifyDupLightboxKeyEvent,
   classifyMediaKind,
   computeSha256Hex,
   groupVerifiedExactDuplicates,
   groupVerifiedResolutionDuplicates,
+  resolveNextLightboxGroupSig,
   sanitizeDeletionSelection,
   verifyVisualDuplicatePair,
   type ScannedMediaFile,
@@ -377,4 +379,67 @@ test('sanitizeDeletionSelection always preserves at least one file in every dupl
   assert.equal(safe.has('g1-dup2'), true);
   assert.equal(safe.has('g2-sd'), true);
   assert.equal(safe.has('g2-hd'), false);
+});
+
+test('classifyDupLightboxKeyEvent maps Forage-style shortcuts safely inside the comparison lightbox', () => {
+  const base = {
+    key: 'y',
+    lightboxOpen: true,
+    confirmOpen: false,
+    hasModifier: false,
+    isRepeat: false,
+    isEditableTarget: false,
+    busy: false,
+    canSelect: true,
+    isVisualGroup: true,
+    hasMultipleFiles: true,
+    hasMultipleGroups: true,
+  };
+
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y' }), 'toggle_select');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'Y' }), 'toggle_select');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y', canSelect: false }), 'ignore');
+
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'n' }), 'not_dup_next');
+  assert.equal(
+    classifyDupLightboxKeyEvent({ ...base, key: 'N', isVisualGroup: false, hasMultipleGroups: true }),
+    'next_group'
+  );
+  assert.equal(
+    classifyDupLightboxKeyEvent({ ...base, key: 'n', isVisualGroup: false, hasMultipleGroups: false }),
+    'ignore'
+  );
+
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'h' }), 'next_file');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'ArrowRight' }), 'next_file');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'ArrowLeft' }), 'prev_file');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'h', hasMultipleFiles: false }), 'ignore');
+
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'Escape' }), 'close');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'Escape', confirmOpen: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y', confirmOpen: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y', isEditableTarget: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'n', busy: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y', hasModifier: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'h', isRepeat: true }), 'ignore');
+  assert.equal(classifyDupLightboxKeyEvent({ ...base, key: 'y', lightboxOpen: false }), 'ignore');
+});
+
+test('resolveNextLightboxGroupSig advances cleanly in order, wraps around, and returns null when empty', () => {
+  const prev = ['gA', 'gB', 'gC'];
+
+  // Dismissing middle group advances to next group (gC)
+  assert.equal(resolveNextLightboxGroupSig(prev, 'gB', ['gA', 'gC']), 'gC');
+
+  // Dismissing last group wraps back to first surviving group (gA)
+  assert.equal(resolveNextLightboxGroupSig(prev, 'gC', ['gA', 'gB']), 'gA');
+
+  // Dismissing only remaining group returns null so lightbox closes cleanly
+  assert.equal(resolveNextLightboxGroupSig(['gA'], 'gA', []), null);
+
+  // Skips any group no longer available after rebuild
+  assert.equal(resolveNextLightboxGroupSig(prev, 'gA', ['gC']), 'gC');
+
+  // Falls back safely when current group wasn't in prevOrderedSigs
+  assert.equal(resolveNextLightboxGroupSig(prev, 'gX', ['gB', 'gC']), 'gB');
 });

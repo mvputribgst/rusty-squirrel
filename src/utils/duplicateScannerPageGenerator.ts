@@ -162,11 +162,16 @@ export function generateDuplicateScannerPage(opts: {
           </div>
         </div>
 
-        <div id="dupConfirmBox" class="confirm-bar hidden" role="alertdialog" aria-live="assertive">
-          <span id="dupConfirmText"></span>
-          <div class="confirm-actions">
-            <button id="dupConfirmCancelBtn" type="button" class="btn-secondary" data-i18n="dupCancel">${isEn ? 'Cancel' : 'Batal'}</button>
-            <button id="dupConfirmOkBtn" type="button" class="btn-danger" data-i18n="dupConfirmOk">${isEn ? 'Confirm Delete' : 'Ya, Hapus Permanen'}</button>
+        <div id="dupConfirmBox" class="confirm-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="dupConfirmTitle" aria-live="assertive">
+          <div class="confirm-card">
+            <div class="confirm-card-head">
+              <h2 id="dupConfirmTitle" data-i18n="dupConfirmTitle">${isEn ? 'Confirm Permanent Delete' : 'Konfirmasi Hapus Permanen'}</h2>
+              <p id="dupConfirmText"></p>
+            </div>
+            <div class="confirm-actions">
+              <button id="dupConfirmCancelBtn" type="button" class="btn-secondary" data-i18n="dupCancel">${isEn ? 'Cancel' : 'Batal'}</button>
+              <button id="dupConfirmOkBtn" type="button" class="btn-danger" data-i18n="dupConfirmOk">${isEn ? 'Confirm Delete' : 'Ya, Hapus Permanen'}</button>
+            </div>
           </div>
         </div>
 
@@ -184,6 +189,14 @@ export function generateDuplicateScannerPage(opts: {
           <button id="dupLoadMoreBtn" type="button" class="btn-secondary"></button>
           <button id="dupShowAllBtn" type="button" class="btn-ghost"></button>
         </div>
+
+        <div id="dupSelectionFab" class="selection-fab hidden" role="region" aria-label="${isEn ? 'Selected duplicate actions' : 'Aksi duplikat terpilih'}">
+          <span id="dupSelectionFabText" class="selection-fab-text mono-num"></span>
+          <div class="selection-fab-actions">
+            <button id="dupFabClearBtn" type="button" class="btn-ghost btn-compact" data-i18n="dupClearSel">${isEn ? 'Clear' : 'Batal Pilih'}</button>
+            <button id="dupFabDeleteBtn" type="button" class="btn-danger btn-compact"></button>
+          </div>
+        </div>
       </section>
     </main>
 
@@ -197,7 +210,11 @@ export function generateDuplicateScannerPage(opts: {
       <div class="lightbox-card">
         <div class="lightbox-head">
           <div class="lightbox-titles">
-            <strong id="dupLightboxTitle"></strong>
+            <div class="lightbox-title-row">
+              <strong id="dupLightboxTitle"></strong>
+              <span id="dupLightboxGroupMeta" class="lightbox-group-badge mono-num hidden"></span>
+              <span id="dupLightboxRoleBadge" class="lightbox-role-badge hidden"></span>
+            </div>
             <span id="dupLightboxMeta" class="mono-num"></span>
           </div>
           <div class="lightbox-actions">
@@ -206,11 +223,17 @@ export function generateDuplicateScannerPage(opts: {
               <span id="dupLightboxCounter" class="lightbox-counter mono-num">1/2</span>
               <button id="dupLightboxNextBtn" type="button" class="btn-secondary btn-compact" aria-label="${isEn ? 'Next image in group' : 'Media berikutnya di grup'}">→</button>
             </div>
+            <button id="dupLightboxKeepBtn" type="button" class="dup-keep-btn hidden"></button>
+            <button id="dupLightboxSelectBtn" type="button" class="lightbox-select-btn hidden"></button>
             <button id="dupLightboxFlagBtn" type="button" class="dup-flag-btn hidden" data-i18n="dupFlagGroupBtn">${isEn ? 'Not a duplicate' : 'Bukan duplikat'}</button>
-            <button id="dupLightboxCloseBtn" type="button" class="btn-ghost" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
+            <button id="dupLightboxCloseBtn" type="button" class="btn-ghost btn-compact" data-i18n="lightboxClose">${isEn ? 'Close' : 'Tutup'}</button>
           </div>
         </div>
         <div id="dupLightboxMedia" class="lightbox-media"></div>
+        <div id="dupLightboxFooter" class="lightbox-footer">
+          <div id="dupLightboxShortcuts" class="lightbox-shortcuts"></div>
+          <span id="dupLightboxFeedback" class="lightbox-feedback" role="status" aria-live="polite"></span>
+        </div>
       </div>
     </div>
 
@@ -424,7 +447,7 @@ button:disabled {
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 20px 24px 48px;
+  padding: 20px 24px 88px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -702,25 +725,81 @@ html.dark .sticky-toolbar {
   font-weight: 500;
 }
 
-.confirm-bar {
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  margin-bottom: 12px;
-  border-radius: 12px;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 8, 15, 0.56);
+  backdrop-filter: blur(4px);
+}
+.confirm-card {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 22px;
+  border-radius: 16px;
   border: 1px solid var(--warn-border);
-  background: var(--warn-bg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.28);
+}
+.confirm-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.confirm-card-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
   color: var(--warn);
-  font-size: 13px;
-  font-weight: 600;
+}
+.confirm-card-head p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
 }
 .confirm-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.selection-fab {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px 10px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+}
+.selection-fab-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.selection-fab-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .list-meta-bar {
@@ -1023,34 +1102,78 @@ html.dark .sticky-toolbar {
 }
 .lightbox-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 18px;
+  gap: 12px 16px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--border);
 }
 .lightbox-titles {
   min-width: 0;
+  flex: 1 1 240px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+}
+.lightbox-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 .lightbox-titles strong {
   font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
-.lightbox-titles span {
+.lightbox-titles span#dupLightboxMeta {
   font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.lightbox-group-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.lightbox-role-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.lightbox-role-badge.keep {
+  color: var(--keep);
+  background: rgba(22, 163, 74, 0.12);
+  border: 1px solid rgba(22, 163, 74, 0.3);
+}
+.lightbox-role-badge.del {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger);
+}
+.lightbox-role-badge.dup {
+  color: var(--muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
 .lightbox-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -1058,6 +1181,34 @@ html.dark .sticky-toolbar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.lightbox-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+.lightbox-select-btn:hover,
+.lightbox-select-btn:focus-visible {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-bg);
+  outline: none;
+}
+.lightbox-select-btn.is-selected {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 .btn-compact {
   min-height: 30px;
@@ -1078,23 +1229,87 @@ html.dark .sticky-toolbar {
   background: var(--bg);
   overflow: auto;
   min-height: 240px;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  transition: border-color 150ms ease;
+}
+.lightbox-media.is-selected {
+  border-top-color: var(--danger);
+  border-bottom-color: var(--danger);
+}
+.lightbox-media.is-keep {
+  border-top-color: var(--keep);
+  border-bottom-color: var(--keep);
 }
 .lightbox-media img,
 .lightbox-media video {
   max-width: 100%;
-  max-height: 70vh;
+  max-height: 64vh;
   border-radius: 10px;
   display: block;
+}
+.lightbox-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 9px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.lightbox-shortcuts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.lightbox-shortcuts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.lightbox-shortcuts kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+.lightbox-feedback {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--keep);
 }
 
 @media (max-width: 860px) {
   .topbar-inner { padding: 12px 16px; flex-wrap: wrap; gap: 12px; }
-  .workspace { padding: 16px 16px 36px; }
+  .workspace { padding: 16px 16px 88px; }
   .empty-pillars { grid-template-columns: 1fr; }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-item:nth-child(2) { border-right: none; }
   .kpi-item:nth-child(1), .kpi-item:nth-child(2) { border-bottom: 1px solid var(--border); }
   .sticky-toolbar { position: static; }
+  .selection-fab {
+    bottom: 12px;
+    width: calc(100vw - 24px);
+    justify-content: space-between;
+  }
+  .lightbox { padding: 10px; }
+  .lightbox-card { max-height: 94vh; }
+  .lightbox-media img, .lightbox-media video { max-height: 54vh; }
 }
 `;
 
@@ -1133,10 +1348,30 @@ html.dark .sticky-toolbar {
     sortName: 'Nama file (A–Z)',
     dupClearSel: 'Batal Pilih',
     dupCancel: 'Batal',
+    dupConfirmTitle: 'Konfirmasi Hapus Permanen',
     dupConfirmOk: 'Ya, Hapus Permanen',
     footerPrivacy: '100% lokal & privat — tidak ada file yang keluar dari browser Anda',
     lightboxClose: 'Tutup',
     lightboxNoHandle: 'Pratinjau penuh tersedia setelah pindai langsung selesai (bukan snapshot tersimpan).',
+    lightboxKeepBtn: 'Pertahankan ini',
+    lightboxSelectCopy: 'Tandai hapus',
+    lightboxUnselectCopy: 'Batal tandai',
+    lightboxSelectOthers: 'Tandai salinan lain ({n})',
+    lightboxUnselectOthers: 'Batal tandai ({n})',
+    lightboxRoleKeep: 'Dipertahankan',
+    lightboxRoleDel: 'Akan dihapus',
+    lightboxRoleDup: 'Duplikat',
+    lightboxRoleVariant: 'Varian lain',
+    lightboxShortcutFlip: 'Ganti foto',
+    lightboxShortcutSelect: 'Tandai hapus',
+    lightboxShortcutFlag: 'Bukan duplikat & lanjut',
+    lightboxShortcutNextGrp: 'Grup berikutnya',
+    lightboxShortcutClose: 'Tutup',
+    lightboxMarkedMsg: 'Ditandai untuk dihapus (belum dihapus).',
+    lightboxUnmarkedMsg: 'Tanda hapus dibatalkan.',
+    lightboxKeptMsg: 'Dijadikan file yang dipertahankan.',
+    lightboxAdvancedMsg: 'Lanjut ke perbandingan berikutnya.',
+    lightboxAllDoneMsg: 'Semua grup mirip selesai diperiksa.',
     dupFlagGroupBtn: 'Bukan duplikat',
     dupFlagGroupTitle: 'Tandai grup ini sebagai deteksi keliru (mis. pose/ekspresi sedikit berbeda) agar tidak muncul lagi di pemindaian berikutnya',
     dupSplitFileBtn: 'Beda foto',
@@ -1187,10 +1422,30 @@ html.dark .sticky-toolbar {
     sortName: 'Filename (A–Z)',
     dupClearSel: 'Clear',
     dupCancel: 'Cancel',
+    dupConfirmTitle: 'Confirm Permanent Delete',
     dupConfirmOk: 'Confirm Delete',
     footerPrivacy: '100% local & private — zero files leave your browser',
     lightboxClose: 'Close',
     lightboxNoHandle: 'Full preview is available after running a live scan (not on restored snapshots).',
+    lightboxKeepBtn: 'Keep instead',
+    lightboxSelectCopy: 'Mark to delete',
+    lightboxUnselectCopy: 'Unmark',
+    lightboxSelectOthers: 'Mark other copies ({n})',
+    lightboxUnselectOthers: 'Unmark copies ({n})',
+    lightboxRoleKeep: 'Keep',
+    lightboxRoleDel: 'Will delete',
+    lightboxRoleDup: 'Duplicate',
+    lightboxRoleVariant: 'Variant',
+    lightboxShortcutFlip: 'Flip photo',
+    lightboxShortcutSelect: 'Mark delete',
+    lightboxShortcutFlag: 'Not dup & next',
+    lightboxShortcutNextGrp: 'Next group',
+    lightboxShortcutClose: 'Close',
+    lightboxMarkedMsg: 'Marked for deletion (not deleted yet).',
+    lightboxUnmarkedMsg: 'Removed deletion mark.',
+    lightboxKeptMsg: 'Set as the copy to keep.',
+    lightboxAdvancedMsg: 'Moved to next comparison.',
+    lightboxAllDoneMsg: 'All visual groups reviewed.',
     dupFlagGroupBtn: 'Not a duplicate',
     dupFlagGroupTitle: 'Mark this group as a false positive (e.g. subtle pose or expression difference) so it stays hidden on future scans',
     dupSplitFileBtn: 'Different',
@@ -1270,6 +1525,10 @@ const dupConfirmBox = document.getElementById('dupConfirmBox');
 const dupConfirmText = document.getElementById('dupConfirmText');
 const dupConfirmCancelBtn = document.getElementById('dupConfirmCancelBtn');
 const dupConfirmOkBtn = document.getElementById('dupConfirmOkBtn');
+const dupSelectionFab = document.getElementById('dupSelectionFab');
+const dupSelectionFabText = document.getElementById('dupSelectionFabText');
+const dupFabClearBtn = document.getElementById('dupFabClearBtn');
+const dupFabDeleteBtn = document.getElementById('dupFabDeleteBtn');
 const dupStatusMsg = document.getElementById('dupStatusMsg');
 const dupUndoDismissBtn = document.getElementById('dupUndoDismissBtn');
 const dupPageSummary = document.getElementById('dupPageSummary');
@@ -1279,14 +1538,20 @@ const dupLoadMoreBtn = document.getElementById('dupLoadMoreBtn');
 const dupShowAllBtn = document.getElementById('dupShowAllBtn');
 const dupLightbox = document.getElementById('dupLightbox');
 const dupLightboxTitle = document.getElementById('dupLightboxTitle');
+const dupLightboxGroupMeta = document.getElementById('dupLightboxGroupMeta');
+const dupLightboxRoleBadge = document.getElementById('dupLightboxRoleBadge');
 const dupLightboxMeta = document.getElementById('dupLightboxMeta');
 const dupLightboxMedia = document.getElementById('dupLightboxMedia');
 const dupLightboxNav = document.getElementById('dupLightboxNav');
 const dupLightboxPrevBtn = document.getElementById('dupLightboxPrevBtn');
 const dupLightboxCounter = document.getElementById('dupLightboxCounter');
 const dupLightboxNextBtn = document.getElementById('dupLightboxNextBtn');
+const dupLightboxKeepBtn = document.getElementById('dupLightboxKeepBtn');
+const dupLightboxSelectBtn = document.getElementById('dupLightboxSelectBtn');
 const dupLightboxFlagBtn = document.getElementById('dupLightboxFlagBtn');
 const dupLightboxCloseBtn = document.getElementById('dupLightboxCloseBtn');
+const dupLightboxShortcuts = document.getElementById('dupLightboxShortcuts');
+const dupLightboxFeedback = document.getElementById('dupLightboxFeedback');
 
 let activeLang = document.documentElement.lang === 'en' ? 'en' : 'id';
 let currentDirectFolderMeta = null;
@@ -1297,7 +1562,9 @@ let currentBaseFolder = 'RustySquirrel';
 let detectedBrowserDownloadsRoot = '';
 let dupActiveObjectUrls = [];
 let dupLightboxTempUrl = null;
-let dupLightboxContext = null; // { files: [], index: number, visualGroup: object | null }
+let dupLightboxContext = null; // { files: [], index: number, visualGroup: object | null, group: object | null, groupType: 'exact'|'resolution'|'dismissed', groupSig: string }
+let dupLightboxBusy = false;
+let dupLightboxFeedbackTimer = null;
 let dupLastDirHandle = null;
 let dupLastIsMainSyncedFolder = false;
 
@@ -1342,6 +1609,9 @@ function applyLanguage(lang) {
   syncDupScannerFolderButtons();
   renderDupCacheBar();
   renderDupResults();
+  if (dupLightbox && !dupLightbox.classList.contains('hidden')) {
+    updateLightboxChrome();
+  }
 }
 
 function revokeDupPreviewUrls() {
@@ -2666,24 +2936,202 @@ async function generateLazyDupThumb(file) {
   return file._thumbPromise;
 }
 
+function getDupGroupSig(grp) {
+  if (!grp || !Array.isArray(grp.files) || grp.files.length === 0) return '';
+  return grp.files.map((f) => String(f.relativePath || f.id || f.name || '')).sort().join('|');
+}
+
+function getOrderedDupGroupsForType(groupType) {
+  const source =
+    groupType === 'resolution'
+      ? dupState.resolutionGroups
+      : groupType === 'exact'
+        ? dupState.exactGroups
+        : [];
+  return getFilteredAndVisibleDupGroups(source).filteredGroups;
+}
+
+function classifyDupLightboxKeyEvent(input) {
+  if (!input.lightboxOpen || input.confirmOpen || input.hasModifier || input.isRepeat) {
+    return 'ignore';
+  }
+  const normalizedKey = String(input.key || '').trim().toLowerCase();
+  if (normalizedKey === 'escape') return 'close';
+  if (input.isEditableTarget || input.busy) return 'ignore';
+  if (normalizedKey === 'arrowleft') return input.hasMultipleFiles ? 'prev_file' : 'ignore';
+  if (normalizedKey === 'arrowright' || normalizedKey === 'h') return input.hasMultipleFiles ? 'next_file' : 'ignore';
+  if (normalizedKey === 'y') return input.canSelect ? 'toggle_select' : 'ignore';
+  if (normalizedKey === 'n') {
+    if (input.isVisualGroup) return 'not_dup_next';
+    return input.hasMultipleGroups ? 'next_group' : 'ignore';
+  }
+  return 'ignore';
+}
+
+function resolveNextLightboxGroupSig(prevOrderedSigs, currentSig, nextAvailableSigs) {
+  const available = new Set();
+  for (const sig of nextAvailableSigs) {
+    if (sig && sig !== currentSig) available.add(sig);
+  }
+  if (available.size === 0) return null;
+  const list = Array.isArray(prevOrderedSigs) ? prevOrderedSigs : [];
+  const startIdx = list.indexOf(currentSig);
+  if (list.length > 0) {
+    const offset = startIdx >= 0 ? startIdx + 1 : 0;
+    for (let step = 0; step < list.length; step++) {
+      const candidate = list[(offset + step) % list.length];
+      if (candidate && available.has(candidate)) return candidate;
+    }
+  }
+  for (const fallback of available) return fallback;
+  return null;
+}
+
+function isEditableKeyboardTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
+
+function setLightboxFeedback(text) {
+  if (!dupLightboxFeedback) return;
+  if (dupLightboxFeedbackTimer) {
+    clearTimeout(dupLightboxFeedbackTimer);
+    dupLightboxFeedbackTimer = null;
+  }
+  dupLightboxFeedback.textContent = text || '';
+  if (text) {
+    dupLightboxFeedbackTimer = setTimeout(() => {
+      if (dupLightboxFeedback) dupLightboxFeedback.textContent = '';
+      dupLightboxFeedbackTimer = null;
+    }, 2600);
+  }
+}
+
+function appendShortcutChip(container, keysLabel, descLabel) {
+  const item = document.createElement('span');
+  const kbd = document.createElement('kbd');
+  kbd.textContent = keysLabel;
+  item.appendChild(kbd);
+  const txt = document.createTextNode(descLabel);
+  item.appendChild(txt);
+  container.appendChild(item);
+}
+
 function closeLightbox() {
   if (dupLightboxTempUrl) {
     try { URL.revokeObjectURL(dupLightboxTempUrl); } catch {}
     dupLightboxTempUrl = null;
   }
-  if (dupLightboxMedia) dupLightboxMedia.textContent = '';
+  if (dupLightboxFeedbackTimer) {
+    clearTimeout(dupLightboxFeedbackTimer);
+    dupLightboxFeedbackTimer = null;
+  }
+  if (dupLightboxFeedback) dupLightboxFeedback.textContent = '';
+  if (dupLightboxMedia) {
+    dupLightboxMedia.textContent = '';
+    dupLightboxMedia.classList.remove('is-selected', 'is-keep');
+  }
   dupLightboxContext = null;
+  dupLightboxBusy = false;
   dupLightbox?.classList.add('hidden');
+}
+
+function openDeleteConfirmOverlay() {
+  if (dupState.isRestoredSnapshot || dupState.activeTab === 'dismissed') return;
+  if (dupState.selectedIds.size === 0 || !dupConfirmBox || !dupConfirmText) return;
+  const isEn = getLang() === 'en';
+  let selBytes = 0;
+  const fileMap = new Map();
+  for (const g of getAllDupGroups()) for (const f of g.files) fileMap.set(f.id, f);
+  for (const id of dupState.selectedIds) selBytes += fileMap.get(id)?.sizeBytes || 0;
+  dupConfirmText.textContent = isEn
+    ? \`Permanently delete \${dupState.selectedIds.size} verified duplicate file(s) (\${dupFmtBytes(selBytes)}) from "\${dupState.folderName}"?\`
+    : \`Hapus permanen \${dupState.selectedIds.size} file duplikat terverifikasi (\${dupFmtBytes(selBytes)}) dari "\${dupState.folderName}"?\`;
+  dupConfirmBox.classList.remove('hidden');
+  dupConfirmCancelBtn?.focus?.();
+}
+
+function closeDeleteConfirmOverlay() {
+  dupConfirmBox?.classList.add('hidden');
 }
 
 function updateLightboxChrome() {
   const ctx = dupLightboxContext;
+  const isEn = getLang() === 'en';
   const count = ctx?.files?.length || 0;
+  const currentFile = count > 0 ? ctx.files[ctx.index || 0] : null;
+  const grp = ctx?.group || null;
+  const groupType = ctx?.groupType || (ctx?.visualGroup ? 'resolution' : 'dismissed');
+  const isSnapshot = Boolean(dupState.isRestoredSnapshot);
+  const canInteractGroup = Boolean(grp && !isSnapshot && groupType !== 'dismissed');
+  const isKeep = Boolean(grp && currentFile && currentFile.id === grp.keepFileId);
+  const isSel = Boolean(currentFile && !isSnapshot && dupState.selectedIds.has(currentFile.id));
+  const otherFiles = grp ? (grp.files || []).filter((f) => f.id !== grp.keepFileId) : [];
+  const allOthersSelected = otherFiles.length > 0 && otherFiles.every((f) => dupState.selectedIds.has(f.id));
+  const orderedGroups = groupType === 'exact' || groupType === 'resolution' ? getOrderedDupGroupsForType(groupType) : [];
+  const groupPos = ctx?.groupSig ? orderedGroups.findIndex((g) => getDupGroupSig(g) === ctx.groupSig) : -1;
+
   if (dupLightboxNav) {
     dupLightboxNav.classList.toggle('hidden', count <= 1);
   }
   if (dupLightboxCounter && count > 1) {
     dupLightboxCounter.textContent = \`\${(ctx.index || 0) + 1} / \${count}\`;
+  }
+  if (dupLightboxGroupMeta) {
+    if (groupPos >= 0 && orderedGroups.length > 0) {
+      const label =
+        groupType === 'resolution'
+          ? isEn ? 'Visual' : 'Mirip'
+          : isEn ? 'Exact' : 'Identik';
+      dupLightboxGroupMeta.textContent = \`\${label} \${groupPos + 1}/\${orderedGroups.length}\`;
+      dupLightboxGroupMeta.classList.remove('hidden');
+    } else {
+      dupLightboxGroupMeta.classList.add('hidden');
+    }
+  }
+  if (dupLightboxRoleBadge) {
+    if (canInteractGroup && currentFile) {
+      dupLightboxRoleBadge.classList.remove('hidden', 'keep', 'del', 'dup');
+      if (isKeep) {
+        dupLightboxRoleBadge.classList.add('keep');
+        dupLightboxRoleBadge.textContent = t('lightboxRoleKeep');
+      } else if (isSel) {
+        dupLightboxRoleBadge.classList.add('del');
+        dupLightboxRoleBadge.textContent = t('lightboxRoleDel');
+      } else {
+        dupLightboxRoleBadge.classList.add('dup');
+        dupLightboxRoleBadge.textContent = groupType === 'resolution' ? t('lightboxRoleVariant') : t('lightboxRoleDup');
+      }
+    } else {
+      dupLightboxRoleBadge.classList.add('hidden');
+    }
+  }
+  if (dupLightboxMedia) {
+    dupLightboxMedia.classList.toggle('is-selected', canInteractGroup && isSel);
+    dupLightboxMedia.classList.toggle('is-keep', canInteractGroup && isKeep);
+  }
+  if (dupLightboxKeepBtn) {
+    const showKeep = Boolean(canInteractGroup && !isKeep && currentFile);
+    dupLightboxKeepBtn.classList.toggle('hidden', !showKeep);
+    if (showKeep) {
+      dupLightboxKeepBtn.textContent = t('lightboxKeepBtn');
+    }
+  }
+  if (dupLightboxSelectBtn) {
+    const showSelect = Boolean(canInteractGroup && currentFile && (isKeep ? otherFiles.length > 0 : true));
+    dupLightboxSelectBtn.classList.toggle('hidden', !showSelect);
+    if (showSelect) {
+      if (isKeep) {
+        dupLightboxSelectBtn.classList.toggle('is-selected', allOthersSelected);
+        dupLightboxSelectBtn.textContent = (allOthersSelected ? t('lightboxUnselectOthers') : t('lightboxSelectOthers')).replace('{n}', String(otherFiles.length));
+      } else {
+        dupLightboxSelectBtn.classList.toggle('is-selected', isSel);
+        dupLightboxSelectBtn.textContent = isSel ? t('lightboxUnselectCopy') : t('lightboxSelectCopy');
+      }
+    }
   }
   if (dupLightboxFlagBtn) {
     const showFlag = Boolean(ctx?.visualGroup);
@@ -2691,7 +3139,23 @@ function updateLightboxChrome() {
     if (showFlag) {
       dupLightboxFlagBtn.textContent = t('dupFlagGroupBtn');
       dupLightboxFlagBtn.title = t('dupFlagGroupTitle');
+      dupLightboxFlagBtn.disabled = dupLightboxBusy;
     }
+  }
+  if (dupLightboxShortcuts) {
+    dupLightboxShortcuts.textContent = '';
+    if (canInteractGroup) {
+      appendShortcutChip(dupLightboxShortcuts, 'Y', t('lightboxShortcutSelect'));
+    }
+    if (ctx?.visualGroup) {
+      appendShortcutChip(dupLightboxShortcuts, 'N', t('lightboxShortcutFlag'));
+    } else if (orderedGroups.length > 1) {
+      appendShortcutChip(dupLightboxShortcuts, 'N', t('lightboxShortcutNextGrp'));
+    }
+    if (count > 1) {
+      appendShortcutChip(dupLightboxShortcuts, 'H / ←→', t('lightboxShortcutFlip'));
+    }
+    appendShortcutChip(dupLightboxShortcuts, 'Esc', t('lightboxShortcutClose'));
   }
 }
 
@@ -2705,13 +3169,18 @@ async function openFileLightbox(file, groupContext = null) {
 
   if (groupContext && Array.isArray(groupContext.files) && groupContext.files.length > 0) {
     const safeIdx = Math.max(0, Math.min(groupContext.files.length - 1, groupContext.index || 0));
+    const grp = groupContext.group || groupContext.visualGroup || null;
+    const gType = groupContext.groupType || (groupContext.visualGroup ? 'resolution' : grp ? 'exact' : 'dismissed');
     dupLightboxContext = {
       files: groupContext.files,
       index: safeIdx,
       visualGroup: groupContext.visualGroup || null,
+      group: grp,
+      groupType: gType,
+      groupSig: groupContext.groupSig || (grp ? getDupGroupSig(grp) : ''),
     };
   } else {
-    dupLightboxContext = { files: [file], index: 0, visualGroup: null };
+    dupLightboxContext = { files: [file], index: 0, visualGroup: null, group: null, groupType: 'dismissed', groupSig: '' };
   }
   updateLightboxChrome();
 
@@ -2739,6 +3208,10 @@ async function openFileLightbox(file, groupContext = null) {
   try {
     const blob = await file.fileHandle.getFile();
     const url = URL.createObjectURL(blob);
+    if (!dupLightboxContext || dupLightboxContext.files[dupLightboxContext.index] !== file) {
+      try { URL.revokeObjectURL(url); } catch {}
+      return;
+    }
     dupLightboxTempUrl = url;
     if (file.kind === 'video') {
       const v = document.createElement('video');
@@ -2768,31 +3241,159 @@ function stepLightbox(delta) {
     files: ctx.files,
     index: nextIdx,
     visualGroup: ctx.visualGroup,
+    group: ctx.group,
+    groupType: ctx.groupType,
+    groupSig: ctx.groupSig,
   });
+}
+
+function toggleSelectFromLightbox() {
+  const ctx = dupLightboxContext;
+  if (!ctx || !ctx.group || dupState.isRestoredSnapshot || ctx.groupType === 'dismissed') return;
+  const grp = ctx.group;
+  const currentFile = ctx.files[ctx.index];
+  if (!currentFile) return;
+  let added = false;
+  if (currentFile.id === grp.keepFileId) {
+    const others = (grp.files || []).filter((f) => f.id !== grp.keepFileId);
+    if (others.length === 0) return;
+    const allSelected = others.every((f) => dupState.selectedIds.has(f.id));
+    for (const f of others) {
+      if (allSelected) dupState.selectedIds.delete(f.id);
+      else dupState.selectedIds.add(f.id);
+    }
+    added = !allSelected;
+  } else {
+    if (dupState.selectedIds.has(currentFile.id)) {
+      dupState.selectedIds.delete(currentFile.id);
+      added = false;
+    } else {
+      dupState.selectedIds.add(currentFile.id);
+      added = true;
+    }
+  }
+  sanitizeDupSelection();
+  closeDeleteConfirmOverlay();
+  updateLightboxChrome();
+  setLightboxFeedback(added ? t('lightboxMarkedMsg') : t('lightboxUnmarkedMsg'));
+  renderDupResults();
+}
+
+function keepCurrentFromLightbox() {
+  const ctx = dupLightboxContext;
+  if (!ctx || !ctx.group || dupState.isRestoredSnapshot || ctx.groupType === 'dismissed') return;
+  const currentFile = ctx.files[ctx.index];
+  if (!currentFile || currentFile.id === ctx.group.keepFileId) return;
+  ctx.group.keepFileId = currentFile.id;
+  dupState.selectedIds.delete(currentFile.id);
+  closeDeleteConfirmOverlay();
+  updateLightboxChrome();
+  setLightboxFeedback(t('lightboxKeptMsg'));
+  renderDupResults();
+}
+
+function openGroupInLightbox(grp, groupType, feedbackMsg = '') {
+  if (!grp || !Array.isArray(grp.files) || grp.files.length === 0) {
+    closeLightbox();
+    return;
+  }
+  openFileLightbox(grp.files[0], {
+    files: grp.files,
+    index: 0,
+    visualGroup: groupType === 'resolution' ? grp : null,
+    group: grp,
+    groupType,
+    groupSig: getDupGroupSig(grp),
+  });
+  if (feedbackMsg) setLightboxFeedback(feedbackMsg);
+}
+
+function skipToNextGroupInLightbox() {
+  const ctx = dupLightboxContext;
+  if (!ctx || (ctx.groupType !== 'exact' && ctx.groupType !== 'resolution')) return;
+  const ordered = getOrderedDupGroupsForType(ctx.groupType);
+  if (ordered.length <= 1) return;
+  const prevSigs = ordered.map((g) => getDupGroupSig(g));
+  const nextSig = resolveNextLightboxGroupSig(prevSigs, ctx.groupSig, prevSigs);
+  if (!nextSig) return;
+  const nextGrp = ordered.find((g) => getDupGroupSig(g) === nextSig);
+  if (nextGrp) openGroupInLightbox(nextGrp, ctx.groupType, t('lightboxAdvancedMsg'));
+}
+
+async function flagCurrentVisualGroupAndAdvance() {
+  const ctx = dupLightboxContext;
+  const grp = ctx?.visualGroup || null;
+  if (!grp || dupLightboxBusy) return;
+  dupLightboxBusy = true;
+  if (dupLightboxFlagBtn) dupLightboxFlagBtn.disabled = true;
+  const prevOrdered = getOrderedDupGroupsForType('resolution');
+  const prevSigs = prevOrdered.map((g) => getDupGroupSig(g));
+  const currentSig = ctx.groupSig || getDupGroupSig(grp);
+  try {
+    await flagVisualGroupAsFalsePositive(grp);
+    const nextOrdered = getOrderedDupGroupsForType('resolution');
+    const nextBySig = new Map(nextOrdered.map((g) => [getDupGroupSig(g), g]));
+    const nextSig = resolveNextLightboxGroupSig(prevSigs, currentSig, nextBySig.keys());
+    dupLightboxBusy = false;
+    if (nextSig && nextBySig.has(nextSig)) {
+      openGroupInLightbox(nextBySig.get(nextSig), 'resolution', t('lightboxAdvancedMsg'));
+    } else {
+      closeLightbox();
+      if (dupStatusMsg && !dupStatusMsg.textContent) {
+        dupStatusMsg.textContent = t('lightboxAllDoneMsg');
+      }
+    }
+  } catch {
+    dupLightboxBusy = false;
+    if (dupLightboxFlagBtn) dupLightboxFlagBtn.disabled = false;
+  }
 }
 
 dupLightboxCloseBtn?.addEventListener('click', closeLightbox);
 dupLightboxPrevBtn?.addEventListener('click', () => stepLightbox(-1));
 dupLightboxNextBtn?.addEventListener('click', () => stepLightbox(1));
-dupLightboxFlagBtn?.addEventListener('click', async () => {
-  const grp = dupLightboxContext?.visualGroup || null;
-  closeLightbox();
-  if (grp) await flagVisualGroupAsFalsePositive(grp);
+dupLightboxSelectBtn?.addEventListener('click', toggleSelectFromLightbox);
+dupLightboxKeepBtn?.addEventListener('click', keepCurrentFromLightbox);
+dupLightboxFlagBtn?.addEventListener('click', () => {
+  flagCurrentVisualGroupAndAdvance();
 });
 dupLightbox?.addEventListener('click', (ev) => {
   if (ev.target === dupLightbox) closeLightbox();
 });
 window.addEventListener('keydown', (ev) => {
-  if (dupLightbox?.classList.contains('hidden')) return;
-  if (ev.key === 'Escape') {
-    closeLightbox();
-  } else if (ev.key === 'ArrowLeft') {
+  const confirmOpen = Boolean(dupConfirmBox && !dupConfirmBox.classList.contains('hidden'));
+  if (confirmOpen && ev.key === 'Escape') {
     ev.preventDefault();
-    stepLightbox(-1);
-  } else if (ev.key === 'ArrowRight') {
-    ev.preventDefault();
-    stepLightbox(1);
+    closeDeleteConfirmOverlay();
+    return;
   }
+  const lightboxOpen = Boolean(dupLightbox && !dupLightbox.classList.contains('hidden'));
+  if (!lightboxOpen) return;
+
+  const ctx = dupLightboxContext;
+  const groupType = ctx?.groupType || 'dismissed';
+  const orderedGroups = groupType === 'exact' || groupType === 'resolution' ? getOrderedDupGroupsForType(groupType) : [];
+  const action = classifyDupLightboxKeyEvent({
+    key: ev.key,
+    lightboxOpen,
+    confirmOpen,
+    hasModifier: Boolean(ev.metaKey || ev.ctrlKey || ev.altKey),
+    isRepeat: Boolean(ev.repeat),
+    isEditableTarget: isEditableKeyboardTarget(ev.target),
+    busy: dupLightboxBusy,
+    canSelect: Boolean(ctx?.group && !dupState.isRestoredSnapshot && groupType !== 'dismissed'),
+    isVisualGroup: Boolean(ctx?.visualGroup),
+    hasMultipleFiles: Boolean(ctx?.files?.length > 1),
+    hasMultipleGroups: orderedGroups.length > 1,
+  });
+  if (action === 'ignore') return;
+  ev.preventDefault();
+  if (action === 'close') closeLightbox();
+  else if (action === 'prev_file') stepLightbox(-1);
+  else if (action === 'next_file') stepLightbox(1);
+  else if (action === 'toggle_select') toggleSelectFromLightbox();
+  else if (action === 'not_dup_next') flagCurrentVisualGroupAndAdvance();
+  else if (action === 'next_group') skipToNextGroupInLightbox();
 });
 
 function verifyVisualDuplicatePair(a, b) {
@@ -3151,7 +3752,10 @@ function renderDupResults() {
   const hasWorkspaceData = Boolean(dupState.folderName);
   dupEmptyHero?.classList.toggle('hidden', hasWorkspaceData);
   dupResultsArea.classList.toggle('hidden', !hasWorkspaceData);
-  if (!hasWorkspaceData) return;
+  if (!hasWorkspaceData) {
+    dupSelectionFab?.classList.add('hidden');
+    return;
+  }
 
   const isEn = getLang() === 'en';
   const isSnapshot = Boolean(dupState.isRestoredSnapshot);
@@ -3216,10 +3820,11 @@ function renderDupResults() {
     dupSelectAutoBtn?.classList.add('hidden');
     dupClearSelBtn?.classList.add('hidden');
     dupDeleteBtn?.classList.add('hidden');
+    dupRestoreAllBtn?.classList.toggle('hidden', dupState.dismissedPairs.length === 0);
     if (dupRestoreAllBtn) {
-      dupRestoreAllBtn.classList.toggle('hidden', dupState.dismissedPairs.length === 0);
       dupRestoreAllBtn.textContent = t('dupRestoreAllBtn');
     }
+    dupSelectionFab?.classList.add('hidden');
 
     const filteredPairs = query
       ? dupState.dismissedPairs.filter(
@@ -3390,12 +3995,27 @@ function renderDupResults() {
       ? \`Selects only the \${visibleRedundantCount} redundant copy/copies inside the \${visibleGroups.length} group(s) currently shown on screen\`
       : \`Hanya memilih \${visibleRedundantCount} salinan duplikat dari \${visibleGroups.length} grup yang sedang tampil di halaman ini\`;
   }
-  if (dupClearSelBtn) dupClearSelBtn.classList.toggle('hidden', dupState.selectedIds.size === 0 || isSnapshot);
+  const showSelActions = dupState.selectedIds.size > 0 && !isSnapshot;
+  if (dupClearSelBtn) dupClearSelBtn.classList.toggle('hidden', !showSelActions);
   if (dupDeleteBtn) {
-    dupDeleteBtn.classList.toggle('hidden', dupState.selectedIds.size === 0 || isSnapshot);
+    dupDeleteBtn.classList.toggle('hidden', !showSelActions);
     dupDeleteBtn.textContent = isEn
       ? \`Delete (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`
       : \`Hapus (\${dupState.selectedIds.size} · \${dupFmtBytes(selBytes)})\`;
+  }
+  if (dupSelectionFab) {
+    dupSelectionFab.classList.toggle('hidden', !showSelActions);
+    if (dupSelectionFabText) {
+      dupSelectionFabText.textContent = isEn
+        ? \`\${dupState.selectedIds.size} selected · \${dupFmtBytes(selBytes)}\`
+        : \`\${dupState.selectedIds.size} dipilih · \${dupFmtBytes(selBytes)}\`;
+    }
+    if (dupFabClearBtn) dupFabClearBtn.textContent = t('dupClearSel');
+    if (dupFabDeleteBtn) {
+      dupFabDeleteBtn.textContent = isEn
+        ? \`Delete (\${dupState.selectedIds.size})\`
+        : \`Hapus (\${dupState.selectedIds.size})\`;
+    }
   }
   if (dupSortSelect && dupSortSelect.value !== sortBy) {
     dupSortSelect.value = sortBy;
@@ -3499,7 +4119,15 @@ function renderDupResults() {
 
       const thumbBtn = buildThumbButtonForFile(
         file,
-        () => openFileLightbox(file, { files: grp.files, index: fileIdx, visualGroup: isVisualTab ? grp : null }),
+        () =>
+          openFileLightbox(file, {
+            files: grp.files,
+            index: fileIdx,
+            visualGroup: isVisualTab ? grp : null,
+            group: grp,
+            groupType: isVisualTab ? 'resolution' : 'exact',
+            groupSig: getDupGroupSig(grp),
+          }),
         isEn
       );
       row.appendChild(thumbBtn);
@@ -4429,20 +5057,19 @@ dupSelectAutoBtn?.addEventListener('click', () => {
 });
 dupClearSelBtn?.addEventListener('click', () => {
   dupState.selectedIds.clear();
-  dupConfirmBox?.classList.add('hidden');
+  closeDeleteConfirmOverlay();
   renderDupResults();
 });
-dupDeleteBtn?.addEventListener('click', () => {
-  if (dupState.isRestoredSnapshot) return;
-  if (dupState.selectedIds.size === 0 || !dupConfirmBox || !dupConfirmText) return;
-  const isEn = getLang() === 'en';
-  dupConfirmText.textContent = isEn
-    ? \`Permanently delete \${dupState.selectedIds.size} verified duplicate file(s) from "\${dupState.folderName}"?\`
-    : \`Hapus permanen \${dupState.selectedIds.size} file duplikat terverifikasi dari "\${dupState.folderName}"?\`;
-  dupConfirmBox.classList.remove('hidden');
+dupFabClearBtn?.addEventListener('click', () => {
+  dupState.selectedIds.clear();
+  closeDeleteConfirmOverlay();
+  renderDupResults();
 });
-dupConfirmCancelBtn?.addEventListener('click', () => {
-  dupConfirmBox?.classList.add('hidden');
+dupDeleteBtn?.addEventListener('click', openDeleteConfirmOverlay);
+dupFabDeleteBtn?.addEventListener('click', openDeleteConfirmOverlay);
+dupConfirmCancelBtn?.addEventListener('click', closeDeleteConfirmOverlay);
+dupConfirmBox?.addEventListener('click', (ev) => {
+  if (ev.target === dupConfirmBox) closeDeleteConfirmOverlay();
 });
 dupConfirmOkBtn?.addEventListener('click', async () => {
   if (dupState.isRestoredSnapshot) return;
@@ -4508,7 +5135,10 @@ dupConfirmOkBtn?.addEventListener('click', async () => {
     renderDupCacheBar();
   }
 
-  dupConfirmBox?.classList.add('hidden');
+  closeDeleteConfirmOverlay();
+  if (deleted.size > 0 && dupLightbox && !dupLightbox.classList.contains('hidden')) {
+    closeLightbox();
+  }
   if (dupStatusMsg) {
     dupStatusMsg.textContent = isEn
       ? \`Deleted \${deleted.size} verified duplicate file(s) (\${dupFmtBytes(freed)} freed) and synced local index.\`

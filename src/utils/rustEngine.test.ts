@@ -1623,7 +1623,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.17.3');
+  assert.equal(EXTENSION_BASE_VERSION, '1.17.4');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2029,10 +2029,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.17.3'), '1.17.3');
-  assert.equal(normalizeSemverTriplet('v1.17.3'), '1.17.3');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.3');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.17.3');
+  assert.equal(normalizeSemverTriplet('1.17.4'), '1.17.4');
+  assert.equal(normalizeSemverTriplet('v1.17.4'), '1.17.4');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.4');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.17.4');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2666,8 +2666,19 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerHtml.includes('id="dupLightboxPrevBtn"'));
   assert.ok(scannerHtml.includes('id="dupLightboxNextBtn"'));
   assert.ok(scannerHtml.includes('id="dupLightboxFlagBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxSelectBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxKeepBtn"'));
+  assert.ok(scannerHtml.includes('id="dupLightboxFooter"'));
+  assert.ok(scannerHtml.includes('id="dupSelectionFab"'));
+  assert.ok(scannerHtml.includes('id="dupFabDeleteBtn"'));
+  assert.ok(scannerHtml.includes('class="confirm-overlay hidden"'));
+  assert.ok(scannerHtml.includes('aria-modal="true"'));
   assert.ok(scannerCss.includes('.sticky-toolbar'));
+  assert.ok(scannerCss.includes('.confirm-overlay'));
+  assert.ok(scannerCss.includes('.selection-fab'));
   assert.ok(scannerCss.includes('.lightbox'));
+  assert.ok(scannerCss.includes('.lightbox-select-btn'));
+  assert.ok(scannerCss.includes('.lightbox-footer'));
   assert.ok(scannerCss.includes('.dup-flag-btn'));
   assert.ok(scannerCss.includes('.dup-split-btn'));
   assert.ok(scannerCss.includes('.dismissed-pair-files'));
@@ -2688,6 +2699,12 @@ test('generated scanner.html, scanner.css, scanner.js and launchers include incr
   assert.ok(scannerJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
   assert.ok(scannerJs.includes('async function restoreLastDupSnapshotForMainFolder('));
   assert.ok(scannerJs.includes('function openFileLightbox('));
+  assert.ok(scannerJs.includes('function classifyDupLightboxKeyEvent('));
+  assert.ok(scannerJs.includes('function resolveNextLightboxGroupSig('));
+  assert.ok(scannerJs.includes('function toggleSelectFromLightbox('));
+  assert.ok(scannerJs.includes('function keepCurrentFromLightbox('));
+  assert.ok(scannerJs.includes('async function flagCurrentVisualGroupAndAdvance('));
+  assert.ok(scannerJs.includes('function openDeleteConfirmOverlay('));
   assert.ok(scannerJs.includes('function getFilteredAndVisibleDupGroups('));
   assert.ok(scannerJs.includes('Pilih Duplikat Terlihat'));
   assert.ok(scannerJs.includes('Select Visible Lower-Res'));

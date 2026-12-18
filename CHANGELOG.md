@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.4] - 2026-12-18
+
+### Added
+- **Floating Selection Bar & Centered Delete Confirmation Overlay (`scanner.html`, `scanner.css`, `scanner.js`)**:
+  - Converted `#dupConfirmBox` from an inline top bar into a fixed centered overlay modal (`role="alertdialog" aria-modal="true"`, backdrop blur, Escape & backdrop dismiss, exact count + folder + freed space summary) so confirmation is always visible regardless of scroll position.
+  - Added a fixed bottom floating action bar (`#dupSelectionFab`) showing selected count, reclaimable size, **Clear**, and **Delete** buttons whenever duplicates are selected.
+- **Comparison Lightbox Auto-Advance, In-Modal Marking & Forage-Style Shortcuts (`scanner.html`, `scanner.css`, `scanner.js`, `duplicateScanner.ts`)**:
+  - Flagging **Not a duplicate** (`Bukan duplikat`) inside the comparison lightbox now automatically advances to the next visual duplicate group in the active filtered/sorted order (wrapping around, and closing cleanly when none remain).
+  - Added **Mark to delete / Unmark** (`Tandai hapus` / `Batal tandai`, or **Mark other copies** when viewing the kept file) and **Keep instead** (`Pertahankan ini`) controls right inside the lightbox to select duplicates without deleting yet, with live role badge and border status feedback.
+  - Added Forage-style guarded keyboard shortcuts inside the lightbox (`Y` toggle select, `N` flag Not a duplicate & advance on visual groups / skip to next group on exact groups, `H` / `←` / `→` flip photos, `Esc` close confirm overlay or lightbox) with keycap hints in the lightbox footer.
+
 ## [1.17.3] - 2026-12-18
 
 ### Fixed
