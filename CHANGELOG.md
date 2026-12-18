@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-17
+
+### Added
+- **Dedicated Full-Tab Duplicate Scanner Page (`scanner.html`, `scanner.css`, `scanner.js`)**:
+  - Promotes the Verified Local Duplicate Scanner into its own spacious extension workspace tab (`max-width: 1180px`) with zero extra `manifest.json` permissions, sharing the same `chrome-extension://` origin, unified Direct Folder handle, language/theme config, and `rusty_squirrel_dup_cache_v1` IndexedDB index.
+  - Features a 3-zone header (Settings link, live ID/EN language switcher, theme toggle, primary scan controls), 4-column tabular KPI strip with reclaimable storage summary, sticky review toolbar with search filter and sort selector (Space Saved, Most Copies, Filename), full-height natural page scrolling, `68×68` lazy thumbnails, and a click-to-inspect **Lightbox Preview Modal** for full-size photo and video verification.
+- **Quick Entry Shortcuts**:
+  - Added a dedicated **Duplicates** (`Duplikat`) button right in the extension Popup top bar to jump straight into `scanner.html` (reusing any open Scanner tab).
+  - Streamlined the Settings page Duplicate Scanner section into a compact launcher card showing synced main folder status, live local IndexedDB index stats, and an **Open Duplicate Scanner ↗** (`Buka Pemindai Duplikat ↗`) button.
+
 ## [1.14.0] - 2026-12-17
 
 ### Added

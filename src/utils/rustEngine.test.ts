@@ -1608,7 +1608,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.14.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.15.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -1651,13 +1651,22 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   assert.ok(optionsHtml.includes('value="zip_bundle"'));
   assert.ok(optionsHtml.includes('<option value="en">English</option>'));
   assert.ok(optionsHtml.includes('id="dupScannerCard"'));
-  assert.ok(optionsHtml.includes('id="dupScanBtn"'));
-  assert.ok(optionsHtml.includes('id="dupTabExact"'));
-  assert.ok(optionsHtml.includes('id="dupTabRes"'));
-  assert.ok(optionsHtml.includes('id="dupConfirmBox"'));
+  assert.ok(optionsHtml.includes('id="openDupScannerPageBtn"'));
   assert.ok(optionsHtml.includes('id="diagLogOutput"'));
   assert.ok(optionsHtml.includes('id="historyList"'));
   assert.ok(optionsHtml.includes('id="statTotalFiles"'));
+
+  const enScannerHtml = enFiles.find((f) => f.path === 'scanner.html')!.content;
+  const enScannerJs = enFiles.find((f) => f.path === 'scanner.js')!.content;
+  assert.ok(enScannerHtml.includes('id="dupScanBtn"'));
+  assert.ok(enScannerHtml.includes('id="dupTabExact"'));
+  assert.ok(enScannerHtml.includes('id="dupTabRes"'));
+  assert.ok(enScannerHtml.includes('id="dupConfirmBox"'));
+  assert.ok(enScannerJs.includes('areByteArraysIdentical'));
+  assert.ok(enScannerJs.includes('verifyVisualDuplicatePair'));
+  assert.ok(enScannerJs.includes('hasDifferentResolutions'));
+  assert.ok(enScannerJs.includes('renderDupResults'));
+  assert.ok(enScannerJs.includes('dupScanBtn'));
 
   const optionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
   assert.ok(optionsJs.includes('OPTIONS_I18N'));
@@ -1675,12 +1684,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   assert.ok(optionsJs.includes('downloadModeSelect'));
   assert.ok(optionsJs.includes('directFolderNotice'));
   assert.ok(optionsJs.includes('directNoticeBraveOff'));
-  assert.ok(optionsJs.includes('areByteArraysIdentical'));
-  assert.ok(optionsJs.includes('verifyVisualDuplicatePair'));
-  assert.ok(optionsJs.includes('sanitizeDupSelection'));
-  assert.ok(optionsJs.includes('hasDifferentResolutions'));
-  assert.ok(optionsJs.includes('renderDupResults'));
-  assert.ok(optionsJs.includes('dupScanBtn'));
+  assert.ok(optionsJs.includes('openDuplicateScannerTab'));
   assert.ok(optionsJs.includes('rustySquirrelDownloadHistory'));
   assert.ok(optionsJs.includes('rustySquirrelDiagLogs'));
   assert.ok(optionsJs.includes('rustySquirrelDirectFolderMeta'));
@@ -1895,25 +1899,43 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
     assert.ok(!m.description.includes('kumpulkan'), 'Manifest description must stay concise English');
   }
 
-  // Verify Duplicate Scanner CSS/JS fixes prevent flex-shrink collapse and .hidden override
+  // Verify dedicated Duplicate Scanner extension page + Popup & Settings shortcuts
   const dupOptionsHtml = enFiles.find((f) => f.path === 'options.html')!.content;
   const dupOptionsCss = enFiles.find((f) => f.path === 'options.css')!.content;
   const dupOptionsJs = enFiles.find((f) => f.path === 'options.js')!.content;
+  const dupPopupHtml = enFiles.find((f) => f.path === 'popup.html')!.content;
   const dupPopupCss = enFiles.find((f) => f.path === 'popup.css')!.content;
+  const dupPopupJs = enFiles.find((f) => f.path === 'popup.js')!.content;
+  const scannerHtml = enFiles.find((f) => f.path === 'scanner.html')!.content;
+  const scannerCss = enFiles.find((f) => f.path === 'scanner.css')!.content;
+  const scannerJs = enFiles.find((f) => f.path === 'scanner.js')!.content;
+
   assert.ok(dupOptionsCss.includes('.hidden, [hidden] { display: none !important; }'));
   assert.ok(dupPopupCss.includes('.hidden, [hidden] { display: none !important; }'));
-  assert.ok(dupOptionsCss.includes('grid-template-columns: minmax(0, 1fr);'));
-  assert.ok(dupOptionsCss.includes('flex-shrink: 0;'));
-  assert.ok(dupOptionsHtml.includes('id="dupFilterInput"'));
-  assert.ok(dupOptionsHtml.includes('id="dupLoadMoreBtn"'));
-  assert.ok(dupOptionsHtml.includes('id="dupShowAllBtn"'));
-  assert.ok(dupOptionsHtml.includes('id="dupScanOtherBtn"'));
+  assert.ok(scannerCss.includes('.hidden, [hidden] { display: none !important; }'));
+  assert.ok(scannerCss.includes('grid-template-columns: minmax(0, 1fr);'));
+  assert.ok(scannerCss.includes('flex-shrink: 0;'));
+  assert.ok(dupPopupHtml.includes('id="openScannerBtn"'));
+  assert.ok(dupPopupJs.includes("chrome.runtime.getURL('scanner.html')"));
+  assert.ok(dupOptionsHtml.includes('id="openDupScannerPageBtn"'));
   assert.ok(dupOptionsHtml.includes('id="dupSyncedFolderBar"'));
-  assert.ok(dupOptionsJs.includes('const DUP_PAGE_SIZE = 30;'));
-  assert.ok(dupOptionsJs.includes('getDupFolderPath'));
+  assert.ok(dupOptionsHtml.includes('id="dupCacheBar"'));
+  assert.ok(dupOptionsJs.includes('openDuplicateScannerTab'));
   assert.ok(dupOptionsJs.includes('syncDupScannerFolderButtons'));
-  assert.ok(dupOptionsJs.includes('runDuplicateScanForHandle'));
   assert.ok(dupOptionsJs.includes('loadExtDirHandle'));
+  assert.ok(scannerHtml.includes('id="dupFilterInput"'));
+  assert.ok(scannerHtml.includes('id="dupSortSelect"'));
+  assert.ok(scannerHtml.includes('id="dupLoadMoreBtn"'));
+  assert.ok(scannerHtml.includes('id="dupShowAllBtn"'));
+  assert.ok(scannerHtml.includes('id="dupScanOtherBtn"'));
+  assert.ok(scannerHtml.includes('id="dupSyncedFolderBar"'));
+  assert.ok(scannerHtml.includes('id="dupLightbox"'));
+  assert.ok(scannerJs.includes('const DUP_PAGE_SIZE = 30;'));
+  assert.ok(scannerJs.includes('getDupFolderPath'));
+  assert.ok(scannerJs.includes('syncDupScannerFolderButtons'));
+  assert.ok(scannerJs.includes('runDuplicateScanForHandle'));
+  assert.ok(scannerJs.includes('loadExtDirHandle'));
+  assert.ok(scannerJs.includes('openFileLightbox'));
 
   for (const jsFile of directIdFiles.filter((f) => f.language === 'javascript')) {
     assert.doesNotThrow(
@@ -1992,10 +2014,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.14.0'), '1.14.0');
-  assert.equal(normalizeSemverTriplet('v1.14.0'), '1.14.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.14.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.14.0');
+  assert.equal(normalizeSemverTriplet('1.15.0'), '1.15.0');
+  assert.equal(normalizeSemverTriplet('v1.15.0'), '1.15.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.15.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.15.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -2608,29 +2630,40 @@ test('pruneDeletedPathsFromFolderSnapshot syncs deleted duplicates across groups
   assert.equal(pruned.visualPairs.some((p) => p.pathA === 'b/2.jpg' || p.pathB === 'b/2.jpg'), false);
 });
 
-test('generated options.html and options.js include incremental IndexedDB duplicate cache, lazy thumbnails, full rescan & clear index controls, and parse cleanly', () => {
+test('generated scanner.html, scanner.css, scanner.js and launchers include incremental IndexedDB cache, lazy thumbnails, sort & lightbox, and parse cleanly', () => {
   const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const scannerHtml = files.find((f) => f.path === 'scanner.html')!.content;
+  const scannerCss = files.find((f) => f.path === 'scanner.css')!.content;
+  const scannerJs = files.find((f) => f.path === 'scanner.js')!.content;
   const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
   const optionsJs = files.find((f) => f.path === 'options.js')!.content;
+  const popupHtml = files.find((f) => f.path === 'popup.html')!.content;
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
 
-  assert.ok(optionsHtml.includes('id="dupFullRescanBtn"'));
-  assert.ok(optionsHtml.includes('id="dupCacheBar"'));
-  assert.ok(optionsHtml.includes('id="dupClearCacheBtn"'));
+  assert.ok(scannerHtml.includes('id="dupFullRescanBtn"'));
+  assert.ok(scannerHtml.includes('id="dupCacheBar"'));
+  assert.ok(scannerHtml.includes('id="dupClearCacheBtn"'));
+  assert.ok(scannerHtml.includes('id="dupSortSelect"'));
+  assert.ok(scannerHtml.includes('id="dupLightbox"'));
+  assert.ok(scannerCss.includes('.sticky-toolbar'));
+  assert.ok(scannerCss.includes('.lightbox'));
 
-  assert.ok(optionsJs.includes("DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1'"));
-  assert.ok(optionsJs.includes('function hydrateFilesFromDupCache('));
-  assert.ok(optionsJs.includes('function computeIncrementalVisualPairMatches('));
-  assert.ok(optionsJs.includes('function pruneDeletedPathsFromFolderSnapshot('));
-  assert.ok(optionsJs.includes('async function generateLazyDupThumb('));
-  assert.ok(optionsJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
-  assert.ok(optionsJs.includes('async function restoreLastDupSnapshotForMainFolder('));
-  assert.ok(optionsJs.includes('revokeDupPreviewUrls()'));
+  assert.ok(scannerJs.includes("DUP_CACHE_DB_NAME = 'rusty_squirrel_dup_cache_v1'"));
+  assert.ok(scannerJs.includes('function hydrateFilesFromDupCache('));
+  assert.ok(scannerJs.includes('function computeIncrementalVisualPairMatches('));
+  assert.ok(scannerJs.includes('function pruneDeletedPathsFromFolderSnapshot('));
+  assert.ok(scannerJs.includes('async function generateLazyDupThumb('));
+  assert.ok(scannerJs.includes('async function deleteDupCachePathsAndUpdateSnapshot('));
+  assert.ok(scannerJs.includes('async function restoreLastDupSnapshotForMainFolder('));
+  assert.ok(scannerJs.includes('function openFileLightbox('));
+  assert.ok(scannerJs.includes('revokeDupPreviewUrls()'));
 
+  assert.ok(popupHtml.includes('id="openScannerBtn"'));
+  assert.ok(popupJs.includes("chrome.runtime.getURL('scanner.html')"));
+  assert.ok(optionsHtml.includes('id="openDupScannerPageBtn"'));
+  assert.ok(optionsJs.includes("chrome.runtime.getURL('scanner.html')"));
+
+  assert.doesNotThrow(() => new vm.Script(scannerJs, { filename: 'scanner.js' }));
   assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
+  assert.doesNotThrow(() => new vm.Script(popupJs, { filename: 'popup.js' }));
 });
-
-
-
-
-
-
