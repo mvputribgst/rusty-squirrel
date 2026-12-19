@@ -90,6 +90,12 @@ export function generateExtensionFiles(
       content_scripts: [
         {
           matches: ['https://www.instagram.com/*'],
+          js: ['ig_hook.js'],
+          run_at: 'document_start',
+          world: 'MAIN',
+        },
+        {
+          matches: ['https://www.instagram.com/*'],
           js: ['content.js'],
           run_at: 'document_idle',
         },
@@ -2060,9 +2066,512 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 `;
 
+  const igHookJs = `// Rusty Squirrel — Instagram MAIN-world Story & Highlight Sniffer (100% local, read-only)
+// Passively caches Story/Highlight reel items from Instagram's own GraphQL/REST responses
+// (including Relay NDJSON chunks) and inspects React Fiber props on demand when the URL
+// omits mediaId (e.g. /stories/<username>/) or <video> uses blob: MSE streams.
+(() => {
+  if (window.__rustyIgStoryHookInstalled) return;
+  window.__rustyIgStoryHookInstalled = true;
+
+  const MAX_REELS = 80;
+  const reelsByUser = new Map();
+  const reelsById = new Map();
+  const highlightReelsById = new Map();
+  const userIdsByName = new Map();
+  const mediaByPk = new Map();
+
+  function capMap(map, maxSize) {
+    while (map.size > maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  function parseMaybeNdjsonPayloads(rawText) {
+    const cleaned = String(rawText || '').trim().replace(/^for\\s*\\(\\s*;\\s*;\\s*\\)\\s*;\\s*/, '');
+    if (!cleaned) return [];
+    try {
+      return [JSON.parse(cleaned)];
+    } catch {
+      // Fall through to NDJSON line parsing
+    }
+    const out = [];
+    const lines = cleaned.split(/\\r?\\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) continue;
+      try {
+        out.push(JSON.parse(trimmed));
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+    return out;
+  }
+
+  function normalizeSlideEntry(entry, category, reelOwner, highlightTitle) {
+    if (!entry || typeof entry !== 'object') return null;
+    const pkRaw = String(entry.pk_id || entry.id || entry.pk || '').split('_')[0].trim();
+    const shortcode = String(entry.code || entry.shortcode || pkRaw || '').trim();
+    const userObj = entry.user || entry.owner;
+    const username = String(userObj?.username || reelOwner || '').trim();
+    const userPk = String(userObj?.pk || userObj?.id || '').split('_')[0].trim();
+    if (username && userPk && /^\\d+$/.test(userPk)) {
+      userIdsByName.set(username.toLowerCase(), userPk);
+      capMap(userIdsByName, 400);
+    }
+
+    const vidVersions = Array.isArray(entry.video_versions) ? entry.video_versions : [];
+    const vidResources = Array.isArray(entry.video_resources) ? entry.video_resources : [];
+    const bestRestVid = [...vidVersions]
+      .filter((v) => typeof v?.url === 'string' && v.url.startsWith('https://'))
+      .sort((a, b) => (Number(b.width) || 0) * (Number(b.height) || 0) - (Number(a.width) || 0) * (Number(a.height) || 0))[0];
+    const bestGqlVid = [...vidResources]
+      .filter((v) => typeof v?.src === 'string' && v.src.startsWith('https://'))
+      .sort((a, b) => (Number(b.config_width) || 0) * (Number(b.config_height) || 0) - (Number(a.config_width) || 0) * (Number(a.config_height) || 0))[0];
+    const directVidUrl = typeof entry.video_url === 'string' && entry.video_url.startsWith('https://') ? entry.video_url : '';
+
+    const imgCandidates = Array.isArray(entry.image_versions2?.candidates) ? entry.image_versions2.candidates : [];
+    const displayResources = Array.isArray(entry.display_resources) ? entry.display_resources : [];
+    const bestRestImg = [...imgCandidates]
+      .filter((c) => typeof c?.url === 'string' && c.url.startsWith('https://'))
+      .sort((a, b) => (Number(b.width) || 0) * (Number(b.height) || 0) - (Number(a.width) || 0) * (Number(a.height) || 0))[0];
+    const bestGqlImg = [...displayResources]
+      .filter((c) => typeof c?.src === 'string' && c.src.startsWith('https://'))
+      .sort((a, b) => (Number(b.config_width) || 0) * (Number(b.config_height) || 0) - (Number(a.config_width) || 0) * (Number(a.config_height) || 0))[0];
+    const displayUrl = typeof entry.display_url === 'string' && entry.display_url.startsWith('https://') ? entry.display_url : '';
+
+    const photoUrl = String(bestRestImg?.url || bestGqlImg?.src || displayUrl || '');
+    const photoW = Number(bestRestImg?.width || bestGqlImg?.config_width || entry.original_width || 1080);
+    const photoH = Number(bestRestImg?.height || bestGqlImg?.config_height || entry.original_height || 1920);
+    const videoUrl = String(bestRestVid?.url || bestGqlVid?.src || directVidUrl || '');
+    const isVideo = Boolean(bestRestVid || bestGqlVid || directVidUrl || entry.media_type === 2 || entry.is_video === true);
+    const videoW = Number(bestRestVid?.width || bestGqlVid?.config_width || photoW || 1080);
+    const videoH = Number(bestRestVid?.height || bestGqlVid?.config_height || photoH || 1920);
+
+    const url = isVideo && videoUrl ? videoUrl : photoUrl;
+    if (!url) return null;
+
+    const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
+    const takenAt = ts > 1000000000 ? new Date(ts * 1000).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const slide = {
+      id: \`\${pkRaw || shortcode || Date.now()}_\${category}\`,
+      pk: pkRaw,
+      parentMediaId: pkRaw,
+      fullMediaId: String(entry.id || pkRaw || ''),
+      shortcode: shortcode || pkRaw,
+      slideIndex: 0,
+      username: username || 'instagram_user',
+      category,
+      highlightName: highlightTitle || undefined,
+      format: isVideo && videoUrl ? 'video' : 'photo',
+      url,
+      thumbnailUrl: photoUrl || url,
+      width: isVideo && videoUrl ? videoW : photoW,
+      height: isVideo && videoUrl ? videoH : photoH,
+      takenAt,
+    };
+    if (pkRaw) {
+      mediaByPk.set(pkRaw, slide);
+      capMap(mediaByPk, 300);
+    }
+    return slide;
+  }
+
+  function mergeReelSlides(existing, incoming) {
+    const byKey = new Map();
+    for (const it of existing || []) {
+      const k = it.pk || it.url;
+      if (k) byKey.set(k, it);
+    }
+    for (const it of incoming || []) {
+      const k = it.pk || it.url;
+      if (!k) continue;
+      const prev = byKey.get(k);
+      if (!prev || (prev.format === 'photo' && it.format === 'video')) {
+        byKey.set(k, it);
+      }
+    }
+    return Array.from(byKey.values());
+  }
+
+  function ingestPayloadObject(payload) {
+    if (!payload || typeof payload !== 'object') return { reels: [], highlights: [], users: {} };
+    const updatedReels = [];
+    const updatedHighlights = [];
+    const discoveredUsers = {};
+    const stack = [payload];
+    const seen = new Set();
+    let visited = 0;
+
+    while (stack.length > 0 && visited < 5000) {
+      const cur = stack.pop();
+      visited++;
+      if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
+      seen.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      // Capture username -> userId pairs
+      if (typeof cur.username === 'string' && cur.username.length >= 2) {
+        const uid = String(cur.pk || cur.id || '').split('_')[0].trim();
+        if (/^\\d{4,}$/.test(uid)) {
+          const unameLower = cur.username.toLowerCase();
+          userIdsByName.set(unameLower, uid);
+          discoveredUsers[unameLower] = uid;
+          capMap(userIdsByName, 400);
+        }
+      }
+
+      // Capture Story / Highlight reels with items[]
+      if (Array.isArray(cur.items) && cur.items.length > 0) {
+        const first = cur.items[0];
+        if (
+          first &&
+          typeof first === 'object' &&
+          (first.image_versions2 ||
+            first.video_versions ||
+            first.display_resources ||
+            first.video_resources ||
+            first.display_url ||
+            first.video_url)
+        ) {
+          const rawReelId = String(cur.id || '').trim();
+          const isHighlight = rawReelId.startsWith('highlight:') || Boolean(cur.title && /^highlight/i.test(rawReelId));
+          const reelUserObj = cur.user || cur.owner;
+          const reelOwner =
+            String(reelUserObj?.username || first.user?.username || first.owner?.username || '').trim();
+          const reelUid = String(reelUserObj?.pk || reelUserObj?.id || (isHighlight ? '' : rawReelId)).split('_')[0].trim();
+          const hlId = isHighlight ? rawReelId.replace(/^highlight:/i, '') : '';
+          const hlTitle = isHighlight ? String(cur.title || '').trim() || \`Highlight_\${hlId}\` : undefined;
+
+          if (reelOwner && /^\\d{4,}$/.test(reelUid)) {
+            userIdsByName.set(reelOwner.toLowerCase(), reelUid);
+            discoveredUsers[reelOwner.toLowerCase()] = reelUid;
+          }
+
+          const slides = [];
+          for (let i = 0; i < cur.items.length; i++) {
+            const s = normalizeSlideEntry(cur.items[i], isHighlight ? 'highlight' : 'story', reelOwner, hlTitle);
+            if (s) slides.push(s);
+          }
+
+          if (slides.length > 0) {
+            if (isHighlight && hlId) {
+              const merged = mergeReelSlides(highlightReelsById.get(hlId), slides);
+              highlightReelsById.set(hlId, merged);
+              capMap(highlightReelsById, MAX_REELS);
+              updatedHighlights.push({ highlightId: hlId, items: merged });
+            } else {
+              const ownerKey = (reelOwner || slides[0].username || '').toLowerCase();
+              if (ownerKey && ownerKey !== 'instagram_user') {
+                const merged = mergeReelSlides(reelsByUser.get(ownerKey), slides);
+                reelsByUser.set(ownerKey, merged);
+                capMap(reelsByUser, MAX_REELS);
+                updatedReels.push({ username: ownerKey, userId: reelUid, items: merged });
+              }
+              if (/^\\d{4,}$/.test(reelUid)) {
+                const mergedById = mergeReelSlides(reelsById.get(reelUid), slides);
+                reelsById.set(reelUid, mergedById);
+                capMap(reelsById, MAX_REELS);
+              }
+            }
+          }
+        }
+      }
+
+      for (const v of Object.values(cur)) {
+        if (v && typeof v === 'object') stack.push(v);
+      }
+    }
+
+    return { reels: updatedReels, highlights: updatedHighlights, users: discoveredUsers };
+  }
+
+  function postHookUpdate(result) {
+    if (!result) return;
+    const hasUsers = result.users && Object.keys(result.users).length > 0;
+    if (result.reels.length === 0 && result.highlights.length === 0 && !hasUsers) return;
+    try {
+      window.postMessage(
+        {
+          type: 'RUSTY_IG_STORY_HOOK_UPDATE',
+          reels: result.reels,
+          highlights: result.highlights,
+          users: result.users,
+        },
+        window.location.origin
+      );
+    } catch {
+      // Ignore postMessage errors
+    }
+  }
+
+  function shouldSniffUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    return (
+      url.includes('/graphql/query') ||
+      url.includes('/api/v1/feed/reels_media') ||
+      url.includes('/api/v1/feed/reels_tray') ||
+      url.includes('/api/v1/feed/user/') ||
+      url.includes('/api/v1/users/web_profile_info') ||
+      url.includes('/api/v1/media/')
+    );
+  }
+
+  function sniffResponseText(text) {
+    if (!text || text.length < 40) return;
+    if (
+      !text.includes('reels_media') &&
+      !text.includes('reels_tray') &&
+      !text.includes('video_versions') &&
+      !text.includes('image_versions2') &&
+      !text.includes('web_profile_info') &&
+      !text.includes('"reel"') &&
+      !text.includes('"reels"')
+    ) {
+      return;
+    }
+    const payloads = parseMaybeNdjsonPayloads(text);
+    for (const p of payloads) {
+      postHookUpdate(ingestPayloadObject(p));
+    }
+  }
+
+  // Passive window.fetch sniffer
+  const origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = function (...args) {
+      const promise = origFetch.apply(this, args);
+      try {
+        const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+        if (shouldSniffUrl(reqUrl)) {
+          promise
+            .then((res) => {
+              if (!res || !res.ok) return;
+              const ct = res.headers?.get('content-type') || '';
+              if (ct && !ct.includes('json') && !ct.includes('text') && !ct.includes('javascript')) return;
+              res
+                .clone()
+                .text()
+                .then(sniffResponseText)
+                .catch(() => {});
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Never disrupt Instagram fetch
+      }
+      return promise;
+    };
+  }
+
+  // Passive XMLHttpRequest sniffer
+  const origXhrOpen = XMLHttpRequest.prototype.open;
+  const origXhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.__rustyUrl = typeof url === 'string' ? url : '';
+    return origXhrOpen.apply(this, [method, url, ...rest]);
+  };
+  XMLHttpRequest.prototype.send = function (...args) {
+    try {
+      if (shouldSniffUrl(this.__rustyUrl)) {
+        this.addEventListener('load', () => {
+          try {
+            if (this.status >= 200 && this.status < 300 && (!this.responseType || this.responseType === 'text')) {
+              sniffResponseText(this.responseText || '');
+            }
+          } catch {
+            // Ignore XHR inspect error
+          }
+        });
+      }
+    } catch {
+      // Ignore
+    }
+    return origXhrSend.apply(this, args);
+  };
+
+  function inspectVisibleStoryReactFiber(targetUsername, highlightId) {
+    const vpCx = (window.innerWidth || 1280) / 2;
+    const vpCy = (window.innerHeight || 900) / 2;
+    const elements = [
+      ...Array.from(document.querySelectorAll('video')),
+      ...Array.from(document.querySelectorAll('img')),
+    ]
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 150 && r.height >= 180 && r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+      })
+      .sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        const da = Math.hypot(ra.left + ra.width / 2 - vpCx, ra.top + ra.height / 2 - vpCy);
+        const db = Math.hypot(rb.left + rb.width / 2 - vpCx, rb.top + rb.height / 2 - vpCy);
+        return rb.width * rb.height - db * 220 - (ra.width * ra.height - da * 220);
+      })
+      .slice(0, 4);
+
+    let activeMediaId = '';
+    let discoveredItems = [];
+    const wantUser = String(targetUsername || '').trim().toLowerCase();
+    const isHl = Boolean(highlightId);
+
+    for (const el of elements) {
+      let fiber = null;
+      for (const k of Object.keys(el)) {
+        if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+          fiber = el[k];
+          break;
+        }
+      }
+      let hops = 0;
+      while (fiber && hops < 45) {
+        hops++;
+        const props = fiber.memoizedProps || fiber.pendingProps;
+        if (props && typeof props === 'object') {
+          const candidates = [
+            props.item,
+            props.media,
+            props.storyItem,
+            props.currentItem,
+            props.reelItem,
+            props.post,
+            props.reel,
+            props.story,
+          ].filter((x) => x && typeof x === 'object');
+
+          for (const cand of candidates) {
+            if (Array.isArray(cand.items) && cand.items.length > 0) {
+              const res = ingestPayloadObject({ reels_media: [cand] });
+              if (isHl && highlightReelsById.get(highlightId)?.length) {
+                discoveredItems = highlightReelsById.get(highlightId);
+              } else if (wantUser && reelsByUser.get(wantUser)?.length) {
+                discoveredItems = reelsByUser.get(wantUser);
+              } else if (res.reels[0]?.items?.length) {
+                discoveredItems = res.reels[0].items;
+              }
+            } else if (
+              cand.video_versions ||
+              cand.image_versions2 ||
+              cand.video_resources ||
+              cand.display_resources ||
+              cand.video_url ||
+              cand.display_url
+            ) {
+              const slide = normalizeSlideEntry(
+                cand,
+                isHl ? 'highlight' : 'story',
+                targetUsername || '',
+                isHl ? \`Highlight_\${highlightId}\` : undefined
+              );
+              if (slide) {
+                if (!activeMediaId && slide.pk) activeMediaId = slide.pk;
+                if (discoveredItems.length === 0) discoveredItems = [slide];
+              }
+            }
+            const rawPk = String(cand.pk_id || cand.pk || cand.id || '').split('_')[0].trim();
+            if (!activeMediaId && /^\\d{15,}$/.test(rawPk)) {
+              activeMediaId = rawPk;
+            }
+          }
+
+          const propMediaId = String(props.mediaId || props.storyId || props.itemId || '').split('_')[0].trim();
+          if (!activeMediaId && /^\\d{15,}$/.test(propMediaId)) {
+            activeMediaId = propMediaId;
+          }
+        }
+        fiber = fiber.return;
+      }
+      if (discoveredItems.length > 0 && activeMediaId) break;
+    }
+
+    return { activeMediaId, items: discoveredItems };
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'RUSTY_IG_STORY_HOOK_SYNC_REQ') {
+      const reels = Array.from(reelsByUser.entries()).map(([username, items]) => ({
+        username,
+        userId: userIdsByName.get(username) || '',
+        items,
+      }));
+      const highlights = Array.from(highlightReelsById.entries()).map(([highlightId, items]) => ({
+        highlightId,
+        items,
+      }));
+      const users = Object.fromEntries(userIdsByName.entries());
+      postHookUpdate({ reels, highlights, users });
+      return;
+    }
+
+    if (ev.data.type === 'RUSTY_IG_INSPECT_STORY_REQ') {
+      const reqId = ev.data.reqId;
+      const username = String(ev.data.username || '').trim();
+      const unameLower = username.toLowerCase();
+      const highlightId = String(ev.data.highlightId || '').trim();
+      const mediaId = String(ev.data.mediaId || '').trim();
+
+      let items = [];
+      let source = 'none';
+      let userId = unameLower ? userIdsByName.get(unameLower) || '' : '';
+
+      if (highlightId && highlightReelsById.get(highlightId)?.length) {
+        items = highlightReelsById.get(highlightId);
+        source = 'hook_highlight_cache';
+      } else if (unameLower && reelsByUser.get(unameLower)?.length) {
+        items = reelsByUser.get(unameLower);
+        source = 'hook_user_cache';
+      } else if (userId && reelsById.get(userId)?.length) {
+        items = reelsById.get(userId);
+        source = 'hook_uid_cache';
+      }
+
+      const fiberInfo = inspectVisibleStoryReactFiber(username, highlightId);
+      const activeMediaId = mediaId || fiberInfo.activeMediaId || '';
+      if (items.length === 0 && fiberInfo.items.length > 0) {
+        items = fiberInfo.items;
+        source = 'hook_react_fiber';
+      }
+      if (items.length === 0 && activeMediaId && mediaByPk.has(activeMediaId)) {
+        items = [mediaByPk.get(activeMediaId)];
+        source = 'hook_media_pk_cache';
+      }
+      if (!userId && unameLower) {
+        userId = userIdsByName.get(unameLower) || '';
+      }
+
+      try {
+        window.postMessage(
+          {
+            type: 'RUSTY_IG_INSPECT_STORY_RES',
+            reqId,
+            items,
+            userId,
+            activeMediaId,
+            source,
+          },
+          window.location.origin
+        );
+      } catch {
+        // Ignore
+      }
+    }
+  });
+})();
+`;
+
   const contentJs = `// Rusty Squirrel Content Script v1.6.0 — Runs 100% locally inside your instagram.com tab.
 // Supports Posts/Carousels/Reels (/api/v1/media/<id>/info/), Stories & Highlights
-// (/api/v1/users/web_profile_info/ + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
+// (MAIN-world GraphQL/REST sniffer + React Fiber + /api/v1/feed/reels_media/), private accounts (38-39 char shortcodes),
 // Saved Posts (/saved/all-posts/ + modal-safe dock + persistent local logs/stats),
 // plus optional Direct Folder write (File System Access API) & single-.zip batch mode.
 
@@ -2072,8 +2581,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const BTN_ATTR = 'data-rusty-squirrel-injected';
   const DOCK_ID = 'rusty-squirrel-story-dock';
+  const DOCK_STYLE_ID = 'rusty-squirrel-ig-dock-style';
   const DOCK_POS_PREFIX = 'rusty_squirrel_dock_pos_v3_';
-  const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_dock_collapsed_v1_';
+  const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_dock_collapsed_v2_';
   const RUSTY_ICON_DATA_URL = '${embeddedRustyIconDataUrl}';
   const DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
   const LAST_BATCH_KEY = 'rustySquirrelLastSavedBatch';
@@ -2085,6 +2595,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const FS_HANDLE_KEY = 'targetDir';
   const MAX_DIAG_LOGS = 1500;
   const userIdCache = new Map();
+  const igHookStoryReelsByUser = new Map();
+  const igHookHighlightReelsById = new Map();
+  const igHookInspectPending = new Map();
+  let igHookInspectSeq = 0;
+  let lastHookDiscoveredStoryMediaId = '';
   let stopScrollRequested = false;
   let savedBatchRunning = false;
   let savedReviewModeActive = false;
@@ -3685,6 +4200,269 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return normalizeIgMediaPayload(item, fallbackCategory, undefined, fallbackUsername);
   }
 
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'RUSTY_IG_STORY_HOOK_UPDATE') {
+      if (ev.data.users && typeof ev.data.users === 'object') {
+        for (const [uname, uid] of Object.entries(ev.data.users)) {
+          if (uname && uid) userIdCache.set(String(uname).toLowerCase(), String(uid));
+        }
+      }
+      if (Array.isArray(ev.data.reels)) {
+        for (const entry of ev.data.reels) {
+          const uname = String(entry?.username || '').trim().toLowerCase();
+          if (uname && Array.isArray(entry?.items) && entry.items.length > 0) {
+            igHookStoryReelsByUser.set(uname, entry.items);
+          }
+          if (uname && entry?.userId) {
+            userIdCache.set(uname, String(entry.userId));
+          }
+        }
+      }
+      if (Array.isArray(ev.data.highlights)) {
+        for (const entry of ev.data.highlights) {
+          const hid = String(entry?.highlightId || '').trim();
+          if (hid && Array.isArray(entry?.items) && entry.items.length > 0) {
+            igHookHighlightReelsById.set(hid, entry.items);
+          }
+        }
+      }
+      return;
+    }
+    if (ev.data.type === 'RUSTY_IG_INSPECT_STORY_RES') {
+      const resolver = igHookInspectPending.get(ev.data.reqId);
+      if (resolver) {
+        igHookInspectPending.delete(ev.data.reqId);
+        resolver(ev.data);
+      }
+    }
+  });
+
+  try {
+    window.postMessage({ type: 'RUSTY_IG_STORY_HOOK_SYNC_REQ' }, window.location.origin);
+  } catch {
+    // Ignore early postMessage error
+  }
+
+  function inspectActiveStoryViaHook({ username = '', highlightId = '', mediaId = '' } = {}) {
+    return new Promise((resolve) => {
+      const reqId = ++igHookInspectSeq;
+      const timer = setTimeout(() => {
+        if (igHookInspectPending.has(reqId)) {
+          igHookInspectPending.delete(reqId);
+          resolve({ items: [], userId: '', activeMediaId: '', source: 'timeout' });
+        }
+      }, 450);
+      igHookInspectPending.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res || { items: [], userId: '', activeMediaId: '', source: 'empty' });
+      });
+      try {
+        window.postMessage(
+          {
+            type: 'RUSTY_IG_INSPECT_STORY_REQ',
+            reqId,
+            username,
+            highlightId,
+            mediaId,
+          },
+          window.location.origin
+        );
+      } catch {
+        clearTimeout(timer);
+        igHookInspectPending.delete(reqId);
+        resolve({ items: [], userId: '', activeMediaId: '', source: 'error' });
+      }
+    });
+  }
+
+  function extractStoryReelPayloadItems(payload, { username = '', userId = '', mediaId = '' } = {}) {
+    if (!payload || typeof payload !== 'object') return [];
+    const targetUser = String(username || '').trim().toLowerCase();
+    const targetUid = String(userId || '').trim();
+    const targetMediaId = String(mediaId || '').trim();
+
+    const candidateReels = [];
+    const stack = [payload];
+    const seen = new Set();
+    let visited = 0;
+
+    while (stack.length > 0 && visited < 4000) {
+      const cur = stack.pop();
+      visited++;
+      if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
+      seen.add(cur);
+
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+        }
+        continue;
+      }
+
+      if (Array.isArray(cur.items) && cur.items.length > 0 && !String(cur.id || '').startsWith('highlight:')) {
+        const first = cur.items[0];
+        if (
+          first &&
+          typeof first === 'object' &&
+          (first.image_versions2 ||
+            first.video_versions ||
+            first.display_resources ||
+            first.video_resources ||
+            first.display_url ||
+            first.video_url)
+        ) {
+          candidateReels.push(cur);
+        }
+      }
+
+      for (const val of Object.values(cur)) {
+        if (val && typeof val === 'object') stack.push(val);
+      }
+    }
+
+    if (candidateReels.length === 0) return [];
+
+    const getReelUsername = (reel) => {
+      const direct = String(reel.user?.username || reel.owner?.username || '').trim();
+      if (direct) return direct;
+      for (const it of reel.items || []) {
+        const u = String(it?.user?.username || it?.owner?.username || '').trim();
+        if (u) return u;
+      }
+      return '';
+    };
+    const getReelUid = (reel) => {
+      const raw = String(reel.user?.pk || reel.user?.id || reel.owner?.pk || reel.owner?.id || reel.id || '').trim();
+      if (!raw || raw.startsWith('highlight:')) return '';
+      return raw.split('_')[0];
+    };
+
+    const matched = candidateReels.filter((reel) => {
+      if (!targetUser && !targetUid && !targetMediaId) return true;
+      const rUser = getReelUsername(reel).toLowerCase();
+      const rUid = getReelUid(reel);
+      if (targetUser && rUser && rUser === targetUser) return true;
+      if (targetUid && rUid && rUid === targetUid) return true;
+      if (targetMediaId && Array.isArray(reel.items)) {
+        return reel.items.some((it) => String(it?.pk_id || it?.id || it?.pk || '').split('_')[0] === targetMediaId);
+      }
+      return false;
+    });
+
+    const selected =
+      matched.sort((a, b) => (b.items?.length || 0) - (a.items?.length || 0))[0] ||
+      (!targetUser && !targetUid && !targetMediaId ? candidateReels[0] : null);
+    if (!selected || !Array.isArray(selected.items)) return [];
+
+    const ownerName = getReelUsername(selected) || username || 'instagram_user';
+    const ownerUid = getReelUid(selected);
+    if (ownerName && /^\\d{4,}$/.test(ownerUid)) {
+      userIdCache.set(ownerName.toLowerCase(), ownerUid);
+    }
+
+    const restNorm = selected.items.flatMap((entry) =>
+      normalizeIgMediaPayload(entry, 'story', undefined, ownerName)
+    );
+    if (restNorm.length > 0) return restNorm;
+
+    const out = [];
+    for (let idx = 0; idx < selected.items.length; idx++) {
+      const entry = selected.items[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const pk = String(entry.pk_id || entry.id || entry.pk || \`story_\${idx + 1}\`).split('_')[0];
+      const shortcode = String(entry.code || entry.shortcode || pk);
+      const user = entry.user?.username || entry.owner?.username || ownerName;
+      const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
+      const takenAt = ts > 1000000000 ? new Date(ts * 1000).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+
+      const bestVid = Array.isArray(entry.video_resources)
+        ? [...entry.video_resources]
+            .filter((v) => typeof v?.src === 'string' && v.src.startsWith('https://'))
+            .sort((a, b) => (b.config_width || 0) * (b.config_height || 0) - (a.config_width || 0) * (a.config_height || 0))[0]
+        : null;
+      const bestImg = Array.isArray(entry.display_resources)
+        ? [...entry.display_resources]
+            .filter((c) => typeof c?.src === 'string' && c.src.startsWith('https://'))
+            .sort((a, b) => (b.config_width || 0) * (b.config_height || 0) - (a.config_width || 0) * (a.config_height || 0))[0]
+        : null;
+      const photoUrl = bestImg?.src || entry.display_url || '';
+      const videoUrl = bestVid?.src || entry.video_url || '';
+      const isVid = Boolean(videoUrl || entry.is_video === true);
+      const url = isVid && videoUrl ? videoUrl : photoUrl;
+      if (!url) continue;
+
+      out.push({
+        id: \`\${pk}_story_\${idx + 1}\`,
+        pk,
+        parentMediaId: pk,
+        fullMediaId: String(entry.id || pk || ''),
+        shortcode,
+        slideIndex: idx,
+        username: user,
+        category: 'story',
+        format: isVid && videoUrl ? 'video' : 'photo',
+        url,
+        thumbnailUrl: photoUrl || url,
+        width: isVid && videoUrl ? (bestVid?.config_width || 1080) : (bestImg?.config_width || 1080),
+        height: isVid && videoUrl ? (bestVid?.config_height || 1920) : (bestImg?.config_height || 1920),
+        takenAt,
+      });
+    }
+    return out;
+  }
+
+  function scanInlineScriptsForStory(username, userId = '', mediaId = '') {
+    const key = String(username || '').trim().toLowerCase();
+    const scripts = document.querySelectorAll('script[type="application/json"]');
+    for (const sc of scripts) {
+      const txt = sc.textContent || '';
+      if (!txt || txt.length < 60) continue;
+      if (key && !txt.toLowerCase().includes(key) && (!mediaId || !txt.includes(mediaId))) continue;
+      if (!txt.includes('reels_media') && !txt.includes('reels_tray') && !txt.includes('video_versions') && !txt.includes('image_versions2')) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(txt);
+        const extracted = extractStoryReelPayloadItems(parsed, { username, userId, mediaId });
+        if (extracted.length > 0) return extracted;
+      } catch {
+        // Ignore malformed inline script
+      }
+    }
+    return [];
+  }
+
+  async function fetchReelsTrayAndMatch(username) {
+    const key = String(username || '').trim().toLowerCase();
+    try {
+      const res = await fetch('https://www.instagram.com/api/v1/feed/reels_tray/', {
+        credentials: 'include',
+        headers: igHeaders(),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('json')) {
+        addDiagLog('STORY', \`Tray lookup -> HTTP \${res.status}\`);
+        return { userId: null, items: [] };
+      }
+      const data = await res.json();
+      const tray = Array.isArray(data?.tray) ? data.tray : [];
+      let matchedUid = null;
+      for (const entry of tray) {
+        const uname = String(entry?.user?.username || '').trim().toLowerCase();
+        const uid = String(entry?.user?.pk || entry?.user?.id || entry?.id || '').split('_')[0].trim();
+        if (uname && /^\\d{4,}$/.test(uid)) {
+          userIdCache.set(uname, uid);
+          if (uname === key) matchedUid = uid;
+        }
+      }
+      const items = extractStoryReelPayloadItems(data, { username, userId: matchedUid || '' });
+      return { userId: matchedUid, items };
+    } catch {
+      return { userId: null, items: [] };
+    }
+  }
+
   async function resolveUserIdByUsername(username) {
     const key = String(username || '').trim().toLowerCase();
     if (!key) return null;
@@ -3696,13 +4474,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         \`https://www.instagram.com/api/v1/users/web_profile_info/?username=\${encodeURIComponent(key)}\`,
         { credentials: 'include', headers: igHeaders() }
       );
-      if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('json')) {
         const data = await res.json();
         const uid = data?.data?.user?.id;
         if (uid) {
           userIdCache.set(key, String(uid));
           return String(uid);
         }
+      } else {
+        addDiagLog('STORY', \`web_profile_info @\${key} -> HTTP \${res.status}\`);
       }
     } catch {
       // Lanjut ke jalur cadangan
@@ -3714,7 +4495,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         \`https://www.instagram.com/web/search/topsearch/?context=blended&query=\${encodeURIComponent(key)}\`,
         { credentials: 'include', headers: igHeaders() }
       );
-      if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('json')) {
         const data = await res.json();
         const exact = (data?.users || []).find(
           (entry) => entry?.user?.username?.toLowerCase() === key
@@ -3733,47 +4515,150 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   async function fetchStoriesByUsername(username, activeStoryId) {
+    const key = String(username || '').trim().toLowerCase();
+    lastHookDiscoveredStoryMediaId = '';
+
+    // Tier 0: Live MAIN-world GraphQL/REST sniffer cache + React Fiber inspector
+    const hookRes = await inspectActiveStoryViaHook({
+      username,
+      mediaId: activeStoryId || '',
+    });
+    if (hookRes?.activeMediaId) {
+      lastHookDiscoveredStoryMediaId = String(hookRes.activeMediaId);
+    }
+    if (hookRes?.userId && key) {
+      userIdCache.set(key, String(hookRes.userId));
+    }
+    const cachedHookItems =
+      (Array.isArray(hookRes?.items) && hookRes.items.length > 0 ? hookRes.items : null) ||
+      (key ? igHookStoryReelsByUser.get(key) : null);
+    if (cachedHookItems && cachedHookItems.length > 0) {
+      addDiagLog(
+        'STORY',
+        \`Tier0 hook (\${hookRes?.source || 'cache'}) -> items=\${cachedHookItems.length}\${lastHookDiscoveredStoryMediaId ? ' activePk=' + lastHookDiscoveredStoryMediaId : ''}\`
+      );
+      return cachedHookItems;
+    }
+
+    const effectiveMediaId = activeStoryId || lastHookDiscoveredStoryMediaId || '';
+
+    // Tier 1: Inline SSR / Relay JSON scripts embedded in the page
+    const inlineItems = scanInlineScriptsForStory(username, userIdCache.get(key) || '', effectiveMediaId);
+    if (inlineItems.length > 0) {
+      addDiagLog('STORY', \`Tier1 inline SSR JSON -> items=\${inlineItems.length}\`);
+      return inlineItems;
+    }
+
     let userId = await resolveUserIdByUsername(username);
     let directSlide = [];
 
-    // Jika URL sudah punya story media_id dan user_id belum ketemu, ambil lewat /media/<id>/info/
-    if (!userId && activeStoryId) {
-      directSlide = await fetchMediaInfoById(activeStoryId, 'story', username);
-      userId = userIdCache.get(String(username || '').toLowerCase()) || null;
+    // Tier 2: /api/v1/feed/reels_tray/ (resolves userId and often returns active story items directly)
+    if (!userId) {
+      const trayRes = await fetchReelsTrayAndMatch(username);
+      if (trayRes.items.length > 0) {
+        addDiagLog('STORY', \`Tier2 reels_tray -> items=\${trayRes.items.length}\`);
+        return trayRes.items;
+      }
+      if (trayRes.userId) userId = trayRes.userId;
     }
 
-    // Jalur utama Story: /api/v1/feed/reels_media/?reel_ids=<user_id> (mengembalikan seluruh slide HD)
+    // Jika URL atau React Fiber sudah punya media_id dan user_id belum ketemu, ambil lewat /media/<id>/info/
+    if (!userId && effectiveMediaId) {
+      directSlide = await fetchMediaInfoById(effectiveMediaId, 'story', username);
+      userId = userIdCache.get(key) || null;
+    }
+
+    // Tier 3: Primary REST /api/v1/feed/reels_media/?reel_ids=<user_id> & /api/v1/feed/user/<user_id>/story/
     if (userId) {
       try {
         const res = await fetch(
           \`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=\${encodeURIComponent(userId)}\`,
           { credentials: 'include', headers: igHeaders() }
         );
-        if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('json')) {
           const data = await res.json();
-          const reel = data?.reels?.[userId] || data?.reels_media?.[0];
-          const rawItems = reel?.items || [];
-          const normalized = rawItems.flatMap((entry) =>
-            normalizeIgMediaPayload(entry, 'story', undefined, username)
-          );
-          if (normalized.length > 0) {
-            return normalized;
-          }
+          const normalized = extractStoryReelPayloadItems(data, {
+            username,
+            userId,
+            mediaId: effectiveMediaId,
+          });
+          addDiagLog('STORY', \`Tier3a REST reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
+          if (normalized.length > 0) return normalized;
+        } else {
+          addDiagLog('STORY', \`Tier3a REST reels_media -> HTTP \${res.status}\`);
         }
-      } catch {
-        // Lanjut ke cadangan
+      } catch (err) {
+        addDiagLog('STORY', \`Tier3a REST error: \${err?.message || 'network'}\`);
       }
+
+      try {
+        const res = await fetch(
+          \`https://www.instagram.com/api/v1/feed/user/\${encodeURIComponent(userId)}/story/\`,
+          { credentials: 'include', headers: igHeaders() }
+        );
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('json')) {
+          const data = await res.json();
+          const normalized = extractStoryReelPayloadItems(data, {
+            username,
+            userId,
+            mediaId: effectiveMediaId,
+          });
+          addDiagLog('STORY', \`Tier3b REST user/story -> HTTP \${res.status}, items=\${normalized.length}\`);
+          if (normalized.length > 0) return normalized;
+        } else {
+          addDiagLog('STORY', \`Tier3b REST user/story -> HTTP \${res.status}\`);
+        }
+      } catch (err) {
+        addDiagLog('STORY', \`Tier3b REST error: \${err?.message || 'network'}\`);
+      }
+
+      // Tier 4: GraphQL /graphql/query/ reel_ids
+      try {
+        const gqlVars = JSON.stringify({
+          reel_ids: [String(userId)],
+          tag_names: [],
+          location_ids: [],
+          highlight_reel_ids: [],
+          precomposed_overlay: false,
+          show_story_viewer_list: false,
+        });
+        const gqlUrl = \`https://www.instagram.com/graphql/query/?query_hash=de8017ee0a7c9c45ec4260735c814e57&variables=\${encodeURIComponent(gqlVars)}\`;
+        const res = await fetch(gqlUrl, {
+          credentials: 'include',
+          headers: igHeaders(),
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('json')) {
+          const data = await res.json();
+          const normalized = extractStoryReelPayloadItems(data, {
+            username,
+            userId,
+            mediaId: effectiveMediaId,
+          });
+          addDiagLog('STORY', \`Tier4 GraphQL reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
+          if (normalized.length > 0) return normalized;
+        } else {
+          addDiagLog('STORY', \`Tier4 GraphQL reels_media -> HTTP \${res.status}\`);
+        }
+      } catch (err) {
+        addDiagLog('STORY', \`Tier4 GraphQL error: \${err?.message || 'network'}\`);
+      }
+    } else {
+      addDiagLog('STORY', \`Unable to resolve userId for @\${username}\`);
     }
 
-    // Cadangan 1: media info langsung jika ada media_id di URL
+    // Tier 5: Direct media info if mediaId came from URL or React Fiber
     if (directSlide.length > 0) return directSlide;
-    if (activeStoryId) {
-      const fallback = await fetchMediaInfoById(activeStoryId, 'story', username);
+    if (effectiveMediaId) {
+      const fallback = await fetchMediaInfoById(effectiveMediaId, 'story', username);
+      addDiagLog('STORY', \`Tier5 media/\${effectiveMediaId}/info -> items=\${fallback.length}\`);
       if (fallback.length > 0) return fallback;
     }
 
-    // Cadangan 2 (DOM foto): jika endpoint API sementara dibatasi, tangkap foto HD aktif di layar Story
-    return captureVisibleStoryDomFallback('story', username, activeStoryId);
+    // Tier 6 (DOM fallback): direct non-blob <video> or centered HD <img>
+    return captureVisibleStoryDomFallback('story', username, effectiveMediaId);
   }
 
   function findVisibleStoryImage() {
@@ -4032,7 +4917,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   async function fetchHighlightById(highlightId, activeMediaId = null) {
     const reelKey = \`highlight:\${highlightId}\`;
     const domOwner = detectHighlightOwnerFromDom(detectActiveUsername());
+    lastHookDiscoveredStoryMediaId = '';
     addDiagLog('HIGHLIGHT', \`Resolving highlight:\${highlightId} (mediaId=\${activeMediaId || 'none'}, owner=\${domOwner})\`);
+
+    // Tier 0: MAIN-world GraphQL/REST sniffer cache + React Fiber inspector
+    const hookRes = await inspectActiveStoryViaHook({
+      username: domOwner,
+      highlightId: String(highlightId),
+      mediaId: activeMediaId || '',
+    });
+    if (hookRes?.activeMediaId) {
+      lastHookDiscoveredStoryMediaId = String(hookRes.activeMediaId);
+    }
+    const cachedHl =
+      (Array.isArray(hookRes?.items) && hookRes.items.length > 0 ? hookRes.items : null) ||
+      igHookHighlightReelsById.get(String(highlightId));
+    if (cachedHl && cachedHl.length > 0) {
+      addDiagLog('HIGHLIGHT', \`Tier0 hook (\${hookRes?.source || 'cache'}) -> items=\${cachedHl.length}\`);
+      return cachedHl;
+    }
 
     // Tier 1: Primary REST /api/v1/feed/reels_media/
     try {
@@ -5946,8 +6849,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return { state: 'idle', queuePosition: 0 };
   }
 
-  function applyPostButtonVisualState(btn, hovered = false) {
+  function getPostButtonIconSvg(iconKey) {
+    if (iconKey === 'check') return createCheckSvg();
+    if (iconKey === 'clock') return createClockSvg();
+    if (iconKey === 'alert') return createAlertSvg();
+    return createDownloadSvg();
+  }
+
+  function ensurePostButtonSlots(btn) {
+    let iconWrap = btn.querySelector('[data-rs-icon="1"]');
+    let labelEl = btn.querySelector('[data-rs-label="1"]');
+    if (!iconWrap || !labelEl) {
+      btn.textContent = '';
+      iconWrap = document.createElement('span');
+      iconWrap.dataset.rsIcon = '1';
+      iconWrap.style.cssText = 'display:inline-flex;align-items:center;pointer-events:none;';
+      labelEl = document.createElement('span');
+      labelEl.dataset.rsLabel = '1';
+      labelEl.style.pointerEvents = 'none';
+      btn.appendChild(iconWrap);
+      btn.appendChild(labelEl);
+    }
+    return { iconWrap, labelEl };
+  }
+
+  function applyPostButtonVisualState(btn, hoveredArg) {
     if (!btn) return;
+    if (typeof hoveredArg === 'boolean') {
+      btn.dataset.rsHover = hoveredArg ? '1' : '0';
+    }
+    const hovered = btn.dataset.rsHover === '1';
     const isDark =
       document.documentElement.classList.contains('_aa4d') ||
       window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -5955,77 +6886,85 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const { state, queuePosition } = computePostButtonVisualState(sc);
     btn.dataset.rsState = state;
 
-    if (state === 'downloaded') {
-      btn.innerHTML = \`\${createCheckSvg()}<span>\${t('postDownloaded')}</span>\`;
-      btn.title = t('postDownloadedTitle');
-      btn.style.background = hovered ? '#059669' : 'rgba(16,185,129,0.20)';
-      btn.style.borderColor = hovered ? '#10b981' : 'rgba(16,185,129,0.55)';
-      btn.style.color = hovered ? '#ffffff' : isDark ? '#6ee7b7' : '#047857';
-      btn.style.cursor = 'pointer';
-      return;
-    }
+    let iconKey = 'download';
+    let labelText = t('stashBtn');
+    let titleText = t('postBtnTitle');
+    let bg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+    let border = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)';
+    let color = isDark ? '#f8fafc' : '#0f172a';
+    let cursor = 'pointer';
 
-    if (state === 'downloading') {
-      const labelText =
+    if (state === 'downloaded') {
+      iconKey = 'check';
+      labelText = t('postDownloaded');
+      titleText = t('postDownloadedTitle');
+      bg = hovered ? '#059669' : 'rgba(16,185,129,0.20)';
+      border = hovered ? '#10b981' : 'rgba(16,185,129,0.55)';
+      color = hovered ? '#ffffff' : isDark ? '#6ee7b7' : '#047857';
+    } else if (state === 'downloading') {
+      iconKey = 'download';
+      labelText =
         activePostSlideProgress && activePostSlideProgress.total > 1
           ? t('postDownloadingSlides', activePostSlideProgress)
           : t('postDownloading');
-      btn.innerHTML = \`\${createDownloadSvg()}<span>\${labelText}</span>\`;
-      btn.title = labelText;
-      btn.style.background = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
-      btn.style.borderColor = 'transparent';
-      btn.style.color = '#ffffff';
-      btn.style.cursor = 'progress';
-      return;
+      titleText = labelText;
+      bg = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
+      border = 'transparent';
+      color = '#ffffff';
+      cursor = 'progress';
+    } else if (state === 'queued') {
+      iconKey = 'clock';
+      labelText = t('postQueued', { pos: queuePosition });
+      titleText = t('postQueuedTitle', { pos: queuePosition });
+      bg = isDark ? 'rgba(245,158,11,0.20)' : 'rgba(245,158,11,0.16)';
+      border = 'rgba(245,158,11,0.55)';
+      color = isDark ? '#fcd34d' : '#b45309';
+      cursor = 'default';
+    } else if (state === 'failed') {
+      iconKey = 'alert';
+      labelText = t('failed');
+      titleText = t('postFailedTitle');
+      bg = hovered ? '#dc2626' : 'rgba(239,68,68,0.18)';
+      border = 'rgba(239,68,68,0.55)';
+      color = hovered ? '#ffffff' : isDark ? '#fca5a5' : '#b91c1c';
+    } else if (hovered) {
+      bg = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
+      border = 'transparent';
+      color = '#ffffff';
     }
 
-    if (state === 'queued') {
-      const labelText = t('postQueued', { pos: queuePosition });
-      btn.innerHTML = \`\${createClockSvg()}<span>\${labelText}</span>\`;
-      btn.title = t('postQueuedTitle', { pos: queuePosition });
-      btn.style.background = isDark ? 'rgba(245,158,11,0.20)' : 'rgba(245,158,11,0.16)';
-      btn.style.borderColor = 'rgba(245,158,11,0.55)';
-      btn.style.color = isDark ? '#fcd34d' : '#b45309';
-      btn.style.cursor = 'default';
-      return;
+    const styleKey = \`\${state}:\${hovered ? 1 : 0}:\${isDark ? 1 : 0}\`;
+    const { iconWrap, labelEl } = ensurePostButtonSlots(btn);
+    if (btn.dataset.rsIconKey !== iconKey) {
+      btn.dataset.rsIconKey = iconKey;
+      iconWrap.innerHTML = getPostButtonIconSvg(iconKey);
     }
-
-    if (state === 'failed') {
-      btn.innerHTML = \`\${createAlertSvg()}<span>\${t('failed')}</span>\`;
-      btn.title = t('postFailedTitle');
-      btn.style.background = hovered ? '#dc2626' : 'rgba(239,68,68,0.18)';
-      btn.style.borderColor = 'rgba(239,68,68,0.55)';
-      btn.style.color = hovered ? '#ffffff' : isDark ? '#fca5a5' : '#b91c1c';
-      btn.style.cursor = 'pointer';
-      return;
+    if (labelEl.textContent !== labelText) {
+      labelEl.textContent = labelText;
     }
-
-    // Idle state — clean single-word 'Stash' brand button (always highest native quality)
-    btn.innerHTML = \`\${createDownloadSvg()}<span>\${t('stashBtn')}</span>\`;
-    btn.title = t('postBtnTitle');
-    btn.style.cursor = 'pointer';
-    if (hovered) {
-      btn.style.background = 'linear-gradient(135deg,#e1306c,#c13584,#f56040)';
-      btn.style.borderColor = 'transparent';
-      btn.style.color = '#ffffff';
-    } else {
-      btn.style.background = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
-      btn.style.borderColor = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)';
-      btn.style.color = isDark ? '#f8fafc' : '#0f172a';
+    if (btn.title !== titleText) {
+      btn.title = titleText;
+    }
+    if (btn.dataset.rsStyleKey !== styleKey) {
+      btn.dataset.rsStyleKey = styleKey;
+      btn.style.background = bg;
+      btn.style.borderColor = border;
+      btn.style.color = color;
+      btn.style.cursor = cursor;
     }
   }
 
   function refreshAllPostButtons() {
     document.querySelectorAll('button[data-rusty-squirrel-btn="1"]').forEach((btn) => {
       if (!btn.dataset.shortcode) {
-        const art = btn.closest('article');
+        const art = btn.closest('article') || btn.closest('div[role="dialog"]');
         const info = extractPostInfoFromArticle(art);
         if (info.shortcode) {
           btn.dataset.shortcode = info.shortcode;
           btn.dataset.category = info.category;
         }
       }
-      applyPostButtonVisualState(btn, false);
+      applyPostButtonVisualState(btn);
     });
   }
 
@@ -6053,60 +6992,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       bar.setAttribute('role', 'status');
       bar.setAttribute('aria-live', 'polite');
       bar.style.cssText = isDark
-        ? 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:16px;background:rgba(15,17,24,0.90);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,0.45);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);'
-        : 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:16px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);backdrop-filter:blur(18px);box-shadow:0 12px 30px rgba(15,23,42,0.16);color:#0f172a;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);';
-      document.body.appendChild(bar);
-    }
+        ? 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 14px;border-radius:16px;background:rgba(15,17,24,0.90);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,0.45);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);box-sizing:border-box;overflow:hidden;'
+        : 'position:fixed;left:20px;bottom:20px;z-index:2147483645;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:9px 14px;border-radius:16px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);backdrop-filter:blur(18px);box-shadow:0 12px 30px rgba(15,23,42,0.16);color:#0f172a;font-family:system-ui,-apple-system,sans-serif;font-size:12px;font-weight:600;max-width:calc(100vw - 40px);box-sizing:border-box;overflow:hidden;';
 
-    bar.textContent = '';
+      const dot = document.createElement('span');
+      dot.dataset.rsQueueDot = '1';
+      bar.appendChild(dot);
 
-    const dot = document.createElement('span');
-    dot.style.cssText = hasWork
-      ? 'width:8px;height:8px;border-radius:999px;background:#e1306c;flex-shrink:0;box-shadow:0 0 0 3px rgba(225,48,108,0.22);'
-      : 'width:8px;height:8px;border-radius:999px;background:#10b981;flex-shrink:0;box-shadow:0 0 0 3px rgba(16,185,129,0.22);';
-    bar.appendChild(dot);
+      const textEl = document.createElement('span');
+      textEl.dataset.rsQueueText = '1';
+      textEl.style.cssText = 'font-variant-numeric:tabular-nums;min-width:0;flex:1 1 auto;overflow-wrap:anywhere;word-break:break-word;';
+      bar.appendChild(textEl);
 
-    const textEl = document.createElement('span');
-    textEl.style.fontVariantNumeric = 'tabular-nums';
-    if (hasWork) {
-      const waiting = postDownloadQueue.length;
-      const base =
-        waiting > 0
-          ? t('queueActiveWithWaiting', { waiting })
-          : t('queueActiveOnly');
-      let fileNote = '';
-      if (activeLiveFileProgress && activeLiveFileProgress.source === 'post') {
-        if (activeLiveFileProgress.phase === 'zip_pack') {
-          fileNote = activeLang === 'en' ? ' · Packing .zip...' : ' · Mengemas .zip...';
-        } else {
-          const pct = computeFileProgressPercent(
-            activeLiveFileProgress.bytesReceived,
-            activeLiveFileProgress.totalBytes
-          );
-          if (pct !== null) {
-            fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)} / \${formatCompactByteSize(activeLiveFileProgress.totalBytes)} (\${pct}%)\`;
-          } else if (activeLiveFileProgress.bytesReceived > 0) {
-            fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)}\`;
-          }
-        }
-      }
-      const slideNote =
-        activePostSlideProgress && activePostSlideProgress.total > 1
-          ? \` (\${activePostSlideProgress.done}/\${activePostSlideProgress.total})\`
-          : '';
-      textEl.textContent = base + slideNote + fileNote;
-    } else {
-      textEl.textContent = summaryMessage;
-    }
-    bar.appendChild(textEl);
-
-    if (hasWork) {
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
-      cancelBtn.textContent = t('queueCancelBtn');
+      cancelBtn.dataset.rsQueueCancel = '1';
       cancelBtn.style.cssText = isDark
-        ? 'margin-left:4px;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fda4af;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;'
-        : 'margin-left:4px;padding:4px 9px;border-radius:999px;border:1px solid rgba(225,29,72,0.25);background:rgba(225,29,72,0.08);color:#be123c;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        ? 'margin-left:auto;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fda4af;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;box-sizing:border-box;'
+        : 'margin-left:auto;padding:4px 9px;border-radius:999px;border:1px solid rgba(225,29,72,0.25);background:rgba(225,29,72,0.08);color:#be123c;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;box-sizing:border-box;';
       cancelBtn.addEventListener('click', () => {
         postQueueCancelled = true;
         postDownloadQueue.length = 0;
@@ -6114,7 +7017,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         syncPostQueueBar(t('queueCancelledSummary', { count: postQueueCompletedCount }));
       });
       bar.appendChild(cancelBtn);
-    } else if (summaryMessage) {
+
+      document.body.appendChild(bar);
+    }
+
+    const dot = bar.querySelector('[data-rs-queue-dot="1"]');
+    const textEl = bar.querySelector('[data-rs-queue-text="1"]');
+    const cancelBtn = bar.querySelector('[data-rs-queue-cancel="1"]');
+
+    if (dot) {
+      dot.style.cssText = hasWork
+        ? 'width:8px;height:8px;border-radius:999px;background:#e1306c;flex-shrink:0;box-shadow:0 0 0 3px rgba(225,48,108,0.22);'
+        : 'width:8px;height:8px;border-radius:999px;background:#10b981;flex-shrink:0;box-shadow:0 0 0 3px rgba(16,185,129,0.22);';
+    }
+
+    if (textEl) {
+      if (hasWork) {
+        const waiting = postDownloadQueue.length;
+        const base =
+          waiting > 0
+            ? t('queueActiveWithWaiting', { waiting })
+            : t('queueActiveOnly');
+        let fileNote = '';
+        if (activeLiveFileProgress && activeLiveFileProgress.source === 'post') {
+          if (activeLiveFileProgress.phase === 'zip_pack') {
+            fileNote = activeLang === 'en' ? ' · Packing .zip...' : ' · Mengemas .zip...';
+          } else {
+            const pct = computeFileProgressPercent(
+              activeLiveFileProgress.bytesReceived,
+              activeLiveFileProgress.totalBytes
+            );
+            if (pct !== null) {
+              fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)} / \${formatCompactByteSize(activeLiveFileProgress.totalBytes)} (\${pct}%)\`;
+            } else if (activeLiveFileProgress.bytesReceived > 0) {
+              fileNote = \` · \${formatCompactByteSize(activeLiveFileProgress.bytesReceived)}\`;
+            }
+          }
+        }
+        const slideNote =
+          activePostSlideProgress && activePostSlideProgress.total > 1
+            ? \` (\${activePostSlideProgress.done}/\${activePostSlideProgress.total})\`
+            : '';
+        textEl.textContent = base + slideNote + fileNote;
+      } else {
+        textEl.textContent = summaryMessage;
+      }
+    }
+
+    if (cancelBtn) {
+      cancelBtn.textContent = t('queueCancelBtn');
+      cancelBtn.style.display = hasWork ? 'inline-flex' : 'none';
+    }
+
+    if (!hasWork && summaryMessage) {
       postQueueHideTimer = setTimeout(() => {
         const el = document.getElementById(QUEUE_BAR_ID);
         if (el && !activePostQueueJob && postDownloadQueue.length === 0) {
@@ -6445,7 +7400,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (info.shortcode && existingBtn.dataset.shortcode !== info.shortcode) {
           existingBtn.dataset.shortcode = info.shortcode;
           existingBtn.dataset.category = info.category;
-          applyPostButtonVisualState(existingBtn, false);
+          applyPostButtonVisualState(existingBtn);
         }
         return;
       }
@@ -6460,6 +7415,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       btn.addEventListener('click', async (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (btn.dataset.rsClicking === '1') return;
 
         const resolved = extractPostInfoFromArticle(container);
         const sc = resolved.shortcode || btn.dataset.shortcode || '';
@@ -6470,8 +7426,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         if (!sc) {
-          btn.innerHTML = \`\${createAlertSvg()}<span>\${t('failed')}</span>\`;
-          setTimeout(() => applyPostButtonVisualState(btn, false), 1800);
+          const { iconWrap, labelEl } = ensurePostButtonSlots(btn);
+          btn.dataset.rsIconKey = 'alert';
+          iconWrap.innerHTML = createAlertSvg();
+          labelEl.textContent = t('failed');
+          setTimeout(() => applyPostButtonVisualState(btn), 1800);
           return;
         }
 
@@ -6481,12 +7440,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
-        // In Direct Folder mode, use Settings-configured folder if ready or acquire once on user gesture
+        // In Direct Folder mode, fast-path synchronously when unified folder handle is already granted
+        // so queuing a second/third post while a batch is active registers on the very first click.
         let directTarget = null;
         if (activeConfig.downloadMode === 'direct_folder') {
-          const pick = await acquireDirectTarget(false);
-          if (!pick.ok) return;
-          directTarget = pick;
+          const knownFolderName = activeDirectFolderMeta?.name || activeDirectFolderName || '';
+          if (extDirectFolderGranted && knownFolderName) {
+            directTarget = {
+              ok: true,
+              useExtensionHandle: true,
+              handle: null,
+              folderName: knownFolderName,
+            };
+          } else {
+            btn.dataset.rsClicking = '1';
+            try {
+              const pick = await acquireDirectTarget(false);
+              if (!pick.ok) return;
+              directTarget = pick;
+            } finally {
+              delete btn.dataset.rsClicking;
+            }
+          }
         }
 
         enqueuePostDownloadJob({ shortcode: sc, category: cat, directTarget });
@@ -6516,9 +7491,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return {
       hasAdvancedOptions: mode === 'saved' || mode === 'profile' || downloadMode === 'direct_folder',
       canCollapseToAcorn: true,
-      defaultCollapsed: false,
+      defaultCollapsed: true,
       defaultAdvancedOpen: false,
     };
+  }
+
+  function ensureDockResetStyle() {
+    if (document.getElementById(DOCK_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = DOCK_STYLE_ID;
+    style.textContent =
+      \`#\${DOCK_ID},#\${DOCK_ID} *,#\${DOCK_ID} *::before,#\${DOCK_ID} *::after{box-sizing:border-box !important;}#\${DOCK_ID} *{max-width:100%;}\`;
+    (document.head || document.documentElement).appendChild(style);
   }
 
   function clampDockCoordinates(left, top, width, height, viewportWidth, viewportHeight, margin = 8) {
@@ -6553,9 +7537,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   function readDockCollapsedPref(mode) {
     try {
-      return window.sessionStorage?.getItem(DOCK_COLLAPSED_PREFIX + mode) === '1';
+      const stored = window.sessionStorage?.getItem(DOCK_COLLAPSED_PREFIX + mode);
+      if (stored === '0') return false;
+      if (stored === '1') return true;
+      return true;
     } catch {
-      return false;
+      return true;
     }
   }
 
@@ -6573,11 +7560,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (raw) {
         const saved = JSON.parse(raw);
         if (typeof saved?.left === 'number' && typeof saved?.top === 'number') {
+          const isBadge = dock.dataset.collapsed === '1';
           const clamped = clampDockCoordinates(
             saved.left,
             saved.top,
-            dock.offsetWidth || 260,
-            dock.offsetHeight || 44,
+            dock.offsetWidth || (isBadge ? 38 : 260),
+            dock.offsetHeight || (isBadge ? 38 : 44),
             window.innerWidth || 1280,
             window.innerHeight || 800
           );
@@ -6595,10 +7583,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     const placement = computeFloatingDockPlacement(mode, window.innerWidth || 1280);
+    const collapseMobileBar = dock.dataset.collapsed === '1' && placement.anchor === 'bottom-bar';
     dock.dataset.customPos = '0';
     dock.style.top = placement.top || 'auto';
     dock.style.bottom = placement.bottom || 'auto';
-    dock.style.left = placement.left || 'auto';
+    dock.style.left = collapseMobileBar ? 'auto' : placement.left || 'auto';
     dock.style.right = placement.right || 'auto';
     dock.style.transform = placement.transform || 'none';
   }
@@ -6812,6 +7801,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (typeof profileReviewCleanupFn === 'function') profileReviewCleanupFn();
     if (existing) existing.remove();
 
+    ensureDockResetStyle();
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
     dock.dataset.mode = mode;
@@ -6824,9 +7814,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let isOptionsOpen = capabilities.defaultAdvancedOpen;
 
     const EXPANDED_DOCK_CSS =
-      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:6px 8px 6px 6px;border-radius:16px;background:rgba(15,17,24,0.90);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 12px 32px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(460px,calc(100vw - 20px));box-sizing:border-box;';
+      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:6px 8px;border-radius:16px;background:rgba(15,17,24,0.90);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(255,255,255,0.16);box-shadow:0 12px 32px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;max-width:min(490px,calc(100vw - 20px));max-height:calc(100vh - 20px);overflow:hidden;box-sizing:border-box;';
     const COLLAPSED_DOCK_CSS =
-      'position:fixed;z-index:2147483640;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border-radius:999px;background:rgba(15,17,24,0.92);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(251,191,36,0.38);box-shadow:0 10px 26px rgba(0,0,0,0.50);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;box-sizing:border-box;';
+      'position:fixed;z-index:2147483640;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border-radius:999px;background:rgba(15,17,24,0.92);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid rgba(251,191,36,0.38);box-shadow:0 10px 26px rgba(0,0,0,0.50);font-family:system-ui,-apple-system,sans-serif;color:#f8fafc;overflow:hidden;box-sizing:border-box;';
 
     dock.style.cssText = isCollapsed ? COLLAPSED_DOCK_CSS : EXPANDED_DOCK_CSS;
 
@@ -6849,7 +7839,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     acornBtn.title = t('expandDockTitle', { mode: modeLabelText });
     acornBtn.setAttribute('aria-label', t('expandDockTitle', { mode: modeLabelText }));
     acornBtn.style.cssText =
-      'position:relative;display:none;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:none;border-radius:999px;background:transparent;cursor:pointer;touch-action:none;';
+      'position:relative;display:none;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:none;border-radius:999px;background:transparent;cursor:pointer;touch-action:none;flex-shrink:0;';
     acornBtn.innerHTML = createAcornSvg(20);
 
     const acornActivityDot = document.createElement('span');
@@ -6864,21 +7854,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Expanded container: single sleek main row + optional collapsible Advanced Options drawer + on-demand status tray
     const expandedWrap = document.createElement('div');
     expandedWrap.dataset.rustyDockExpanded = '1';
-    expandedWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;width:100%;';
+    expandedWrap.style.cssText =
+      'display:flex;flex-direction:column;gap:6px;width:100%;min-width:0;max-width:100%;max-height:calc(100vh - 34px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;';
 
     const mainBar = document.createElement('div');
     mainBar.dataset.rustyDockMainBar = '1';
     mainBar.style.cssText =
-      'display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:6px;width:100%;';
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;';
 
     const leftCluster = document.createElement('div');
-    leftCluster.style.cssText = 'display:inline-flex;align-items:center;gap:5px;min-width:0;flex-shrink:0;';
+    leftCluster.style.cssText = 'display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;flex-shrink:1;';
     leftCluster.appendChild(createDragHandle(dock, mode));
 
     const dockBrand = document.createElement('div');
     dockBrand.dataset.rustyDockHeader = '1';
     dockBrand.style.cssText =
-      'display:inline-flex;align-items:center;gap:6px;padding-right:7px;margin-right:1px;border-right:1px solid rgba(255,255,255,0.13);white-space:nowrap;user-select:none;flex-shrink:0;';
+      'display:inline-flex;align-items:center;gap:6px;padding-right:7px;margin-right:1px;border-right:1px solid rgba(255,255,255,0.13);white-space:nowrap;user-select:none;min-width:0;max-width:100%;overflow:hidden;';
 
     const iconImg = document.createElement('img');
     iconImg.src = RUSTY_ICON_DATA_URL;
@@ -6889,16 +7880,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     dockBrand.appendChild(iconImg);
 
     const brandMeta = document.createElement('span');
-    brandMeta.style.cssText = 'font-size:11.5px;font-weight:600;color:#e2e8f0;letter-spacing:0.01em;';
+    brandMeta.style.cssText =
+      'font-size:11.5px;font-weight:600;color:#e2e8f0;letter-spacing:0.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
     brandMeta.textContent = \`Rusty · \${modeLabelText}\`;
     dockBrand.appendChild(brandMeta);
     leftCluster.appendChild(dockBrand);
 
     const actionCluster = document.createElement('div');
-    actionCluster.style.cssText = 'display:inline-flex;align-items:center;gap:5px;flex-shrink:0;';
+    actionCluster.style.cssText =
+      'display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;max-width:100%;flex:1 1 auto;';
 
     const utilityCluster = document.createElement('div');
-    utilityCluster.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+    utilityCluster.style.cssText =
+      'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;';
 
     const makeIconControlBtn = (svgHtml, titleText, active = false) => {
       const b = document.createElement('button');
@@ -6907,15 +7901,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       b.setAttribute('aria-label', titleText);
       b.innerHTML = svgHtml;
       b.style.cssText = active
-        ? 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(225,48,108,0.55);background:rgba(225,48,108,0.18);color:#fda4af;cursor:pointer;flex-shrink:0;'
-        : 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;cursor:pointer;flex-shrink:0;';
+        ? 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(225,48,108,0.55);background:rgba(225,48,108,0.18);color:#fda4af;cursor:pointer;flex-shrink:0;box-sizing:border-box;'
+        : 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;cursor:pointer;flex-shrink:0;box-sizing:border-box;';
       return b;
     };
 
     const optionsDrawer = document.createElement('div');
     optionsDrawer.dataset.rustyDockOptions = '1';
     optionsDrawer.style.cssText =
-      'display:none;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:7px 6px 2px;border-top:1px solid rgba(255,255,255,0.10);width:100%;box-sizing:border-box;';
+      'display:none;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:7px 4px 2px;border-top:1px solid rgba(255,255,255,0.10);width:100%;min-width:0;max-width:100%;overflow:hidden;box-sizing:border-box;';
 
     let optionsToggleBtn = null;
     if (capabilities.hasAdvancedOptions) {
@@ -6982,11 +7976,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const makeDockBtn = (text, primary, tooltip = '') => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.innerHTML = \`\${createDownloadSvg()}<span>\${text}</span>\`;
+      b.innerHTML = \`\${createDownloadSvg()}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${text}</span>\`;
       if (tooltip) b.title = tooltip;
       b.style.cssText = primary
-        ? 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;'
-        : 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;';
+        ? 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#c13584,#f56040);color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:100%;overflow:hidden;box-sizing:border-box;flex-shrink:0;'
+        : 'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:100%;overflow:hidden;box-sizing:border-box;flex-shrink:0;';
       return b;
     };
 
@@ -6996,7 +7990,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       btn.type = 'button';
       btn.title = t('changeFolderTitle');
       btn.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis;';
+        'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:min(170px,100%);overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;';
       const renderLabel = (name) => {
         if (!btn.isConnected && directFolderLabelUpdaters.has(renderLabel)) {
           directFolderLabelUpdaters.delete(renderLabel);
@@ -7018,10 +8012,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const createCompactFileProgress = (allowedSources) => {
       const wrap = document.createElement('div');
       wrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:4px;padding:5px 7px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);box-sizing:border-box;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:4px;padding:5px 7px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);overflow:hidden;box-sizing:border-box;';
       const label = document.createElement('div');
       label.style.cssText =
-        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        'width:100%;min-width:0;font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
       const track = document.createElement('div');
       track.style.cssText =
         'width:100%;height:3px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
@@ -7058,19 +8052,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const createCompactDockLogPanel = () => {
       const statusRow = document.createElement('div');
       statusRow.style.cssText =
-        'width:100%;display:none;align-items:center;justify-content:space-between;gap:6px;padding:3px 4px 0;border-top:1px solid rgba(255,255,255,0.08);box-sizing:border-box;';
+        'width:100%;min-width:0;max-width:100%;display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:3px 2px 0;border-top:1px solid rgba(255,255,255,0.08);box-sizing:border-box;';
 
       const statusText = document.createElement('div');
       statusText.style.cssText =
-        'flex:1;min-width:0;font-size:11px;color:#cbd5e1;line-height:1.35;word-break:break-word;';
+        'flex:1 1 160px;min-width:0;max-width:100%;font-size:11px;color:#cbd5e1;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;';
 
       const logActions = document.createElement('div');
-      logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+      logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;';
 
       const toggleLogBtn = document.createElement('button');
       toggleLogBtn.type = 'button';
       toggleLogBtn.style.cssText =
-        'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const dismissBtn = document.createElement('button');
       dismissBtn.type = 'button';
@@ -7078,7 +8072,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       dismissBtn.title = t('clearLog');
       dismissBtn.setAttribute('aria-label', t('clearLog'));
       dismissBtn.style.cssText =
-        'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+        'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;box-sizing:border-box;';
 
       logActions.appendChild(toggleLogBtn);
       logActions.appendChild(dismissBtn);
@@ -7087,33 +8081,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const logDrawerWrap = document.createElement('div');
       logDrawerWrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
 
       const logHeaderRow = document.createElement('div');
-      logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+      logHeaderRow.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;box-sizing:border-box;';
 
       const logHeaderTitle = document.createElement('span');
       logHeaderTitle.textContent = t('diagLogTitle');
       logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
 
       const logHeaderBtns = document.createElement('div');
-      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;';
 
       const copyLogBtn = document.createElement('button');
       copyLogBtn.type = 'button';
       copyLogBtn.textContent = t('copyLog');
       copyLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
       clearLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const logBox = document.createElement('pre');
       logBox.style.cssText =
-        'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+        'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
@@ -7200,24 +8195,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (mode === 'saved') {
       const limitLabel = document.createElement('label');
       limitLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
+        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;max-width:100%;box-sizing:border-box;';
       limitLabel.innerHTML =
-        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('limitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('limitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;box-sizing:border-box;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
       const unsaveLabel = document.createElement('label');
       unsaveLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;line-height:1.3;max-width:100%;user-select:none;box-sizing:border-box;';
       unsaveLabel.innerHTML =
-        \`<input type="checkbox" checked style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
+        \`<input type="checkbox" checked style="accent-color:#e1306c;width:14px;height:14px;flex-shrink:0;cursor:pointer;" /><span>\${t('autoUnsave')}</span>\`;
       const unsaveCheck = unsaveLabel.querySelector('input');
 
       const skipCollectionLabel = document.createElement('label');
       skipCollectionLabel.title = t('skipCollectionUnsaveTitle');
       skipCollectionLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;transition:opacity .15s;';
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;line-height:1.3;max-width:100%;user-select:none;transition:opacity .15s;box-sizing:border-box;';
       skipCollectionLabel.innerHTML =
-        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipCollectionUnsave')}</span>\`;
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;flex-shrink:0;cursor:pointer;" /><span>\${t('skipCollectionUnsave')}</span>\`;
       const skipCollectionCheck = skipCollectionLabel.querySelector('input');
       skipCollectionCheck.checked = Boolean(activeConfig.skipCollectionUnsave);
 
@@ -7230,9 +8225,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const skipVideoLabel = document.createElement('label');
       skipVideoLabel.title = t('skipVideoOnlyTitle');
       skipVideoLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;line-height:1.3;max-width:100%;user-select:none;box-sizing:border-box;';
       skipVideoLabel.innerHTML =
-        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;flex-shrink:0;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
       const skipVideoCheck = skipVideoLabel.querySelector('input');
       skipVideoCheck.checked = Boolean(activeConfig.skipVideoOnlyPosts);
 
@@ -7266,14 +8261,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const summaryBar = document.createElement('div');
       summaryBar.style.cssText =
-        'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
+        'width:100%;max-width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
       const fileProgressWrap = document.createElement('div');
       fileProgressWrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);overflow:hidden;box-sizing:border-box;';
       const fileProgressLabel = document.createElement('div');
       fileProgressLabel.style.cssText =
-        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        'width:100%;min-width:0;font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
       const fileProgressTrack = document.createElement('div');
       fileProgressTrack.style.cssText =
         'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
@@ -7308,49 +8303,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const statusRow = document.createElement('div');
       statusRow.style.cssText =
-        'width:100%;display:none;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;';
+        'width:100%;min-width:0;max-width:100%;display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 8px;padding:0 2px;box-sizing:border-box;';
 
       const statusNote = document.createElement('div');
       statusNote.style.cssText =
-        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1;min-width:0;';
+        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1 1 160px;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;';
 
       const logActions = document.createElement('div');
-      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;';
+      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;margin-left:auto;';
 
       const toggleLogBtn = document.createElement('button');
       toggleLogBtn.type = 'button';
       toggleLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const logDrawerWrap = document.createElement('div');
       logDrawerWrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:5px;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;box-sizing:border-box;';
 
       const logHeaderRow = document.createElement('div');
       logHeaderRow.style.cssText =
-        'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px;';
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:0 2px;width:100%;min-width:0;box-sizing:border-box;';
       const logHeaderTitle = document.createElement('span');
       logHeaderTitle.style.cssText = 'font-size:10px;font-weight:600;color:#94a3b8;';
       logHeaderTitle.textContent = 'Diagnostic Log';
 
       const logHeaderBtns = document.createElement('div');
-      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;';
 
       const copyLogBtn = document.createElement('button');
       copyLogBtn.type = 'button';
       copyLogBtn.textContent = t('copyLog');
       copyLogBtn.style.cssText =
-        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
       clearLogBtn.style.cssText =
-        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const logBox = document.createElement('pre');
       logBox.style.cssText =
-        'width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+        'width:100%;max-width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
@@ -7487,18 +8482,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const reviewBanner = document.createElement('div');
       reviewBanner.dataset.rustyReviewBanner = '1';
       reviewBanner.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);box-sizing:border-box;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);overflow:hidden;box-sizing:border-box;';
       const reviewHintRow = document.createElement('div');
       reviewHintRow.style.cssText =
-        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;';
+        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;';
       const reviewBottomRow = document.createElement('div');
       reviewBottomRow.style.cssText =
-        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;box-sizing:border-box;';
       const reviewStatsEl = document.createElement('span');
       reviewStatsEl.style.cssText =
-        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;';
+        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere;';
       const reviewQuickBtns = document.createElement('div');
-      reviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+      reviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;max-width:100%;';
 
       const reviewKeyYBtn = document.createElement('button');
       reviewKeyYBtn.type = 'button';
@@ -8496,17 +9491,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const profileUser = nextProfileUser || detectActiveUsername();
       const limitLabel = document.createElement('label');
       limitLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;white-space:nowrap;';
+        'display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;max-width:100%;box-sizing:border-box;';
       limitLabel.innerHTML =
-        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;" />\`;
+        \`<span>\${t('limitLabel')}</span><input type="number" min="0" max="500" value="30" title="\${t('profileLimitTitle')}" style="width:58px;height:28px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.1);color:#fff;font-size:12px;font-weight:600;text-align:center;outline:none;box-sizing:border-box;" />\`;
       const limitInput = limitLabel.querySelector('input');
 
       const skipVideoLabel = document.createElement('label');
       skipVideoLabel.title = t('skipVideoOnlyTitle');
       skipVideoLabel.style.cssText =
-        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;white-space:nowrap;user-select:none;';
+        'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;line-height:1.3;max-width:100%;user-select:none;box-sizing:border-box;';
       skipVideoLabel.innerHTML =
-        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
+        \`<input type="checkbox" style="accent-color:#e1306c;width:14px;height:14px;flex-shrink:0;cursor:pointer;" /><span>\${t('skipVideoOnly')}</span>\`;
       const skipVideoCheck = skipVideoLabel.querySelector('input');
       skipVideoCheck.checked = Boolean(activeConfig.skipVideoOnlyPosts);
 
@@ -8528,14 +9523,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const summaryBar = document.createElement('div');
       summaryBar.style.cssText =
-        'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;';
+        'width:100%;max-width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
       const profileFileProgressWrap = document.createElement('div');
       profileFileProgressWrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:4px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);overflow:hidden;box-sizing:border-box;';
       const profileFileProgressLabel = document.createElement('div');
       profileFileProgressLabel.style.cssText =
-        'font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        'width:100%;min-width:0;font-size:10.5px;font-weight:600;color:#cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
       const profileFileProgressTrack = document.createElement('div');
       profileFileProgressTrack.style.cssText =
         'width:100%;height:4px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;';
@@ -8570,49 +9565,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const statusRow = document.createElement('div');
       statusRow.style.cssText =
-        'width:100%;display:none;align-items:center;justify-content:space-between;gap:8px;padding-left:4px;';
+        'width:100%;min-width:0;max-width:100%;display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 8px;padding:0 2px;box-sizing:border-box;';
 
       const statusNote = document.createElement('div');
       statusNote.style.cssText =
-        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1;min-width:0;';
+        'font-size:11px;color:#cbd5e1;line-height:1.4;flex:1 1 160px;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;';
 
       const logActions = document.createElement('div');
-      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;';
+      logActions.style.cssText = 'display:none;align-items:center;gap:6px;flex-shrink:0;margin-left:auto;';
 
       const toggleLogBtn = document.createElement('button');
       toggleLogBtn.type = 'button';
       toggleLogBtn.style.cssText =
-        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const logDrawerWrap = document.createElement('div');
       logDrawerWrap.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:5px;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;box-sizing:border-box;';
 
       const logHeaderRow = document.createElement('div');
       logHeaderRow.style.cssText =
-        'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px;';
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:0 2px;width:100%;min-width:0;box-sizing:border-box;';
       const logHeaderTitle = document.createElement('span');
       logHeaderTitle.style.cssText = 'font-size:10px;font-weight:600;color:#94a3b8;';
       logHeaderTitle.textContent = 'Diagnostic Log';
 
       const logHeaderBtns = document.createElement('div');
-      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+      logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;';
 
       const copyLogBtn = document.createElement('button');
       copyLogBtn.type = 'button';
       copyLogBtn.textContent = t('copyLog');
       copyLogBtn.style.cssText =
-        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
       clearLogBtn.style.cssText =
-        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;';
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
       const logBox = document.createElement('pre');
       logBox.style.cssText =
-        'width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+        'width:100%;max-width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
@@ -8727,7 +9722,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         folderBtn.type = 'button';
         folderBtn.title = t('changeFolderTitle');
         folderBtn.style.cssText =
-          'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;';
+          'display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(16,185,129,0.42);background:rgba(16,185,129,0.14);color:#6ee7b7;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;max-width:min(160px,100%);overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;';
         const renderFolderBtnLabel = (name) => {
           if (!folderBtn.isConnected && directFolderLabelUpdaters.has(renderFolderBtnLabel)) {
             directFolderLabelUpdaters.delete(renderFolderBtnLabel);
@@ -8749,18 +9744,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const profileReviewBanner = document.createElement('div');
       profileReviewBanner.dataset.rustyProfileReviewBanner = '1';
       profileReviewBanner.style.cssText =
-        'width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);box-sizing:border-box;';
+        'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:10px;background:rgba(225,48,108,0.12);border:1px solid rgba(244,114,182,0.34);overflow:hidden;box-sizing:border-box;';
       const profileReviewHintRow = document.createElement('div');
       profileReviewHintRow.style.cssText =
-        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;';
+        'font-size:11px;font-weight:700;color:#fbcfe8;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;';
       const profileReviewBottomRow = document.createElement('div');
       profileReviewBottomRow.style.cssText =
-        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;box-sizing:border-box;';
       const profileReviewStatsEl = document.createElement('span');
       profileReviewStatsEl.style.cssText =
-        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;';
+        'font-size:10.5px;font-weight:600;color:#e2e8f0;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere;';
       const profileReviewQuickBtns = document.createElement('div');
-      profileReviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;gap:5px;';
+      profileReviewQuickBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;max-width:100%;';
 
       const profileReviewKeyYBtn = document.createElement('button');
       profileReviewKeyYBtn.type = 'button';
@@ -9540,7 +10535,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           const toDownload = downloadAll
             ? items
-            : pickCurrentStorySlide(items, target?.mediaId || null);
+            : pickCurrentStorySlide(items, target?.mediaId || lastHookDiscoveredStoryMediaId || null);
 
           if (toDownload.length > 0) {
             const first = toDownload[0];
@@ -13694,6 +14689,15 @@ chmod +x build-wasm.sh
         ? 'MV3 Service Worker with 350ms rate-limit-safe queue & verified download completion'
         : 'Service Worker MV3 dengan antrean jeda 350ms ke folder simpan otomatis',
       content: backgroundJs,
+    },
+    {
+      path: 'ig_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'MAIN-world passive GraphQL/REST & React Fiber sniffer for Instagram Stories & Highlights'
+        : 'Sniffer pasif MAIN-world GraphQL/REST & React Fiber untuk Instagram Stories & Highlights',
+      content: igHookJs,
     },
     {
       path: 'content.js',

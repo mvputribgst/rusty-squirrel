@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.7] - 2026-12-19
+
+### Changed
+- **Collapsed Badge Default Across All Floating Docks (`content.js`, `wa_content.js`, `fb_content.js`, `rustEngine.ts`)**:
+  - All floating docks (Instagram Story/Highlight/Reels/Saved/Profile, WhatsApp Web Status/Profile Photo, and Facebook Story/Reel) now start collapsed as the compact `38×38` acorn badge by default until explicitly expanded by the user.
+
+### Fixed
+- **Zero-Overflow Dock & Queue Bar Layout Hardening (`content.js`, `wa_content.js`, `fb_content.js`)**:
+  - Added scoped `box-sizing: border-box` and `max-width: 100%` containment styles plus `overflow: hidden` and viewport-bounded `max-height` scrolling on every floating dock so host-page CSS and long labels/progress bars can never push elements outside the dock border.
+  - Fixed Instagram dock `mainBar` (`flex-wrap: nowrap` + `flex-shrink: 0`) overflowing horizontally on multi-button modes/Indonesian labels, and added missing `box-sizing: border-box` to `100%`-width `summaryBar`, `fileProgressWrap`, `profileFileProgressWrap`, and `statusRow` containers that previously poked past the right edge.
+  - Wrapped WhatsApp Web and Facebook dock panels inside a dedicated `expandedWrap` container (preventing Facebook's live Story context line from rendering outside the collapsed circular badge), unified their collapsed `38×38` single-circle styling, and allowed `mainRow`, `statusRow`, `logHeaderRow`, and review quick-action rows to wrap cleanly with `overflow-wrap: anywhere`.
+
+## [1.17.6] - 2026-12-19
+
+### Fixed
+- **Single-Click Stash Button & Queue Bar Reliability During Active Queue (`content.js`)**:
+  - Replaced destructive `btn.innerHTML` rewrites in `applyPostButtonVisualState` with persistent `pointer-events: none` icon/label slots and a render-snapshot diff guard so live queue progress updates never detach child nodes between `mousedown` and `mouseup` (eliminating swallowed clicks that required pressing Stash twice).
+  - Reused persistent DOM nodes inside `syncPostQueueBar` so the queue Cancel button stays reliably clickable during rapid byte progress ticks.
+  - Added a synchronous `directTarget` fast-path in `direct_folder` mode when folder permission is already granted so clicking Stash queues immediately without waiting on an offscreen IPC round-trip while an active file write is in progress.
+- **Instagram Story & Highlight Multi-Tier Resolver (`ig_hook.js`, `content.js`, `manifest.json`)**:
+  - Added a lightweight `MAIN`-world network sniffer and React Fiber inspector (`ig_hook.js`) registered at `document_start` on `https://www.instagram.com/*` that passively caches Story and Highlight payloads from Polaris GraphQL (`/graphql/query`, including Relay NDJSON chunks) and REST endpoints, and extracts active Story `mediaId` + HD media URLs even on `/stories/<username>/` URLs with MSE `blob:` `<video>` playback.
+  - Upgraded `fetchStoriesByUsername` and `fetchHighlightById` to a 6-tier resolver (sniffed cache + React Fiber -> inline SSR/Relay JSON -> `/api/v1/feed/reels_tray/` -> `/api/v1/feed/reels_media/` & `/feed/user/<id>/story/` -> GraphQL query -> `/api/v1/media/<id>/info/` -> centered DOM fallback).
+
 ## [1.17.5] - 2026-12-18
 
 ### Fixed

@@ -19,6 +19,7 @@ import {
   computeDownloadStats,
   computeFileProgressPercent,
   computeFloatingDockPlacement,
+  computePostButtonDomPatch,
   computePostButtonVisualState,
   decideSavedTileScrollAction,
   decideUnsaveConfirmAction,
@@ -26,6 +27,7 @@ import {
   extractDownloadsBaseDirFromPaths,
   extractHighlightIdFromUrl,
   extractInstagramHighlightReelItems,
+  extractInstagramStoryReelItems,
   extractMatchingFolderCandidateFromDownloadPath,
   extractProfileTargetFromUrl,
   extractSavedPageTargetFromUrl,
@@ -50,6 +52,7 @@ import {
   normalizeRelativeFolderParts,
   normalizeShortcodeKey,
   osPathToFileUrl,
+  parseInstagramMaybeNdjson,
   parseInstagramStoryOrHighlightUrl,
   partitionVideoOnlyPostGroups,
   pickModalNextPostButtonIndex,
@@ -61,6 +64,7 @@ import {
   resolveActiveSlideIndexFromRatios,
   resolveCategoryFolder,
   resolveDirectFolderDisplayState,
+  resolveDockInitialCollapsed,
   resolveDupScannerFolderSyncState,
   resolveExactMediaPk,
   resolvePostContainerShortcode,
@@ -504,37 +508,44 @@ test('groupMediaItemsByParentPost, isUnsaveApiResponseOk, and computeFloatingDoc
     right: '12px',
   });
 
-  // Uniform capability flags: all 4 modes support Acorn collapse (expanded by default) and collapsible options
+  // Uniform capability flags: all 4 modes support Acorn collapse (collapsed by default) and collapsible options
   assert.deepEqual(getDockCapabilityFlags('saved', 'browser'), {
     hasAdvancedOptions: true,
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   });
   assert.deepEqual(getDockCapabilityFlags('profile', 'browser'), {
     hasAdvancedOptions: true,
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   });
   assert.deepEqual(getDockCapabilityFlags('story', 'browser'), {
     hasAdvancedOptions: false,
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   });
   assert.deepEqual(getDockCapabilityFlags('story', 'direct_folder'), {
     hasAdvancedOptions: true,
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   });
   assert.deepEqual(getDockCapabilityFlags('reel', 'direct_folder'), {
     hasAdvancedOptions: true,
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   });
+
+  // Initial collapsed preference defaults to true unless user explicitly stored '0'
+  assert.equal(resolveDockInitialCollapsed(null), true);
+  assert.equal(resolveDockInitialCollapsed(undefined), true);
+  assert.equal(resolveDockInitialCollapsed(''), true);
+  assert.equal(resolveDockInitialCollapsed('1'), true);
+  assert.equal(resolveDockInitialCollapsed('0'), false);
 
   // Viewport clamping keeps both expanded docks and collapsed 38x38 Acorn icons on-screen
   assert.deepEqual(clampDockCoordinates(-40, -10, 280, 44, 1440, 900), { left: 8, top: 8 });
@@ -1623,7 +1634,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.17.5');
+  assert.equal(EXTENSION_BASE_VERSION, '1.17.7');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2029,10 +2040,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.17.5'), '1.17.5');
-  assert.equal(normalizeSemverTriplet('v1.17.5'), '1.17.5');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.5');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.17.5');
+  assert.equal(normalizeSemverTriplet('1.17.7'), '1.17.7');
+  assert.equal(normalizeSemverTriplet('v1.17.7'), '1.17.7');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.17.7');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.17.7');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -3009,4 +3020,233 @@ test('generated options and scanner assets expose full main folder URL controls 
   assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
   assert.doesNotThrow(() => new vm.Script(scannerJs, { filename: 'scanner.js' }));
 });
+
+test('parseInstagramMaybeNdjson parses standard JSON, for(;;); prefixed JSON, and Relay NDJSON chunks', () => {
+  assert.deepEqual(parseInstagramMaybeNdjson('for (;;); {"data":{"ok":true}}'), [
+    { data: { ok: true } },
+  ]);
+  const ndjson = [
+    '{"data":{"xdt_api__v1__feed__reels_tray":{"tray":[]}}}',
+    'not-json-noise',
+    '{"data":{"xdt_api__v1__feed__reels_media":{"reels_media":[{"id":"123","items":[]}]}}}',
+  ].join('\n');
+  const parsed = parseInstagramMaybeNdjson(ndjson);
+  assert.equal(parsed.length, 2);
+  assert.ok((parsed[1] as { data?: { xdt_api__v1__feed__reels_media?: unknown } }).data?.xdt_api__v1__feed__reels_media);
+  assert.deepEqual(parseInstagramMaybeNdjson(''), []);
+});
+
+test('extractInstagramStoryReelItems handles Polaris GraphQL, reels_tray, REST /feed/user/story, and target matching', () => {
+  // 1. Modern Polaris GraphQL reels_media with multiple users -> picks target username only
+  const polarisPayload = {
+    data: {
+      xdt_api__v1__feed__reels_media: {
+        reels_media: [
+          {
+            id: '1001',
+            user: { pk: '1001', username: 'other_user' },
+            items: [
+              {
+                pk: '999001',
+                media_type: 1,
+                image_versions2: {
+                  candidates: [{ url: 'https://cdn.example.com/other.jpg', width: 720, height: 1280 }],
+                },
+              },
+            ],
+          },
+          {
+            id: '2002',
+            user: { pk: '2002', username: 'melita.ps' },
+            items: [
+              {
+                pk: '405500001_2002',
+                code: 'STORY_VID_1',
+                media_type: 2,
+                taken_at: 1734500000,
+                video_versions: [
+                  { url: 'https://cdn.example.com/melita_sd.mp4', width: 480, height: 854 },
+                  { url: 'https://cdn.example.com/melita_hd.mp4', width: 1080, height: 1920 },
+                ],
+                image_versions2: {
+                  candidates: [{ url: 'https://cdn.example.com/melita_thumb.jpg', width: 1080, height: 1920 }],
+                },
+              },
+              {
+                pk: '405500002',
+                media_type: 1,
+                image_versions2: {
+                  candidates: [
+                    { url: 'https://cdn.example.com/melita_p_lo.jpg', width: 640, height: 1136 },
+                    { url: 'https://cdn.example.com/melita_p_hi.jpg', width: 1080, height: 1920 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const melitaSlides = extractInstagramStoryReelItems(polarisPayload, { username: 'melita.ps' });
+  assert.equal(melitaSlides.length, 2);
+  assert.equal(melitaSlides[0].format, 'video');
+  assert.equal(melitaSlides[0].pk, '405500001');
+  assert.equal(melitaSlides[0].url, 'https://cdn.example.com/melita_hd.mp4');
+  assert.equal(melitaSlides[0].thumbnailUrl, 'https://cdn.example.com/melita_thumb.jpg');
+  assert.equal(melitaSlides[0].userId, '2002');
+  assert.equal(melitaSlides[1].format, 'photo');
+  assert.equal(melitaSlides[1].url, 'https://cdn.example.com/melita_p_hi.jpg');
+
+  // 2. Does not return another user's slides when target username doesn't match
+  assert.deepEqual(extractInstagramStoryReelItems(polarisPayload, { username: 'nobody_here' }), []);
+
+  // 3. Matches by mediaId even when username isn't supplied, and ignores highlight reels
+  const mixedPayload = {
+    data: {
+      reels: {
+        'highlight:180001': {
+          id: 'highlight:180001',
+          user: { pk: '2002', username: 'melita.ps' },
+          items: [
+            {
+              pk: '405500001',
+              image_versions2: { candidates: [{ url: 'https://cdn.example.com/hl.jpg', width: 1080, height: 1920 }] },
+            },
+          ],
+        },
+        '3003': {
+          id: '3003',
+          user: { pk: '3003', username: 'ethevnrtm' },
+          items: [
+            {
+              pk: '4055426123747187728',
+              display_resources: [
+                { src: 'https://cdn.example.com/ethev_hi.jpg', config_width: 1080, config_height: 1920 },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+  const byMedia = extractInstagramStoryReelItems(mixedPayload, { mediaId: '4055426123747187728' });
+  assert.equal(byMedia.length, 1);
+  assert.equal(byMedia[0].username, 'ethevnrtm');
+  assert.equal(byMedia[0].url, 'https://cdn.example.com/ethev_hi.jpg');
+});
+
+test('computePostButtonDomPatch prevents redundant DOM rewrites when post button snapshot is unchanged', () => {
+  const idle = {
+    iconKey: 'idle',
+    labelText: 'Stash',
+    titleText: 'Stash post',
+    styleKey: 'idle|0',
+  };
+  assert.deepEqual(computePostButtonDomPatch(idle, idle), {
+    updateIcon: false,
+    updateLabel: false,
+    updateTitle: false,
+    updateStyle: false,
+  });
+  assert.deepEqual(
+    computePostButtonDomPatch(idle, { ...idle, labelText: 'Queued #2', styleKey: 'queued|0' }),
+    {
+      updateIcon: false,
+      updateLabel: true,
+      updateTitle: false,
+      updateStyle: true,
+    }
+  );
+  assert.deepEqual(computePostButtonDomPatch(null, idle), {
+    updateIcon: true,
+    updateLabel: true,
+    updateTitle: true,
+    updateStyle: true,
+  });
+});
+
+test('generated manifest, ig_hook.js, and content.js register MAIN-world Story hook, non-destructive button slots, and valid JS syntax', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const manifest = JSON.parse(files.find((f) => f.path === 'manifest.json')!.content);
+  const igHookJs = files.find((f) => f.path === 'ig_hook.js')?.content || '';
+  const contentJs = files.find((f) => f.path === 'content.js')?.content || '';
+
+  assert.ok(igHookJs.length > 500, 'ig_hook.js must be generated');
+  const igHookEntry = (manifest.content_scripts || []).find(
+    (cs: { js?: string[]; world?: string; run_at?: string; matches?: string[] }) =>
+      Array.isArray(cs.js) && cs.js.includes('ig_hook.js')
+  );
+  assert.ok(igHookEntry, 'manifest.json must register ig_hook.js');
+  assert.equal(igHookEntry.world, 'MAIN');
+  assert.equal(igHookEntry.run_at, 'document_start');
+  assert.ok(igHookEntry.matches.includes('https://www.instagram.com/*'));
+
+  // ig_hook.js passive network sniffer + React Fiber inspector markers
+  assert.ok(igHookJs.includes('RUSTY_IG_STORY_HOOK_UPDATE'));
+  assert.ok(igHookJs.includes('RUSTY_IG_INSPECT_STORY_REQ'));
+  assert.ok(igHookJs.includes('RUSTY_IG_INSPECT_STORY_RES'));
+  assert.ok(igHookJs.includes('__reactFiber$'));
+
+  // content.js non-destructive button slots, synchronous direct folder fast-path, and 6-tier Story resolver
+  assert.ok(contentJs.includes('ensurePostButtonSlots'));
+  assert.ok(contentJs.includes('pointer-events:none'));
+  assert.ok(contentJs.includes('rsClicking'));
+  assert.ok(contentJs.includes('extDirectFolderGranted'));
+  assert.ok(contentJs.includes('inspectActiveStoryViaHook'));
+  assert.ok(contentJs.includes('scanInlineScriptsForStory'));
+  assert.ok(contentJs.includes('fetchReelsTrayAndMatch'));
+  assert.ok(contentJs.includes('lastHookDiscoveredStoryMediaId'));
+
+  // Both generated scripts must compile cleanly as valid JS
+  assert.doesNotThrow(() => new vm.Script(igHookJs, { filename: 'ig_hook.js' }));
+  assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
+});
+
+test('all floating docks default to collapsed badge and enforce strict overflow/box-sizing containment', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const igContent = files.find((f) => f.path === 'content.js')!.content;
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+  const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
+
+  // Instagram dock defaults collapsed (v2 key) + scoped box-sizing reset + wrapped mainBar + overflow containment
+  assert.ok(igContent.includes("const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_dock_collapsed_v2_'"));
+  assert.ok(igContent.includes('defaultCollapsed: true'));
+  assert.ok(igContent.includes("if (stored === '0') return false;"));
+  assert.ok(igContent.includes('ensureDockResetStyle'));
+  assert.ok(igContent.includes('max-height:calc(100vh - 20px);overflow:hidden;box-sizing:border-box;'));
+  assert.ok(
+    igContent.includes(
+      "mainBar.style.cssText =\n      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;'"
+    )
+  );
+  assert.ok(
+    !igContent.includes(
+      "'width:100%;font-size:11px;font-weight:600;color:#e2e8f0;line-height:1.45;display:none;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-variant-numeric:tabular-nums;'"
+    ),
+    'summaryBar must include box-sizing:border-box so it cannot overflow by 18px'
+  );
+
+  // WhatsApp Web dock defaults collapsed (v2 key) + scoped box-sizing reset + expandedWrap containment
+  assert.ok(waContent.includes("const DOCK_COLLAPSED_KEY = 'rusty_squirrel_wa_dock_collapsed_v2'"));
+  assert.ok(waContent.includes("const isCollapsedInit = storedCollapsed === '0' ? false : true;"));
+  assert.ok(waContent.includes('ensureWaDockResetStyle'));
+  assert.ok(waContent.includes("expandedWrap.dataset.rustyWaExpanded = '1'"));
+  assert.ok(waContent.includes('max-height:calc(100vh - 24px);overflow:hidden;box-sizing:border-box;'));
+
+  // Facebook dock defaults collapsed (v2 key) + scoped box-sizing reset + expandedWrap + collapsed contextLine guard
+  assert.ok(fbContent.includes("const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_fb_dock_collapsed_v2_'"));
+  assert.ok(fbContent.includes("const isCollapsedInit = storedCollapsed === '0' ? false : true;"));
+  assert.ok(fbContent.includes('ensureFbDockResetStyle'));
+  assert.ok(fbContent.includes("expandedWrap.dataset.rustyFbExpanded = '1'"));
+  assert.ok(fbContent.includes("const dockCollapsed = dockEl?.dataset?.collapsed === '1';"));
+  assert.ok(fbContent.includes('max-height:calc(100vh - 24px);overflow:hidden;box-sizing:border-box;'));
+
+  assert.doesNotThrow(() => new vm.Script(igContent, { filename: 'content.js' }));
+  assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
+});
+
+
 

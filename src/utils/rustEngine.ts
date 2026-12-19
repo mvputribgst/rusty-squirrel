@@ -676,7 +676,7 @@ export interface DockCapabilityFlags {
 
 /**
  * Mirrors content.js::getDockCapabilityFlags.
- * Ensures uniform collapse-to-acorn and collapsible Advanced Options behavior across all 4 dock modes.
+ * Ensures uniform collapse-to-acorn (collapsed by default) and collapsible Advanced Options behavior across all 4 dock modes.
  */
 export function getDockCapabilityFlags(
   mode: FloatingDockMode,
@@ -686,9 +686,22 @@ export function getDockCapabilityFlags(
     hasAdvancedOptions:
       mode === 'saved' || mode === 'profile' || downloadMode === 'direct_folder',
     canCollapseToAcorn: true,
-    defaultCollapsed: false,
+    defaultCollapsed: true,
     defaultAdvancedOpen: false,
   };
+}
+
+/**
+ * Mirrors dock initial collapsed state resolution across Instagram, WhatsApp Web, and Facebook docks.
+ * Defaults to collapsed (acorn badge only) whenever no explicit user override ('0' or '1') is stored.
+ */
+export function resolveDockInitialCollapsed(
+  storedPref: string | null | undefined,
+  defaultCollapsed = true
+): boolean {
+  if (storedPref === '0') return false;
+  if (storedPref === '1') return true;
+  return Boolean(defaultCollapsed);
 }
 
 /**
@@ -1937,6 +1950,292 @@ export function extractInstagramHighlightReelItems(
   }
 
   return results;
+}
+
+export interface NormalizedStorySlide {
+  id: string;
+  pk: string;
+  shortcode: string;
+  username: string;
+  userId?: string;
+  format: 'photo' | 'video';
+  url: string;
+  thumbnailUrl: string;
+  width: number;
+  height: number;
+  takenAt: string;
+}
+
+export interface StoryReelExtractTarget {
+  username?: string;
+  userId?: string;
+  mediaId?: string;
+}
+
+/**
+ * Mirrors ig_hook.js::parseMaybeNdjsonPayloads.
+ * Safely parses standard JSON responses as well as Relay @defer/@stream NDJSON
+ * responses (newline-separated JSON chunks) returned by modern Instagram Web `/graphql/query`.
+ */
+export function parseInstagramMaybeNdjson(rawText: string): unknown[] {
+  const cleaned = String(rawText || '').trim().replace(/^for\s*\(\s*;\s*;\s*\)\s*;\s*/, '');
+  if (!cleaned) return [];
+  try {
+    return [JSON.parse(cleaned)];
+  } catch {
+    // Fall through to line-by-line NDJSON parsing
+  }
+  const out: unknown[] = [];
+  const lines = cleaned.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) continue;
+    try {
+      out.push(JSON.parse(trimmed));
+    } catch {
+      // Ignore partial or non-JSON lines
+    }
+  }
+  return out;
+}
+
+function normalizeStoryReelUserId(reel: Record<string, unknown>): string {
+  const userObj = (reel.user || reel.owner) as Record<string, unknown> | undefined;
+  const rawId = String(userObj?.pk || userObj?.id || reel.id || '').trim();
+  if (!rawId || rawId.startsWith('highlight:')) return '';
+  return rawId.split('_')[0];
+}
+
+function normalizeStoryReelUsername(reel: Record<string, unknown>): string {
+  const userObj = (reel.user || reel.owner) as Record<string, unknown> | undefined;
+  const direct = String(userObj?.username || '').trim();
+  if (direct) return direct;
+  const items = Array.isArray(reel.items) ? (reel.items as Array<Record<string, unknown>>) : [];
+  for (const it of items) {
+    const u = (it?.user || it?.owner) as Record<string, unknown> | undefined;
+    const uname = String(u?.username || '').trim();
+    if (uname) return uname;
+  }
+  return '';
+}
+
+function collectCandidateStoryReels(payload: unknown): Array<Record<string, unknown>> {
+  const found: Array<Record<string, unknown>> = [];
+  if (!payload || typeof payload !== 'object') return found;
+  const stack: unknown[] = [payload];
+  let visited = 0;
+  const seen = new Set<unknown>();
+
+  while (stack.length > 0 && visited < 4000) {
+    const cur = stack.pop();
+    visited++;
+    if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
+    seen.add(cur);
+
+    if (Array.isArray(cur)) {
+      for (let i = cur.length - 1; i >= 0; i--) {
+        if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+      }
+      continue;
+    }
+
+    const obj = cur as Record<string, unknown>;
+    if (Array.isArray(obj.items) && obj.items.length > 0 && !String(obj.id || '').startsWith('highlight:')) {
+      const firstItem = obj.items[0] as Record<string, unknown> | undefined;
+      if (
+        firstItem &&
+        typeof firstItem === 'object' &&
+        (firstItem.image_versions2 ||
+          firstItem.video_versions ||
+          firstItem.display_resources ||
+          firstItem.video_resources ||
+          firstItem.display_url ||
+          firstItem.video_url)
+      ) {
+        found.push(obj);
+      }
+    }
+
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') stack.push(val);
+    }
+  }
+  return found;
+}
+
+/**
+ * Mirrors content.js::extractStoryReelPayloadItems & ig_hook.js reel extraction.
+ * Extracts normalized Story slides from REST (`reels`, `reels_media`, `reels_tray`,
+ * `/feed/user/<id>/story/` `reel`), Legacy GraphQL, and Modern Polaris GraphQL
+ * (`xdt_api__v1__feed__reels_media`, `xdt_api__v1__feed__reels_media__connection`,
+ * `xdt_api__v1__feed__reels_tray`) payloads, filtering safely to the target user/mediaId.
+ */
+export function extractInstagramStoryReelItems(
+  payload: unknown,
+  target: StoryReelExtractTarget = {}
+): NormalizedStorySlide[] {
+  const targetUser = String(target.username || '').trim().toLowerCase();
+  const targetUid = String(target.userId || '').trim();
+  const targetMediaId = String(target.mediaId || '').trim();
+
+  const reels = collectCandidateStoryReels(payload);
+  if (reels.length === 0) return [];
+
+  const matchesTarget = (reel: Record<string, unknown>): boolean => {
+    if (!targetUser && !targetUid && !targetMediaId) return true;
+    const rUser = normalizeStoryReelUsername(reel).toLowerCase();
+    const rUid = normalizeStoryReelUserId(reel);
+    if (targetUser && rUser && rUser === targetUser) return true;
+    if (targetUid && rUid && rUid === targetUid) return true;
+    if (targetMediaId && Array.isArray(reel.items)) {
+      const hasMedia = (reel.items as Array<Record<string, unknown>>).some((it) => {
+        const pk = String(it?.pk || it?.id || '').split('_')[0];
+        return pk === targetMediaId;
+      });
+      if (hasMedia) return true;
+    }
+    return false;
+  };
+
+  const matchedReels = reels.filter(matchesTarget);
+  const selectedReel =
+    matchedReels.sort(
+      (a, b) =>
+        (Array.isArray(b.items) ? b.items.length : 0) -
+        (Array.isArray(a.items) ? a.items.length : 0)
+    )[0] ||
+    (!targetUser && !targetUid && !targetMediaId ? reels[0] : null);
+
+  if (!selectedReel || !Array.isArray(selectedReel.items)) return [];
+
+  const reelUser = normalizeStoryReelUsername(selectedReel) || target.username || 'instagram_user';
+  const reelUid = normalizeStoryReelUserId(selectedReel) || targetUid || undefined;
+  const rawItems = selectedReel.items as Array<Record<string, unknown>>;
+
+  const out: NormalizedStorySlide[] = [];
+  const seenPk = new Set<string>();
+  for (let idx = 0; idx < rawItems.length; idx++) {
+    const entry = rawItems[idx];
+    if (!entry || typeof entry !== 'object') continue;
+    const pkRaw = String(entry.pk_id || entry.id || entry.pk || `story_${idx + 1}`).split('_')[0];
+    if (pkRaw && seenPk.has(pkRaw)) continue;
+    const shortcode = String(entry.code || entry.shortcode || pkRaw);
+    const entryUserObj = (entry.user || entry.owner) as Record<string, unknown> | undefined;
+    const username = String(entryUserObj?.username || reelUser || 'instagram_user');
+    const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
+    const takenAt = ts > 1_000_000_000 ? new Date(ts * 1000).toISOString().slice(0, 10) : '';
+
+    const videoVersions = Array.isArray(entry.video_versions)
+      ? (entry.video_versions as Array<Record<string, unknown>>)
+      : [];
+    const videoResources = Array.isArray(entry.video_resources)
+      ? (entry.video_resources as Array<Record<string, unknown>>)
+      : [];
+    const bestRestVid = [...videoVersions]
+      .filter((v) => typeof v?.url === 'string' && String(v.url).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.width) || 0) * (Number(b.height) || 0) -
+          (Number(a.width) || 0) * (Number(a.height) || 0)
+      )[0];
+    const bestGqlVid = [...videoResources]
+      .filter((v) => typeof v?.src === 'string' && String(v.src).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.config_width) || 0) * (Number(b.config_height) || 0) -
+          (Number(a.config_width) || 0) * (Number(a.config_height) || 0)
+      )[0];
+    const directVidUrl =
+      typeof entry.video_url === 'string' && entry.video_url.startsWith('https://')
+        ? entry.video_url
+        : '';
+
+    const imgCandidates = Array.isArray(
+      (entry.image_versions2 as Record<string, unknown> | undefined)?.candidates
+    )
+      ? ((entry.image_versions2 as Record<string, unknown>).candidates as Array<
+          Record<string, unknown>
+        >)
+      : [];
+    const displayResources = Array.isArray(entry.display_resources)
+      ? (entry.display_resources as Array<Record<string, unknown>>)
+      : [];
+    const bestRestImg = [...imgCandidates]
+      .filter((c) => typeof c?.url === 'string' && String(c.url).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.width) || 0) * (Number(b.height) || 0) -
+          (Number(a.width) || 0) * (Number(a.height) || 0)
+      )[0];
+    const bestGqlImg = [...displayResources]
+      .filter((c) => typeof c?.src === 'string' && String(c.src).startsWith('https://'))
+      .sort(
+        (a, b) =>
+          (Number(b.config_width) || 0) * (Number(b.config_height) || 0) -
+          (Number(a.config_width) || 0) * (Number(a.config_height) || 0)
+      )[0];
+    const displayUrl =
+      typeof entry.display_url === 'string' && entry.display_url.startsWith('https://')
+        ? entry.display_url
+        : '';
+
+    const photoUrl = String(bestRestImg?.url || bestGqlImg?.src || displayUrl || '');
+    const photoW = Number(bestRestImg?.width || bestGqlImg?.config_width || entry.original_width || 1080);
+    const photoH = Number(bestRestImg?.height || bestGqlImg?.config_height || entry.original_height || 1920);
+    const videoUrl = String(bestRestVid?.url || bestGqlVid?.src || directVidUrl || '');
+    const isVideo = Boolean(
+      bestRestVid || bestGqlVid || directVidUrl || entry.media_type === 2 || entry.is_video === true
+    );
+    const videoW = Number(bestRestVid?.width || bestGqlVid?.config_width || photoW || 1080);
+    const videoH = Number(bestRestVid?.height || bestGqlVid?.config_height || photoH || 1920);
+    const finalUrl = isVideo && videoUrl ? videoUrl : photoUrl;
+    if (!finalUrl) continue;
+
+    if (pkRaw) seenPk.add(pkRaw);
+    out.push({
+      id: `${pkRaw}_story_${idx + 1}`,
+      pk: pkRaw,
+      shortcode,
+      username,
+      userId: reelUid,
+      format: isVideo && videoUrl ? 'video' : 'photo',
+      url: finalUrl,
+      thumbnailUrl: photoUrl || finalUrl,
+      width: isVideo && videoUrl ? videoW : photoW,
+      height: isVideo && videoUrl ? videoH : photoH,
+      takenAt,
+    });
+  }
+  return out;
+}
+
+export interface PostButtonRenderSnapshot {
+  iconKey: string;
+  labelText: string;
+  titleText: string;
+  styleKey: string;
+}
+
+/**
+ * Mirrors content.js::applyPostButtonVisualState diff guard.
+ * Ensures queue progress refreshes never rewrite innerHTML or detach child nodes
+ * on buttons whose icon/label/style did not change, preventing swallowed clicks.
+ */
+export function computePostButtonDomPatch(
+  prev: Partial<PostButtonRenderSnapshot> | null | undefined,
+  next: PostButtonRenderSnapshot
+): {
+  updateIcon: boolean;
+  updateLabel: boolean;
+  updateTitle: boolean;
+  updateStyle: boolean;
+} {
+  return {
+    updateIcon: prev?.iconKey !== next.iconKey,
+    updateLabel: prev?.labelText !== next.labelText,
+    updateTitle: prev?.titleText !== next.titleText,
+    updateStyle: prev?.styleKey !== next.styleKey,
+  };
 }
 
 export interface LiveSlideProgress {

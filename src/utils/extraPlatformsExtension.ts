@@ -304,8 +304,9 @@ export function generateExtraPlatformScripts(params: {
   const DEFAULT_CONFIG = ${defaultConfigJson};
   const RUSTY_ICON_DATA_URL = '${embeddedRustyIconDataUrl}';
   const DOCK_ID = 'rusty-squirrel-wa-status-dock';
+  const DOCK_STYLE_ID = 'rusty-squirrel-wa-dock-style';
   const DOCK_POS_KEY = 'rusty_squirrel_wa_dock_pos_v1';
-  const DOCK_COLLAPSED_KEY = 'rusty_squirrel_wa_dock_collapsed_v1';
+  const DOCK_COLLAPSED_KEY = 'rusty_squirrel_wa_dock_collapsed_v2';
 
   const MAX_IPC_BYTES = 35 * 1024 * 1024;
   const FETCH_TIMEOUT_MS = 15000;
@@ -1575,6 +1576,15 @@ export function generateExtraPlatformScripts(params: {
     handle.addEventListener('pointercancel', onPointerEnd);
   }
 
+  function ensureWaDockResetStyle() {
+    if (document.getElementById(DOCK_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = DOCK_STYLE_ID;
+    style.textContent =
+      \`#\${DOCK_ID},#\${DOCK_ID} *,#\${DOCK_ID} *::before,#\${DOCK_ID} *::after{box-sizing:border-box !important;}#\${DOCK_ID} *{max-width:100%;}\`;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function renderDock(viewerMode = activeViewerMode) {
     activeViewerMode = viewerMode === 'profile_photo' ? 'profile_photo' : 'status';
     const existing = document.getElementById(DOCK_ID);
@@ -1583,28 +1593,38 @@ export function generateExtraPlatformScripts(params: {
       return existing;
     }
 
+    ensureWaDockResetStyle();
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
     dock.dataset.rustyWaDock = '1';
     dock.dataset.rustyWaMode = activeViewerMode;
     dock.style.cssText =
-      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));box-sizing:border-box;';
+      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:hidden;box-sizing:border-box;';
     applySavedDockPos(dock);
 
-    const isCollapsedInit = safeStorageGet(DOCK_COLLAPSED_KEY) === '1';
+    const storedCollapsed = safeStorageGet(DOCK_COLLAPSED_KEY);
+    const isCollapsedInit = storedCollapsed === '0' ? false : true;
+
+    const expandedWrap = document.createElement('div');
+    expandedWrap.dataset.rustyWaExpanded = '1';
+    expandedWrap.style.cssText =
+      'display:flex;flex-direction:column;gap:6px;width:100%;min-width:0;max-width:100%;max-height:calc(100vh - 40px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;';
 
     const mainRow = document.createElement('div');
-    mainRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    mainRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 8px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;';
 
     const brand = document.createElement('div');
-    brand.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.14);';
+    brand.style.cssText =
+      'display:inline-flex;align-items:center;gap:6px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.14);min-width:0;max-width:100%;overflow:hidden;flex-shrink:1;';
     const iconImg = document.createElement('img');
     iconImg.src = RUSTY_ICON_DATA_URL;
     iconImg.alt = 'Rusty Squirrel';
     iconImg.style.cssText = 'width:18px;height:18px;border-radius:5px;flex-shrink:0;pointer-events:none;';
     const titleSpan = document.createElement('span');
     titleSpan.textContent = activeViewerMode === 'profile_photo' ? t('dockTitleProfile') : t('dockTitle');
-    titleSpan.style.cssText = 'font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;';
+    titleSpan.style.cssText =
+      'font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
     brand.appendChild(iconImg);
     brand.appendChild(titleSpan);
     enableDrag(brand, dock);
@@ -1612,9 +1632,9 @@ export function generateExtraPlatformScripts(params: {
     const stashBtn = document.createElement('button');
     stashBtn.type = 'button';
     stashBtn.title = activeViewerMode === 'profile_photo' ? t('stashTitleProfile') : t('stashTitle');
-    stashBtn.innerHTML = \`\${createDownloadSvg()}<span>\${t('stashBtn')}</span>\`;
+    stashBtn.innerHTML = \`\${createDownloadSvg()}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${t('stashBtn')}</span>\`;
     stashBtn.style.cssText =
-      'height:28px;padding:0 12px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;';
+      'height:28px;padding:0 11px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;max-width:100%;overflow:hidden;flex-shrink:0;box-sizing:border-box;';
 
     const collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
@@ -1622,7 +1642,7 @@ export function generateExtraPlatformScripts(params: {
     collapseBtn.setAttribute('aria-label', t('collapseTitle'));
     collapseBtn.innerHTML = createCollapseSvg();
     collapseBtn.style.cssText =
-      'width:28px;height:28px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;';
+      'width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;margin-left:auto;box-sizing:border-box;';
 
     const acornBtn = document.createElement('button');
     acornBtn.type = 'button';
@@ -1630,25 +1650,25 @@ export function generateExtraPlatformScripts(params: {
     acornBtn.setAttribute('aria-label', acornBtn.title);
     acornBtn.innerHTML = createAcornSvg(20);
     acornBtn.style.cssText =
-      'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:grab;padding:0;touch-action:none;';
+      'width:38px;height:38px;border-radius:999px;border:none;background:transparent;display:none;align-items:center;justify-content:center;cursor:grab;padding:0;touch-action:none;flex-shrink:0;';
 
     const statusRow = document.createElement('div');
     statusRow.style.cssText =
-      'width:100%;display:none;align-items:flex-start;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
+      'width:100%;min-width:0;max-width:100%;display:none;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
 
     const statusLine = document.createElement('div');
     statusLine.setAttribute('role', 'status');
     statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
-      'flex:1;min-width:0;font-size:11px;color:#6ee7b7;line-height:1.35;word-break:break-word;';
+      'flex:1 1 160px;min-width:0;max-width:100%;font-size:11px;color:#6ee7b7;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;';
 
     const logActions = document.createElement('div');
-    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;';
 
     const toggleLogBtn = document.createElement('button');
     toggleLogBtn.type = 'button';
     toggleLogBtn.style.cssText =
-      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
@@ -1656,7 +1676,7 @@ export function generateExtraPlatformScripts(params: {
     dismissBtn.title = t('clearLog');
     dismissBtn.setAttribute('aria-label', t('clearLog'));
     dismissBtn.style.cssText =
-      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;box-sizing:border-box;';
 
     logActions.appendChild(toggleLogBtn);
     logActions.appendChild(dismissBtn);
@@ -1665,33 +1685,34 @@ export function generateExtraPlatformScripts(params: {
 
     const logDrawerWrap = document.createElement('div');
     logDrawerWrap.style.cssText =
-      'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+      'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
 
     const logHeaderRow = document.createElement('div');
-    logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+    logHeaderRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;box-sizing:border-box;';
 
     const logHeaderTitle = document.createElement('span');
     logHeaderTitle.textContent = t('diagLogTitle');
     logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
 
     const logHeaderBtns = document.createElement('div');
-    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;';
 
     const copyLogBtn = document.createElement('button');
     copyLogBtn.type = 'button';
     copyLogBtn.textContent = t('copyLog');
     copyLogBtn.style.cssText =
-      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const clearLogBtn = document.createElement('button');
     clearLogBtn.type = 'button';
     clearLogBtn.textContent = t('clearLog');
     clearLogBtn.style.cssText =
-      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const logBox = document.createElement('pre');
     logBox.style.cssText =
-      'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+      'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
     logHeaderBtns.appendChild(copyLogBtn);
     logHeaderBtns.appendChild(clearLogBtn);
@@ -1745,6 +1766,7 @@ export function generateExtraPlatformScripts(params: {
     toggleLogBtn.addEventListener('click', () => {
       logVisible = !logVisible;
       renderLogs(diagLogs);
+      requestAnimationFrame(() => clampDockIntoViewport(dock));
     });
 
     dismissBtn.addEventListener('click', () => {
@@ -1797,27 +1819,33 @@ export function generateExtraPlatformScripts(params: {
     onViewerModeUpdate = applyViewerModeUi;
     applyViewerModeUi(activeViewerMode);
 
-    const setCollapsed = (collapsed) => {
-      isCollapsed = collapsed;
-      mainRow.style.display = collapsed ? 'none' : 'flex';
-      acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
-      dock.style.padding = collapsed ? '3px' : '7px 9px';
-      dock.style.borderRadius = collapsed ? '999px' : '16px';
-      safeStorageSet(DOCK_COLLAPSED_KEY, collapsed ? '1' : '0');
+    const setCollapsed = (collapsed, persist = true) => {
+      isCollapsed = Boolean(collapsed);
+      dock.dataset.collapsed = isCollapsed ? '1' : '0';
+      expandedWrap.style.display = isCollapsed ? 'none' : 'flex';
+      acornBtn.style.display = isCollapsed ? 'inline-flex' : 'none';
+      dock.style.width = isCollapsed ? '38px' : 'auto';
+      dock.style.height = isCollapsed ? '38px' : 'auto';
+      dock.style.padding = isCollapsed ? '0' : '7px 9px';
+      dock.style.borderRadius = isCollapsed ? '999px' : '16px';
+      dock.style.borderColor = isCollapsed ? 'rgba(251,191,36,0.45)' : 'rgba(255,255,255,0.16)';
+      dock.style.alignItems = isCollapsed ? 'center' : 'stretch';
+      dock.style.justifyContent = isCollapsed ? 'center' : 'flex-start';
+      if (persist) safeStorageSet(DOCK_COLLAPSED_KEY, isCollapsed ? '1' : '0');
       renderLogs(diagLogs);
       requestAnimationFrame(() => clampDockIntoViewport(dock));
     };
 
-    collapseBtn.addEventListener('click', () => setCollapsed(true));
+    collapseBtn.addEventListener('click', () => setCollapsed(true, true));
     enableDrag(acornBtn, dock, {
       idleCursor: 'grab',
       preserveTitle: true,
-      onTap: () => setCollapsed(false),
+      onTap: () => setCollapsed(false, true),
     });
     acornBtn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        setCollapsed(false);
+        setCollapsed(false, true);
       }
     });
 
@@ -2021,11 +2049,12 @@ export function generateExtraPlatformScripts(params: {
     mainRow.appendChild(brand);
     mainRow.appendChild(stashBtn);
     mainRow.appendChild(collapseBtn);
-    dock.appendChild(mainRow);
-    dock.appendChild(statusRow);
-    dock.appendChild(logDrawerWrap);
+    expandedWrap.appendChild(mainRow);
+    expandedWrap.appendChild(statusRow);
+    expandedWrap.appendChild(logDrawerWrap);
+    dock.appendChild(expandedWrap);
     dock.appendChild(acornBtn);
-    setCollapsed(isCollapsedInit);
+    setCollapsed(isCollapsedInit, false);
     document.body.appendChild(dock);
     requestAnimationFrame(() => clampDockIntoViewport(dock));
     return dock;
@@ -2794,8 +2823,9 @@ export function generateExtraPlatformScripts(params: {
   const DEFAULT_CONFIG = ${defaultConfigJson};
   const RUSTY_ICON_DATA_URL = '${embeddedRustyIconDataUrl}';
   const DOCK_ID = 'rusty-squirrel-fb-dock';
+  const DOCK_STYLE_ID = 'rusty-squirrel-fb-dock-style';
   const DOCK_POS_PREFIX = 'rusty_squirrel_fb_dock_pos_v1_';
-  const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_fb_dock_collapsed_v1_';
+  const DOCK_COLLAPSED_PREFIX = 'rusty_squirrel_fb_dock_collapsed_v2_';
   const MAX_INDEX = 220;
   const IPC_TIMEOUT_MS = 50000;
   const DUPLICATE_COOLDOWN_MS = 10000;
@@ -4012,6 +4042,15 @@ export function generateExtraPlatformScripts(params: {
     handle.addEventListener('pointercancel', onPointerEnd);
   }
 
+  function ensureFbDockResetStyle() {
+    if (document.getElementById(DOCK_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = DOCK_STYLE_ID;
+    style.textContent =
+      \`#\${DOCK_ID},#\${DOCK_ID} *,#\${DOCK_ID} *::before,#\${DOCK_ID} *::after{box-sizing:border-box !important;}#\${DOCK_ID} *{max-width:100%;}\`;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function updateLiveStoryContextUi(route) {
     if (!activeDockContextEl || route?.mode !== 'story') return;
     const author = detectActiveStoryAuthor('');
@@ -4023,10 +4062,13 @@ export function generateExtraPlatformScripts(params: {
     }
     const label = parts.join(' · ');
     const sig = \`\${route.bucketId}|\${route.storyId}|\${author}|\${progress.activeIndex}/\${progress.totalSlides}\`;
+    const dockEl = document.getElementById(DOCK_ID);
+    const dockCollapsed = dockEl?.dataset?.collapsed === '1';
     if (label) {
       activeDockContextEl.textContent = label;
-      activeDockContextEl.style.display = 'block';
+      activeDockContextEl.style.display = dockCollapsed ? 'none' : 'block';
     } else {
+      activeDockContextEl.textContent = '';
       activeDockContextEl.style.display = 'none';
     }
     // Clear stale status banner automatically whenever the user moves to a new slide or person
@@ -4043,27 +4085,37 @@ export function generateExtraPlatformScripts(params: {
     currentDockMode = mode;
     lastStoryContextSig = '';
 
+    ensureFbDockResetStyle();
     const dock = document.createElement('div');
     dock.id = DOCK_ID;
     dock.dataset.rustyFbDock = mode;
     dock.style.cssText =
-      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));box-sizing:border-box;';
+      'position:fixed;z-index:2147483640;display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:16px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,0.16);box-shadow:0 14px 36px rgba(0,0,0,0.48);color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;user-select:none;max-width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:hidden;box-sizing:border-box;';
     applySavedPos(dock, mode);
 
-    const isCollapsedInit = safeStorageGet(DOCK_COLLAPSED_PREFIX + mode) === '1';
+    const storedCollapsed = safeStorageGet(DOCK_COLLAPSED_PREFIX + mode);
+    const isCollapsedInit = storedCollapsed === '0' ? false : true;
+
+    const expandedWrap = document.createElement('div');
+    expandedWrap.dataset.rustyFbExpanded = '1';
+    expandedWrap.style.cssText =
+      'display:flex;flex-direction:column;gap:6px;width:100%;min-width:0;max-width:100%;max-height:calc(100vh - 40px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;';
 
     const mainRow = document.createElement('div');
-    mainRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    mainRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 8px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;';
 
     const brand = document.createElement('div');
-    brand.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.14);';
+    brand.style.cssText =
+      'display:inline-flex;align-items:center;gap:6px;padding-right:6px;border-right:1px solid rgba(255,255,255,0.14);min-width:0;max-width:100%;overflow:hidden;flex-shrink:1;';
     const iconImg = document.createElement('img');
     iconImg.src = RUSTY_ICON_DATA_URL;
     iconImg.alt = 'Rusty Squirrel';
     iconImg.style.cssText = 'width:18px;height:18px;border-radius:5px;flex-shrink:0;pointer-events:none;';
     const titleSpan = document.createElement('span');
     titleSpan.textContent = mode === 'story' ? t('dockStory') : t('dockReel');
-    titleSpan.style.cssText = 'font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;';
+    titleSpan.style.cssText =
+      'font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
     brand.appendChild(iconImg);
     brand.appendChild(titleSpan);
     enableDrag(brand, dock, mode);
@@ -4071,9 +4123,9 @@ export function generateExtraPlatformScripts(params: {
     const stashBtn = document.createElement('button');
     stashBtn.type = 'button';
     stashBtn.title = mode === 'story' ? t('stashStoryTitle') : t('stashReelTitle');
-    stashBtn.innerHTML = \`\${createDownloadSvg()}<span>\${t('stashBtn')}</span>\`;
+    stashBtn.innerHTML = \`\${createDownloadSvg()}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${t('stashBtn')}</span>\`;
     stashBtn.style.cssText =
-      'height:28px;padding:0 12px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;';
+      'height:28px;padding:0 11px;border-radius:999px;border:none;background:linear-gradient(135deg,#e1306c,#f56040);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;max-width:100%;overflow:hidden;flex-shrink:0;box-sizing:border-box;';
 
     const collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
@@ -4081,7 +4133,7 @@ export function generateExtraPlatformScripts(params: {
     collapseBtn.setAttribute('aria-label', t('collapseTitle'));
     collapseBtn.innerHTML = createCollapseSvg();
     collapseBtn.style.cssText =
-      'width:28px;height:28px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;';
+      'width:28px;height:28px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;margin-left:auto;box-sizing:border-box;';
 
     const acornBtn = document.createElement('button');
     acornBtn.type = 'button';
@@ -4089,30 +4141,30 @@ export function generateExtraPlatformScripts(params: {
     acornBtn.setAttribute('aria-label', t('expandTitle'));
     acornBtn.innerHTML = createAcornSvg(20);
     acornBtn.style.cssText =
-      'width:36px;height:36px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(15,17,24,0.94);display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;';
+      'width:38px;height:38px;border-radius:999px;border:none;background:transparent;display:none;align-items:center;justify-content:center;cursor:grab;padding:0;touch-action:none;flex-shrink:0;';
 
     const contextLine = document.createElement('div');
     contextLine.style.cssText =
-      'display:none;font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:2px;';
+      'display:none;width:100%;max-width:100%;font-size:10.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;box-sizing:border-box;';
     activeDockContextEl = contextLine;
 
     const statusRow = document.createElement('div');
     statusRow.style.cssText =
-      'width:100%;display:none;align-items:flex-start;justify-content:space-between;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
+      'width:100%;min-width:0;max-width:100%;display:none;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.1);box-sizing:border-box;';
 
     const statusLine = document.createElement('div');
     statusLine.setAttribute('role', 'status');
     statusLine.setAttribute('aria-live', 'polite');
     statusLine.style.cssText =
-      'flex:1;min-width:0;font-size:11px;color:#6ee7b7;line-height:1.35;word-break:break-word;';
+      'flex:1 1 160px;min-width:0;max-width:100%;font-size:11px;color:#6ee7b7;line-height:1.35;overflow-wrap:anywhere;word-break:break-word;';
 
     const logActions = document.createElement('div');
-    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+    logActions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;';
 
     const toggleLogBtn = document.createElement('button');
     toggleLogBtn.type = 'button';
     toggleLogBtn.style.cssText =
-      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;';
+      'display:none;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.07);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
@@ -4120,7 +4172,7 @@ export function generateExtraPlatformScripts(params: {
     dismissBtn.title = t('clearLog');
     dismissBtn.setAttribute('aria-label', t('clearLog'));
     dismissBtn.style.cssText =
-      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;';
+      'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#94a3b8;font-size:12px;line-height:1;cursor:pointer;flex-shrink:0;box-sizing:border-box;';
 
     logActions.appendChild(toggleLogBtn);
     logActions.appendChild(dismissBtn);
@@ -4129,33 +4181,34 @@ export function generateExtraPlatformScripts(params: {
 
     const logDrawerWrap = document.createElement('div');
     logDrawerWrap.style.cssText =
-      'width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
+      'width:100%;min-width:0;max-width:100%;display:none;flex-direction:column;gap:5px;padding-top:4px;box-sizing:border-box;';
 
     const logHeaderRow = document.createElement('div');
-    logHeaderRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+    logHeaderRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;box-sizing:border-box;';
 
     const logHeaderTitle = document.createElement('span');
     logHeaderTitle.textContent = t('diagLogTitle');
     logHeaderTitle.style.cssText = 'font-size:10.5px;font-weight:700;color:#94a3b8;';
 
     const logHeaderBtns = document.createElement('div');
-    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+    logHeaderBtns.style.cssText = 'display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;';
 
     const copyLogBtn = document.createElement('button');
     copyLogBtn.type = 'button';
     copyLogBtn.textContent = t('copyLog');
     copyLogBtn.style.cssText =
-      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;';
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const clearLogBtn = document.createElement('button');
     clearLogBtn.type = 'button';
     clearLogBtn.textContent = t('clearLog');
     clearLogBtn.style.cssText =
-      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;';
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
     const logBox = document.createElement('pre');
     logBox.style.cssText =
-      'width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word;box-sizing:border-box;';
+      'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
     logHeaderBtns.appendChild(copyLogBtn);
     logHeaderBtns.appendChild(clearLogBtn);
@@ -4210,6 +4263,7 @@ export function generateExtraPlatformScripts(params: {
     toggleLogBtn.addEventListener('click', () => {
       logVisible = !logVisible;
       renderLogs(diagLogs);
+      requestAnimationFrame(() => clampFbDockIntoViewport(dock));
     });
 
     dismissBtn.addEventListener('click', () => {
@@ -4250,30 +4304,38 @@ export function generateExtraPlatformScripts(params: {
       renderLogs(diagLogs);
     });
 
-    const setCollapsed = (collapsed) => {
-      isCollapsed = collapsed;
-      mainRow.style.display = collapsed ? 'none' : 'flex';
-      if (collapsed) {
+    const setCollapsed = (collapsed, persist = true) => {
+      isCollapsed = Boolean(collapsed);
+      dock.dataset.collapsed = isCollapsed ? '1' : '0';
+      expandedWrap.style.display = isCollapsed ? 'none' : 'flex';
+      if (isCollapsed) {
         contextLine.style.display = 'none';
+      } else if (mode === 'story' && contextLine.textContent) {
+        contextLine.style.display = 'block';
       }
-      acornBtn.style.display = collapsed ? 'inline-flex' : 'none';
-      dock.style.padding = collapsed ? '3px' : '7px 9px';
-      dock.style.borderRadius = collapsed ? '999px' : '16px';
-      safeStorageSet(DOCK_COLLAPSED_PREFIX + mode, collapsed ? '1' : '0');
+      acornBtn.style.display = isCollapsed ? 'inline-flex' : 'none';
+      dock.style.width = isCollapsed ? '38px' : 'auto';
+      dock.style.height = isCollapsed ? '38px' : 'auto';
+      dock.style.padding = isCollapsed ? '0' : '7px 9px';
+      dock.style.borderRadius = isCollapsed ? '999px' : '16px';
+      dock.style.borderColor = isCollapsed ? 'rgba(251,191,36,0.45)' : 'rgba(255,255,255,0.16)';
+      dock.style.alignItems = isCollapsed ? 'center' : 'stretch';
+      dock.style.justifyContent = isCollapsed ? 'center' : 'flex-start';
+      if (persist) safeStorageSet(DOCK_COLLAPSED_PREFIX + mode, isCollapsed ? '1' : '0');
       renderLogs(diagLogs);
       requestAnimationFrame(() => clampFbDockIntoViewport(dock));
     };
 
-    collapseBtn.addEventListener('click', () => setCollapsed(true));
+    collapseBtn.addEventListener('click', () => setCollapsed(true, true));
     enableDrag(acornBtn, dock, mode, {
       idleCursor: 'grab',
       preserveTitle: true,
-      onTap: () => setCollapsed(false),
+      onTap: () => setCollapsed(false, true),
     });
     acornBtn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        setCollapsed(false);
+        setCollapsed(false, true);
       }
     });
 
@@ -4462,15 +4524,17 @@ export function generateExtraPlatformScripts(params: {
     mainRow.appendChild(brand);
     mainRow.appendChild(stashBtn);
     mainRow.appendChild(collapseBtn);
-    dock.appendChild(mainRow);
+    expandedWrap.appendChild(mainRow);
     if (mode === 'story') {
-      dock.appendChild(contextLine);
+      expandedWrap.appendChild(contextLine);
     }
-    dock.appendChild(statusRow);
-    dock.appendChild(logDrawerWrap);
+    expandedWrap.appendChild(statusRow);
+    expandedWrap.appendChild(logDrawerWrap);
+    dock.appendChild(expandedWrap);
     dock.appendChild(acornBtn);
-    setCollapsed(isCollapsedInit);
+    setCollapsed(isCollapsedInit, false);
     document.body.appendChild(dock);
+    requestAnimationFrame(() => clampFbDockIntoViewport(dock));
     return dock;
   }
 
