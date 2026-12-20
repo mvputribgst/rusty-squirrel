@@ -5,7 +5,9 @@ import { DEFAULT_FOLDER_SETTINGS } from './rustEngine';
 import { generateExtensionFiles } from './extensionGenerator';
 import {
   FB_HOST_ORIGINS,
+  THREADS_HOST_ORIGINS,
   WA_HOST_ORIGINS,
+  X_HOST_ORIGINS,
   buildMultiPlatformSavePath,
   checkRecentStashCooldown,
   classifyPlatformStashError,
@@ -14,15 +16,21 @@ import {
   evaluateWaStatusViewerSignals,
   extractFacebookAssetFingerprint,
   extractFacebookMediaRecordsFromPayload,
+  extractThreadsPostsFromPayload,
+  extractTwitterTweetsFromPayload,
   mimeTypeToExtension,
   parseContentRangeHeader,
   parseFacebookMediaUrl,
+  parseThreadsPostUrl,
+  parseTwitterStatusUrl,
   pickActiveFacebookStorySlide,
   pickActiveWaStatusMediaCandidate,
   pickBestFacebookMediaRecord,
+  pickBestTwitterVideoVariant,
   resolveFacebookProgressBarIndex,
   sanitizePlatformContactName,
   shouldPreferMainWorldFetchForWaUrl,
+  upgradeTwitterImageUrlToOrig,
 } from './platformStash';
 
 test('mimeTypeToExtension maps photo/video MIME types cleanly with safe fallbacks', () => {
@@ -349,7 +357,12 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   const manifest = JSON.parse(files.find((f) => f.path === 'manifest.json')!.content);
 
   assert.ok(manifest.permissions.includes('scripting'));
-  assert.deepEqual(manifest.optional_host_permissions, [...WA_HOST_ORIGINS, ...FB_HOST_ORIGINS]);
+  assert.deepEqual(manifest.optional_host_permissions, [
+    ...WA_HOST_ORIGINS,
+    ...FB_HOST_ORIGINS,
+    ...THREADS_HOST_ORIGINS,
+    ...X_HOST_ORIGINS,
+  ]);
   assert.ok(manifest.optional_host_permissions.includes('https://*.facebook.com/*'));
   assert.ok(
     !manifest.host_permissions.includes('https://web.whatsapp.com/*'),
@@ -358,6 +371,14 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(
     !manifest.host_permissions.includes('https://*.facebook.com/*'),
     'Facebook must stay opt-in via optional_host_permissions'
+  );
+  assert.ok(
+    !manifest.host_permissions.includes('https://*.threads.com/*'),
+    'Threads must stay opt-in via optional_host_permissions'
+  );
+  assert.ok(
+    !manifest.host_permissions.includes('https://*.x.com/*'),
+    'Twitter/X must stay opt-in via optional_host_permissions'
   );
 
   for (const scriptName of [
@@ -1210,6 +1231,241 @@ test('WA Profile Photo uses distinct ProfilePhotos folder, wa_profile_ filename,
   assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
   assert.doesNotThrow(() => new vm.Script(bgJs, { filename: 'background.js' }));
 });
+
+test('Threads URL parser, GraphQL/NDJSON carousel extractor, and save path builder work accurately', () => {
+  assert.deepEqual(parseThreadsPostUrl('https://www.threads.com/@rusty.squirrel/post/DH3kLm9pQ2x'), {
+    username: 'rusty.squirrel',
+    code: 'DH3kLm9pQ2x',
+  });
+  assert.deepEqual(parseThreadsPostUrl('https://threads.net/@alice/post/AbC_12345-x/media'), {
+    username: 'alice',
+    code: 'AbC_12345-x',
+  });
+  assert.deepEqual(parseThreadsPostUrl('https://www.threads.net/t/ShortCode99'), {
+    username: '',
+    code: 'ShortCode99',
+  });
+  assert.equal(parseThreadsPostUrl('https://www.instagram.com/p/DH3kLm9pQ2x/'), null);
+
+  const ndjsonPayload =
+    'for (;;);{"data":{"media":{"code":"Car0usel1","pk":"9911","taken_at":1766188800,"user":{"username":"acorn_creator"},"carousel_media":[{"pk":"9911_1","image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/small.jpg","width":320,"height":320},{"url":"https://scontent.cdninstagram.com/full.jpg","width":1440,"height":1800}]}},{"pk":"9911_2","video_versions":[{"url":"https://scontent.cdninstagram.com/low.mp4","width":480,"height":640},{"url":"https://scontent.cdninstagram.com/hd.mp4","width":1080,"height":1440}]}]}}}\n' +
+    '{"data":{"post":{"code":"SoloVid99","pk":"8822","taken_at":1766188800,"user":{"username":"forest_cam"},"video_versions":[{"url":"https://scontent.cdninstagram.com/solo_hd.mp4","width":1080,"height":1920}]}}}';
+
+  const posts = extractThreadsPostsFromPayload(ndjsonPayload);
+  assert.equal(posts.length, 2);
+
+  const carousel = posts.find((p) => p.code === 'Car0usel1')!;
+  assert.equal(carousel.username, 'acorn_creator');
+  assert.equal(carousel.media.length, 2);
+  assert.equal(carousel.media[0].format, 'photo');
+  assert.equal(carousel.media[0].url, 'https://scontent.cdninstagram.com/full.jpg');
+  assert.equal(carousel.media[1].format, 'video');
+  assert.equal(carousel.media[1].url, 'https://scontent.cdninstagram.com/hd.mp4');
+
+  const solo = posts.find((p) => p.code === 'SoloVid99')!;
+  assert.equal(solo.username, 'forest_cam');
+  assert.equal(solo.media[0].url, 'https://scontent.cdninstagram.com/solo_hd.mp4');
+
+  const path = buildMultiPlatformSavePath(
+    {
+      platform: 'threads',
+      username: 'acorn_creator',
+      category: 'post',
+      format: 'photo',
+      shortcode: 'Car0usel1',
+      takenAt: '2026-12-20',
+      slideIndex: 1,
+      ext: 'jpg',
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(path, 'RustySquirrel/Threads/acorn_creator/Posts/acorn_creator_2026-12-20_Car0usel1_01.jpg');
+});
+
+test('Twitter/X URL parser, orig image upgrader, MP4 bitrate selector, and quote-tweet isolation work accurately', () => {
+  assert.deepEqual(parseTwitterStatusUrl('https://x.com/rusty_dev/status/1889123456789012345/photo/1'), {
+    username: 'rusty_dev',
+    tweetId: '1889123456789012345',
+  });
+  assert.deepEqual(parseTwitterStatusUrl('https://mobile.twitter.com/i/web/status/1889123456789012345'), {
+    username: '',
+    tweetId: '1889123456789012345',
+  });
+  assert.equal(parseTwitterStatusUrl('https://x.com/home'), null);
+
+  assert.equal(
+    upgradeTwitterImageUrlToOrig('https://pbs.twimg.com/media/GhTestImg?format=jpg&name=small'),
+    'https://pbs.twimg.com/media/GhTestImg?format=jpg&name=orig'
+  );
+  assert.equal(
+    upgradeTwitterImageUrlToOrig('https://pbs.twimg.com/media/GhTestPng.png:large'),
+    'https://pbs.twimg.com/media/GhTestPng?format=png&name=orig'
+  );
+  assert.equal(
+    upgradeTwitterImageUrlToOrig('https://pbs.twimg.com/profile_images/123/avatar.jpg'),
+    'https://pbs.twimg.com/profile_images/123/avatar.jpg'
+  );
+
+  const bestVar = pickBestTwitterVideoVariant([
+    { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/1/pl.m3u8' },
+    { content_type: 'video/mp4', bitrate: 632000, url: 'https://video.twimg.com/ext_tw_video/1/480.mp4' },
+    { content_type: 'video/mp4', bitrate: 2176000, url: 'https://video.twimg.com/ext_tw_video/1/1080.mp4' },
+  ]);
+  assert.deepEqual(bestVar, {
+    url: 'https://video.twimg.com/ext_tw_video/1/1080.mp4',
+    bitrate: 2176000,
+  });
+
+  // Outer tweet has 1 video (with new core.screen_name location) AND quotes a different tweet with 1 photo.
+  // Extraction must keep them strictly isolated under their own tweetIds!
+  const graphqlPayload = {
+    data: {
+      tweetResult: {
+        result: {
+          rest_id: '2000000000000000001',
+          core: {
+            user_results: {
+              result: {
+                core: { screen_name: 'outer_author' },
+              },
+            },
+          },
+          legacy: {
+            id_str: '2000000000000000001',
+            created_at: 'Sat Dec 19 14:22:01 +0000 2026',
+            extended_entities: {
+              media: [
+                {
+                  id_str: 'm_outer_vid',
+                  type: 'video',
+                  original_info: { width: 1280, height: 720 },
+                  video_info: {
+                    variants: [
+                      { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/outer.m3u8' },
+                      { content_type: 'video/mp4', bitrate: 832000, url: 'https://video.twimg.com/outer_sd.mp4' },
+                      { content_type: 'video/mp4', bitrate: 2176000, url: 'https://video.twimg.com/outer_hd.mp4' },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          quoted_status_result: {
+            result: {
+              rest_id: '2000000000000000002',
+              core: {
+                user_results: {
+                  result: {
+                    legacy: { screen_name: 'quoted_author' },
+                  },
+                },
+              },
+              legacy: {
+                id_str: '2000000000000000002',
+                created_at: 'Fri Dec 18 10:00:00 +0000 2026',
+                extended_entities: {
+                  media: [
+                    {
+                      id_str: 'm_quoted_img',
+                      type: 'photo',
+                      media_url_https: 'https://pbs.twimg.com/media/QuotedPhoto.jpg',
+                      original_info: { width: 2048, height: 1536 },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const tweets = extractTwitterTweetsFromPayload(graphqlPayload);
+  assert.equal(tweets.length, 2);
+
+  const outer = tweets.find((tw) => tw.tweetId === '2000000000000000001')!;
+  assert.equal(outer.username, 'outer_author');
+  assert.equal(outer.media.length, 1);
+  assert.equal(outer.media[0].format, 'video');
+  assert.equal(outer.media[0].url, 'https://video.twimg.com/outer_hd.mp4');
+
+  const quoted = tweets.find((tw) => tw.tweetId === '2000000000000000002')!;
+  assert.equal(quoted.username, 'quoted_author');
+  assert.equal(quoted.media.length, 1);
+  assert.equal(quoted.media[0].format, 'photo');
+  assert.equal(quoted.media[0].url, 'https://pbs.twimg.com/media/QuotedPhoto?format=jpg&name=orig');
+
+  const xPath = buildMultiPlatformSavePath(
+    {
+      platform: 'x',
+      username: 'outer_author',
+      category: 'post',
+      format: 'video',
+      shortcode: '2000000000000000001',
+      takenAt: '2026-12-19',
+      ext: 'mp4',
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(xPath, 'RustySquirrel/X/outer_author/Posts/outer_author_2026-12-19_2000000000000000001.mp4');
+});
+
+test('generated Threads & Twitter/X scripts compile cleanly, default docks collapsed, and isolate X CDN from page injection', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const bgJs = files.find((f) => f.path === 'background.js')!.content;
+  const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
+  const optionsJs = files.find((f) => f.path === 'options.js')!.content;
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
+  const thHook = files.find((f) => f.path === 'th_hook.js')!.content;
+  const thContent = files.find((f) => f.path === 'th_content.js')!.content;
+  const xHook = files.find((f) => f.path === 'x_hook.js')!.content;
+  const xContent = files.find((f) => f.path === 'x_content.js')!.content;
+
+  // All new scripts must parse cleanly
+  for (const [name, code] of [
+    ['th_hook.js', thHook],
+    ['th_content.js', thContent],
+    ['x_hook.js', xHook],
+    ['x_content.js', xContent],
+    ['background.js', bgJs],
+    ['options.js', optionsJs],
+    ['popup.js', popupJs],
+  ] as const) {
+    assert.doesNotThrow(() => new vm.Script(code, { filename: name }), `Syntax error in ${name}`);
+  }
+
+  // background.js registers Threads & X scripts and restricts X script matches to X_PAGE_ORIGINS (not twimg.com)
+  assert.ok(bgJs.includes("id: 'rusty-th-hook'"));
+  assert.ok(bgJs.includes("id: 'rusty-th-content'"));
+  assert.ok(bgJs.includes("id: 'rusty-x-hook'"));
+  assert.ok(bgJs.includes("id: 'rusty-x-content'"));
+  assert.ok(bgJs.includes('matches: X_PAGE_ORIGINS'));
+  assert.ok(bgJs.includes("else if (platform === 'threads') folders.push('Threads');"));
+  assert.ok(bgJs.includes("else if (platform === 'x') folders.push('X');"));
+
+  // Options & Popup expose opt-in toggles & activation cards
+  assert.ok(optionsHtml.includes('id="toggleThreadsMedia"'));
+  assert.ok(optionsHtml.includes('id="toggleXMedia"'));
+  assert.ok(optionsJs.includes('toggleThreadsMediaInput'));
+  assert.ok(optionsJs.includes('toggleXMediaInput'));
+  assert.ok(popupJs.includes("return { platform: 'threads', onMediaRoute: false };"));
+  assert.ok(popupJs.includes("return { platform: 'x', onMediaRoute: false };"));
+
+  // Both Threads & X docks default collapsed with strict containment
+  assert.ok(thContent.includes("const DOCK_COLLAPSED_KEY = 'rusty_squirrel_th_dock_collapsed_v2'"));
+  assert.ok(thContent.includes("const isCollapsedInit = storedCollapsed === '0' ? false : true;"));
+  assert.ok(thContent.includes('ensureThDockResetStyle'));
+  assert.ok(thContent.includes('data-rs-slot'));
+
+  assert.ok(xContent.includes("const DOCK_COLLAPSED_KEY = 'rusty_squirrel_x_dock_collapsed_v2'"));
+  assert.ok(xContent.includes("const isCollapsedInit = storedCollapsed === '0' ? false : true;"));
+  assert.ok(xContent.includes('ensureXDockResetStyle'));
+  assert.ok(xContent.includes('findQuoteCardContainers'));
+  assert.ok(xContent.includes('upgradeImageToOrig'));
+  assert.ok(xContent.includes('data-rs-slot'));
+});
+
 
 
 

@@ -1,6 +1,7 @@
 import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
 import { getActiveExtensionVersion } from './extensionVersion';
 import { generateExtraPlatformScripts } from './extraPlatformsExtension';
+import { generateThreadsAndXScripts } from './threadsAndXExtension';
 import { generateDuplicateScannerPage } from './duplicateScannerPageGenerator';
 import type { FolderSettings } from './rustEngine';
 import type { ZipFileEntry } from './zipBuilder';
@@ -69,6 +70,11 @@ export function generateExtensionFiles(
       optional_host_permissions: [
         'https://web.whatsapp.com/*',
         'https://*.facebook.com/*',
+        'https://*.threads.com/*',
+        'https://*.threads.net/*',
+        'https://*.x.com/*',
+        'https://*.twitter.com/*',
+        'https://*.twimg.com/*',
       ],
       action: {
         default_popup: 'popup.html',
@@ -472,6 +478,9 @@ echo "Selesai! Artefak WASM siap di folder ../wasm/"
 const DEFAULT_CONFIG = ${defaultConfigJson};
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
+const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
+const X_PAGE_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*'];
+const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
 const BG_DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
 const MAX_BG_DIAG_LOGS = 1500;
 let extraPlatformSyncChain = Promise.resolve();
@@ -482,6 +491,22 @@ function isTabMatchingExtraPlatform(tabUrl, platform) {
     const host = parsed.hostname.toLowerCase();
     if (platform === 'whatsapp') return host === 'web.whatsapp.com';
     if (platform === 'facebook') return host === 'facebook.com' || host.endsWith('.facebook.com');
+    if (platform === 'threads') {
+      return (
+        host === 'threads.com' ||
+        host.endsWith('.threads.com') ||
+        host === 'threads.net' ||
+        host.endsWith('.threads.net')
+      );
+    }
+    if (platform === 'x') {
+      return (
+        host === 'x.com' ||
+        host.endsWith('.x.com') ||
+        host === 'twitter.com' ||
+        host.endsWith('.twitter.com')
+      );
+    }
     return false;
   } catch {
     return false;
@@ -538,6 +563,16 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
       // Ignore fallback scan errors
     }
 
+    const diagTag =
+      platform === 'whatsapp'
+        ? 'WA'
+        : platform === 'facebook'
+          ? 'FB'
+          : platform === 'threads'
+            ? 'TH'
+            : platform === 'x'
+              ? 'X'
+              : 'EXT';
     for (const tab of tabMap.values()) {
       try {
         await chrome.scripting.executeScript({
@@ -546,7 +581,7 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
           world: 'MAIN',
         });
       } catch (err) {
-        await appendExtraDiagLog(platform === 'whatsapp' ? 'WA' : 'FB', 'WARN', 'inject_hook_failed', err?.message || 'hook_failed');
+        await appendExtraDiagLog(diagTag, 'WARN', 'inject_hook_failed', err?.message || 'hook_failed');
       }
       try {
         await chrome.scripting.executeScript({
@@ -557,7 +592,7 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
         injected++;
         chrome.tabs.sendMessage(tab.id, { type: 'RUSTY_SQUIRREL_PING_DOCK' }).catch?.(() => {});
       } catch (err) {
-        await appendExtraDiagLog(platform === 'whatsapp' ? 'WA' : 'FB', 'WARN', 'inject_content_failed', err?.message || 'content_failed');
+        await appendExtraDiagLog(diagTag, 'WARN', 'inject_content_failed', err?.message || 'content_failed');
       }
     }
   } catch {
@@ -576,10 +611,12 @@ function sameMatchesList(scriptEntry, desiredMatches) {
 async function syncExtraPlatformScriptsInternal(options = {}) {
   const waGranted = await hasOriginsPermission(WA_HOST_ORIGINS);
   const fbGranted = await hasOriginsPermission(FB_HOST_ORIGINS);
+  const thGranted = await hasOriginsPermission(THREADS_HOST_ORIGINS);
+  const xGranted = await hasOriginsPermission(X_HOST_ORIGINS);
 
   if (!chrome.scripting?.registerContentScripts) {
     await appendExtraDiagLog('SYS', 'ERR', 'scripting_unavailable', 'chrome.scripting API unavailable');
-    return { ok: false, waGranted, fbGranted, error: 'scripting_unavailable' };
+    return { ok: false, waGranted, fbGranted, thGranted, xGranted, error: 'scripting_unavailable' };
   }
 
   const managedIds = [
@@ -587,6 +624,10 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
     'rusty-wa-content',
     'rusty-fb-hook',
     'rusty-fb-content',
+    'rusty-th-hook',
+    'rusty-th-content',
+    'rusty-x-hook',
+    'rusty-x-content',
   ];
 
   try {
@@ -641,6 +682,38 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
       world: 'ISOLATED',
       persistAcrossSessions: true,
     });
+    ensureScript(thGranted, {
+      id: 'rusty-th-hook',
+      matches: THREADS_HOST_ORIGINS,
+      js: ['th_hook.js'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      persistAcrossSessions: true,
+    });
+    ensureScript(thGranted, {
+      id: 'rusty-th-content',
+      matches: THREADS_HOST_ORIGINS,
+      js: ['th_content.js'],
+      runAt: 'document_idle',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    });
+    ensureScript(xGranted, {
+      id: 'rusty-x-hook',
+      matches: X_PAGE_ORIGINS,
+      js: ['x_hook.js'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      persistAcrossSessions: true,
+    });
+    ensureScript(xGranted, {
+      id: 'rusty-x-content',
+      matches: X_PAGE_ORIGINS,
+      js: ['x_content.js'],
+      runAt: 'document_idle',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    });
 
     if (toUnregister.length > 0) {
       await chrome.scripting.unregisterContentScripts({ ids: toUnregister });
@@ -667,13 +740,29 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
           'facebook'
         );
       }
+      if (thGranted && (!options.platform || options.platform === 'threads')) {
+        injectedTabs += await injectScriptsIntoMatchingTabs(
+          THREADS_HOST_ORIGINS,
+          'th_hook.js',
+          'th_content.js',
+          'threads'
+        );
+      }
+      if (xGranted && (!options.platform || options.platform === 'x')) {
+        injectedTabs += await injectScriptsIntoMatchingTabs(
+          X_PAGE_ORIGINS,
+          'x_hook.js',
+          'x_content.js',
+          'x'
+        );
+      }
     }
 
-    return { ok: true, waGranted, fbGranted, injectedTabs };
+    return { ok: true, waGranted, fbGranted, thGranted, xGranted, injectedTabs };
   } catch (err) {
     const errMsg = err?.message || 'sync_failed';
     await appendExtraDiagLog('SYS', 'ERR', 'script_sync', errMsg);
-    return { ok: false, waGranted, fbGranted, error: errMsg };
+    return { ok: false, waGranted, fbGranted, thGranted, xGranted, error: errMsg };
   }
 }
 
@@ -752,13 +841,19 @@ function buildPath(item, config) {
   const platform = String(item.platform || '').toLowerCase();
   if (platform === 'whatsapp') folders.push('WhatsApp');
   else if (platform === 'facebook') folders.push('Facebook');
+  else if (platform === 'threads') folders.push('Threads');
+  else if (platform === 'x') folders.push('X');
 
   const fallbackUser =
     platform === 'whatsapp'
       ? 'whatsapp_contact'
       : platform === 'facebook'
         ? 'facebook_user'
-        : 'instagram_user';
+        : platform === 'threads'
+          ? 'threads_user'
+          : platform === 'x'
+            ? 'x_user'
+            : 'instagram_user';
 
   if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || fallbackUser);
   if (config.groupByCategory) folders.push(resolveCategoryFolder(item.category, item.format));
@@ -772,7 +867,17 @@ function buildPath(item, config) {
   const date = sanitizeSegment(item.takenAt || new Date().toISOString().slice(0, 10));
   const code = sanitizeSegment(item.shortcode || item.id || 'media');
   const slideSuffix = item.slideIndex ? \`_\${String(item.slideIndex).padStart(2, '0')}\` : '';
-  const user = sanitizeSegment(item.username || (platform === 'whatsapp' ? 'wa' : platform === 'facebook' ? 'fb' : 'ig'));
+  const userPrefixFallback =
+    platform === 'whatsapp'
+      ? 'wa'
+      : platform === 'facebook'
+        ? 'fb'
+        : platform === 'threads'
+          ? 'th'
+          : platform === 'x'
+            ? 'x'
+            : 'ig';
+  const user = sanitizeSegment(item.username || userPrefixFallback);
   const res = item.width && item.height ? \`\${item.width}x\${item.height}\` : 'HD';
 
   let filename = \`\${user}_\${date}_\${code}\${slideSuffix}.\${ext}\`;
@@ -11141,7 +11246,9 @@ const extraPlatformActionBtn = document.getElementById('extraPlatformActionBtn')
 
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
-let activeExtraPlatform = null; // 'facebook' | 'whatsapp' | null
+const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
+const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
+let activeExtraPlatform = null; // 'facebook' | 'whatsapp' | 'threads' | 'x' | null
 
 const POPUP_I18N = {
   id: {
@@ -11203,6 +11310,16 @@ const POPUP_I18N = {
     waShowDockBtn: 'Tampilkan / Segarkan Dock',
     waDockShown: '✓ Dock Rusty · WA Status aktif di tab ini.',
     waDockNeedReload: 'Izin aktif, tetapi tab WhatsApp belum terhubung — muat ulang tab web.whatsapp.com (F5) lalu coba lagi.',
+    thTitle: 'Threads Stash (threads.com / threads.net)',
+    thNeedEnable: 'Izin Threads bersifat opsional dan belum aktif. Klik tombol di bawah untuk mengaktifkan tombol Stash pada postingan foto/video Threads.',
+    thEnableBtn: 'Aktifkan di Threads',
+    thActive: '✓ Rusty aktif di Threads. Klik tombol Stash di bawah postingan foto/video atau buka dock Rusty · Threads.',
+    thRefreshBtn: 'Segarkan Tombol & Dock',
+    xTitle: 'Twitter / X Stash (x.com / twitter.com)',
+    xNeedEnable: 'Izin Twitter/X bersifat opsional dan belum aktif. Klik tombol di bawah untuk mengaktifkan tombol Stash foto asli, video & GIF di X.',
+    xEnableBtn: 'Aktifkan di Twitter / X',
+    xActive: '✓ Rusty aktif di Twitter/X. Klik tombol Stash di bilah bawah tweet media atau buka dock Rusty · X. (Muat ulang tab bila video belum terindeks).',
+    xRefreshBtn: 'Segarkan Tombol & Dock',
     extraEnabling: 'Mengaktifkan izin...',
     extraDenied: 'Izin ditolak browser — fitur tetap nonaktif.',
     extraRefreshed: '✓ Dock disegarkan pada tab aktif.',
@@ -11266,6 +11383,16 @@ const POPUP_I18N = {
     waShowDockBtn: 'Show / Refresh Dock',
     waDockShown: '✓ Rusty · WA Status dock is now visible on this tab.',
     waDockNeedReload: 'Permission is active, but the WhatsApp tab is not connected yet — reload web.whatsapp.com (F5) and try again.',
+    thTitle: 'Threads Stash (threads.com / threads.net)',
+    thNeedEnable: 'Threads support is opt-in and not enabled yet. Click below to enable inline Stash buttons on Threads photo/video posts.',
+    thEnableBtn: 'Enable on Threads',
+    thActive: '✓ Rusty is active on Threads. Click the Stash button under any photo/video post or expand the Rusty · Threads dock.',
+    thRefreshBtn: 'Refresh Buttons & Dock',
+    xTitle: 'Twitter / X Stash (x.com / twitter.com)',
+    xNeedEnable: 'Twitter/X support is opt-in and not enabled yet. Click below to enable inline Stash buttons for orig photos, videos & GIFs on X.',
+    xEnableBtn: 'Enable on Twitter / X',
+    xActive: '✓ Rusty is active on Twitter/X. Click the Stash button on any media tweet or expand the Rusty · X dock. (Reload tab once if a video was loaded earlier).',
+    xRefreshBtn: 'Refresh Buttons & Dock',
     extraEnabling: 'Requesting permission...',
     extraDenied: 'Permission declined — feature remains off.',
     extraRefreshed: '✓ Dock refreshed on this tab.',
@@ -11298,10 +11425,33 @@ function detectExtraPlatformTab(rawUrl) {
       const onMediaRoute = /^\\/(?:stories(?:\\.php)?\\b|reel\\/|reels(?:\\/|$)|share\\/r\\/|watch\\/reels)/.test(p);
       return { platform: 'facebook', onMediaRoute };
     }
+    if (
+      host === 'threads.com' ||
+      host.endsWith('.threads.com') ||
+      host === 'threads.net' ||
+      host.endsWith('.threads.net')
+    ) {
+      return { platform: 'threads', onMediaRoute: false };
+    }
+    if (
+      host === 'x.com' ||
+      host.endsWith('.x.com') ||
+      host === 'twitter.com' ||
+      host.endsWith('.twitter.com')
+    ) {
+      return { platform: 'x', onMediaRoute: false };
+    }
   } catch {
     // Ignore non-URL tabs
   }
   return null;
+}
+
+function getExtraPlatformOrigins(platform) {
+  if (platform === 'facebook') return FB_HOST_ORIGINS;
+  if (platform === 'threads') return THREADS_HOST_ORIGINS;
+  if (platform === 'x') return X_HOST_ORIGINS;
+  return WA_HOST_ORIGINS;
 }
 
 async function syncPopupPageContext() {
@@ -11327,7 +11477,7 @@ async function syncPopupPageContext() {
     return;
   }
 
-  const origins = extra.platform === 'facebook' ? FB_HOST_ORIGINS : WA_HOST_ORIGINS;
+  const origins = getExtraPlatformOrigins(extra.platform);
   let granted = false;
   try {
     granted = Boolean(await chrome.permissions?.contains?.({ origins }));
@@ -11338,7 +11488,14 @@ async function syncPopupPageContext() {
   extraPlatformCard.classList.remove('hidden');
   extraPlatformCard.classList.toggle('active', granted);
   if (extraPlatformTitle) {
-    extraPlatformTitle.textContent = extra.platform === 'facebook' ? t('fbTitle') : t('waTitle');
+    extraPlatformTitle.textContent =
+      extra.platform === 'facebook'
+        ? t('fbTitle')
+        : extra.platform === 'threads'
+          ? t('thTitle')
+          : extra.platform === 'x'
+            ? t('xTitle')
+            : t('waTitle');
   }
   if (extraPlatformBadge) {
     extraPlatformBadge.textContent = granted ? t('extraOnBadge') : t('extraOffBadge');
@@ -11350,6 +11507,10 @@ async function syncPopupPageContext() {
         : extra.onMediaRoute
           ? t('fbActiveMedia')
           : t('fbActiveBrowse');
+    } else if (extra.platform === 'threads') {
+      extraPlatformDesc.textContent = !granted ? t('thNeedEnable') : t('thActive');
+    } else if (extra.platform === 'x') {
+      extraPlatformDesc.textContent = !granted ? t('xNeedEnable') : t('xActive');
     } else {
       extraPlatformDesc.textContent = !granted ? t('waNeedEnable') : t('waActive');
     }
@@ -11360,17 +11521,25 @@ async function syncPopupPageContext() {
     extraPlatformActionBtn.textContent = granted
       ? extra.platform === 'whatsapp'
         ? t('waShowDockBtn')
-        : t('fbRefreshBtn')
+        : extra.platform === 'threads'
+          ? t('thRefreshBtn')
+          : extra.platform === 'x'
+            ? t('xRefreshBtn')
+            : t('fbRefreshBtn')
       : extra.platform === 'facebook'
         ? t('fbEnableBtn')
-        : t('waEnableBtn');
+        : extra.platform === 'threads'
+          ? t('thEnableBtn')
+          : extra.platform === 'x'
+            ? t('xEnableBtn')
+            : t('waEnableBtn');
   }
 }
 
 extraPlatformActionBtn?.addEventListener('click', async () => {
   if (!activeExtraPlatform || extraPlatformActionBtn.disabled) return;
   const platform = activeExtraPlatform;
-  const origins = platform === 'facebook' ? FB_HOST_ORIGINS : WA_HOST_ORIGINS;
+  const origins = getExtraPlatformOrigins(platform);
   const mode = extraPlatformActionBtn.dataset.mode || 'enable';
   extraPlatformActionBtn.disabled = true;
   try {
@@ -12180,6 +12349,20 @@ themeToggle.addEventListener('click', async () => {
               </span>
               <input id="toggleFbMedia" type="checkbox" />
             </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="threadsMediaTitle">Threads Posts &amp; Videos (threads.com / threads.net)</strong>
+                <small data-i18n="threadsMediaDesc">Tambahkan tombol Stash di setiap postingan foto, video &amp; carousel Threads — tersimpan ke Downloads/RustySquirrel/Threads/&lt;Akun&gt;/Posts/</small>
+              </span>
+              <input id="toggleThreadsMedia" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="xMediaTitle">Twitter / X Media (x.com / twitter.com)</strong>
+                <small data-i18n="xMediaDesc">Tambahkan tombol Stash di setiap tweet foto asli (orig), video MP4 HD &amp; GIF — tersimpan ke Downloads/RustySquirrel/X/&lt;Akun&gt;/Posts/</small>
+              </span>
+              <input id="toggleXMedia" type="checkbox" />
+            </label>
           </div>
           <p id="extraPlatformsStatus" class="hint-text" role="status" aria-live="polite" style="margin-top: 10px;"></p>
         </section>
@@ -12957,6 +13140,14 @@ const OPTIONS_I18N = {
     extraWaDisabled: 'Izin WhatsApp Web dicabut. Rusty tidak lagi berjalan di web.whatsapp.com.',
     extraFbEnabled: '✓ Facebook Stories & Reels aktif. Buka Story atau Reel di facebook.com untuk memunculkan dock Rusty · FB Story / FB Reels.',
     extraFbDisabled: 'Izin Facebook dicabut. Rusty tidak lagi berjalan di facebook.com.',
+    threadsMediaTitle: 'Threads Posts & Videos (threads.com / threads.net)',
+    threadsMediaDesc: 'Tambahkan tombol Stash di setiap postingan foto, video & carousel Threads — tersimpan ke Downloads/RustySquirrel/Threads/<Akun>/Posts/',
+    xMediaTitle: 'Twitter / X Media (x.com / twitter.com)',
+    xMediaDesc: 'Tambahkan tombol Stash di setiap tweet foto asli (orig), video MP4 HD & GIF — tersimpan ke Downloads/RustySquirrel/X/<Akun>/Posts/',
+    extraThreadsEnabled: '✓ Threads Stash aktif. Buka atau muat ulang threads.com / threads.net untuk melihat tombol Stash di postingan media.',
+    extraThreadsDisabled: 'Izin Threads dicabut. Rusty tidak lagi berjalan di threads.com / threads.net.',
+    extraXEnabled: '✓ Twitter / X Stash aktif. Buka atau muat ulang x.com / twitter.com (agar indeks video siap) untuk melihat tombol Stash di tweet media.',
+    extraXDisabled: 'Izin Twitter / X dicabut. Rusty tidak lagi berjalan di x.com / twitter.com.',
     extraDenied: 'Izin situs ditolak oleh browser — fitur tetap nonaktif.',
     extraUnsupported: 'API izin opsional tidak tersedia pada browser ini.',
     extraSyncFailed: 'Izin diberikan, tetapi gagal mendaftarkan skrip ({error}). Coba muat ulang ekstensi.',
@@ -13067,6 +13258,14 @@ const OPTIONS_I18N = {
     extraWaDisabled: 'WhatsApp Web permission removed. Rusty no longer runs on web.whatsapp.com.',
     extraFbEnabled: '✓ Facebook Stories & Reels enabled. Open any Story or Reel on facebook.com to see the Rusty · FB Story / FB Reels dock.',
     extraFbDisabled: 'Facebook permission removed. Rusty no longer runs on facebook.com.',
+    threadsMediaTitle: 'Threads Posts & Videos (threads.com / threads.net)',
+    threadsMediaDesc: 'Add inline Stash buttons to Threads photo, video & carousel posts — saves to Downloads/RustySquirrel/Threads/<Author>/Posts/',
+    xMediaTitle: 'Twitter / X Media (x.com / twitter.com)',
+    xMediaDesc: 'Add inline Stash buttons to tweets for orig photos, HD MP4 videos & GIFs — saves to Downloads/RustySquirrel/X/<Author>/Posts/',
+    extraThreadsEnabled: '✓ Threads Stash enabled. Open or reload threads.com / threads.net to see inline Stash buttons on media posts.',
+    extraThreadsDisabled: 'Threads permission removed. Rusty no longer runs on threads.com / threads.net.',
+    extraXEnabled: '✓ Twitter / X Stash enabled. Open or reload x.com / twitter.com (so video streams index cleanly) to see inline Stash buttons on media tweets.',
+    extraXDisabled: 'Twitter / X permission removed. Rusty no longer runs on x.com / twitter.com.',
     extraDenied: 'Browser permission prompt was declined — feature remains off.',
     extraUnsupported: 'Optional permissions API is unavailable in this browser.',
     extraSyncFailed: 'Permission updated, but script registration failed ({error}). Try reloading the extension.',
@@ -13934,19 +14133,27 @@ resetDirectFolderBtn?.addEventListener('click', async () => {
 
 const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
+const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
+const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
 const toggleWaStatusInput = document.getElementById('toggleWaStatus');
 const toggleFbMediaInput = document.getElementById('toggleFbMedia');
+const toggleThreadsMediaInput = document.getElementById('toggleThreadsMedia');
+const toggleXMediaInput = document.getElementById('toggleXMedia');
 const extraPlatformsStatus = document.getElementById('extraPlatformsStatus');
 
 async function refreshExtraPlatformToggles() {
   if (!chrome.permissions?.contains) return;
   try {
-    const [waGranted, fbGranted] = await Promise.all([
+    const [waGranted, fbGranted, thGranted, xGranted] = await Promise.all([
       chrome.permissions.contains({ origins: WA_HOST_ORIGINS }),
       chrome.permissions.contains({ origins: FB_HOST_ORIGINS }),
+      chrome.permissions.contains({ origins: THREADS_HOST_ORIGINS }),
+      chrome.permissions.contains({ origins: X_HOST_ORIGINS }),
     ]);
     if (toggleWaStatusInput) toggleWaStatusInput.checked = Boolean(waGranted);
     if (toggleFbMediaInput) toggleFbMediaInput.checked = Boolean(fbGranted);
+    if (toggleThreadsMediaInput) toggleThreadsMediaInput.checked = Boolean(thGranted);
+    if (toggleXMediaInput) toggleXMediaInput.checked = Boolean(xGranted);
   } catch {
     // Ignore permissions read errors
   }
@@ -13993,10 +14200,15 @@ async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
         );
         return;
       }
-      setExtraPlatformsMessage(
-        platformKey === 'whatsapp' ? t('extraWaEnabled') : t('extraFbEnabled'),
-        'success'
-      );
+      const enabledMsg =
+        platformKey === 'whatsapp'
+          ? t('extraWaEnabled')
+          : platformKey === 'facebook'
+            ? t('extraFbEnabled')
+            : platformKey === 'threads'
+              ? t('extraThreadsEnabled')
+              : t('extraXEnabled');
+      setExtraPlatformsMessage(enabledMsg, 'success');
     } else {
       await chrome.permissions.remove({ origins });
       const syncRes = await chrome.runtime.sendMessage({
@@ -14011,10 +14223,15 @@ async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
         );
         return;
       }
-      setExtraPlatformsMessage(
-        platformKey === 'whatsapp' ? t('extraWaDisabled') : t('extraFbDisabled'),
-        'info'
-      );
+      const disabledMsg =
+        platformKey === 'whatsapp'
+          ? t('extraWaDisabled')
+          : platformKey === 'facebook'
+            ? t('extraFbDisabled')
+            : platformKey === 'threads'
+              ? t('extraThreadsDisabled')
+              : t('extraXDisabled');
+      setExtraPlatformsMessage(disabledMsg, 'info');
     }
   } catch (err) {
     await refreshExtraPlatformToggles();
@@ -14030,6 +14247,14 @@ toggleWaStatusInput?.addEventListener('change', () => {
 
 toggleFbMediaInput?.addEventListener('change', () => {
   handleExtraPlatformToggle(toggleFbMediaInput, FB_HOST_ORIGINS, 'facebook');
+});
+
+toggleThreadsMediaInput?.addEventListener('change', () => {
+  handleExtraPlatformToggle(toggleThreadsMediaInput, THREADS_HOST_ORIGINS, 'threads');
+});
+
+toggleXMediaInput?.addEventListener('change', () => {
+  handleExtraPlatformToggle(toggleXMediaInput, X_HOST_ORIGINS, 'x');
 });
 
 function focusDirectFolderFromHash() {
@@ -14529,6 +14754,12 @@ init().then(() => loadLocalRecords());
     defaultConfigJson,
   });
 
+  const threadsAndXScripts = generateThreadsAndXScripts({
+    extensionVersion,
+    embeddedRustyIconDataUrl,
+    defaultConfigJson,
+  });
+
   const readmeMd = isEn
     ? `# Rusty Squirrel v${extensionVersion} — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
@@ -14539,9 +14770,11 @@ init().then(() => loadLocalRecords());
 - **Clean Folders**: Files always land neatly in \`Downloads/RustySquirrel/<username>/Posts|Reels|Stories|Highlights/\`. Items hoarded from Saved automatically route into their true Instagram category (\`Posts\` or \`Reels\`) — no redundant \`saved\` folder.
 
 ## Optional Extra Platforms (Stash Only)
-Enable either site opt-in anytime in extension **Settings -> Optional Extra Platforms** (uses MV3 \`optional_host_permissions\`, so Instagram-only users are never prompted at install):
+Enable any site opt-in anytime in extension **Settings -> Optional Extra Platforms** (uses MV3 \`optional_host_permissions\`, so Instagram-only users are never prompted at install):
 - **WhatsApp Web Status** (\`web.whatsapp.com\`): Opens a draggable \`Rusty · WA Status\` dock when viewing photo or video Statuses and saves to \`Downloads/RustySquirrel/WhatsApp/<Contact>/Status/\`.
 - **Facebook Stories & Reels** (\`facebook.com\`): Opens a draggable \`Rusty · FB Story\` or \`Rusty · FB Reels\` dock to Stash original photos and progressive MP4 videos to \`Downloads/RustySquirrel/Facebook/<Author>/Stories|Reels/\`.
+- **Threads** (\`threads.com\` / \`threads.net\`): Adds inline **Stash** buttons on photo, video & carousel posts and saves to \`Downloads/RustySquirrel/Threads/<Author>/Posts/\`.
+- **Twitter / X** (\`x.com\` / \`twitter.com\`): Adds inline **Stash** buttons on media tweets (orig photos, highest-bitrate MP4 videos & GIFs with quote-tweet isolation) and saves to \`Downloads/RustySquirrel/X/<Author>/Posts/\`.
 
 ## Verified Features
 - **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Keep collections, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
@@ -14585,6 +14818,8 @@ chmod +x build-wasm.sh
 Aktifkan kapan saja di halaman **Pengaturan ekstensi -> Platform Tambahan Opsional** (menggunakan \`optional_host_permissions\` MV3, jadi pengguna khusus Instagram tidak diminta izin tambahan saat memasang):
 - **WhatsApp Web Status** (\`web.whatsapp.com\`): Memunculkan dock \`Rusty · WA Status\` saat membuka Status foto/video lalu menyimpannya ke \`Downloads/RustySquirrel/WhatsApp/<Kontak>/Status/\`.
 - **Facebook Stories & Reels** (\`facebook.com\`): Memunculkan dock \`Rusty · FB Story\` atau \`Rusty · FB Reels\` untuk Stash foto asli & video MP4 ke \`Downloads/RustySquirrel/Facebook/<Akun>/Stories|Reels/\`.
+- **Threads** (\`threads.com\` / \`threads.net\`): Menambahkan tombol **Stash** pada postingan foto, video & carousel lalu menyimpannya ke \`Downloads/RustySquirrel/Threads/<Akun>/Posts/\`.
+- **Twitter / X** (\`x.com\` / \`twitter.com\`): Menambahkan tombol **Stash** pada tweet foto asli (orig), video MP4 & GIF (terpisah dari quote tweet) ke \`Downloads/RustySquirrel/X/<Akun>/Posts/\`.
 
 ## Fitur Terverifikasi
 - **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Pertahankan koleksi, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
@@ -14743,6 +14978,42 @@ chmod +x build-wasm.sh
         ? 'Optional bilingual Rusty · FB Story & FB Reels floating Stash dock for facebook.com (opt-in)'
         : 'Dock Stash mengambang dwibahasa Rusty · FB Story & FB Reels opsional untuk facebook.com (opt-in)',
       content: extraScripts.fbContentJs,
+    },
+    {
+      path: 'th_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional MAIN-world GraphQL/SSR media sniffer for Threads posts & carousels (opt-in)'
+        : 'Sniffer media GraphQL/SSR MAIN-world opsional untuk postingan & carousel Threads (opt-in)',
+      content: threadsAndXScripts.thHookJs,
+    },
+    {
+      path: 'th_content.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional bilingual inline Stash buttons & Rusty · Threads utility dock for threads.com/threads.net (opt-in)'
+        : 'Tombol Stash inline & dock Rusty · Threads dwibahasa opsional untuk threads.com/threads.net (opt-in)',
+      content: threadsAndXScripts.thContentJs,
+    },
+    {
+      path: 'x_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional MAIN-world GraphQL media sniffer for Twitter/X orig photos, MP4 videos & GIFs (opt-in)'
+        : 'Sniffer media GraphQL MAIN-world opsional untuk foto asli, video MP4 & GIF Twitter/X (opt-in)',
+      content: threadsAndXScripts.xHookJs,
+    },
+    {
+      path: 'x_content.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional bilingual inline Stash buttons & Rusty · X utility dock for x.com/twitter.com (opt-in)'
+        : 'Tombol Stash inline & dock Rusty · X dwibahasa opsional untuk x.com/twitter.com (opt-in)',
+      content: threadsAndXScripts.xContentJs,
     },
     {
       path: 'popup.html',

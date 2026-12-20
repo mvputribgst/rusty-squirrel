@@ -1,9 +1,16 @@
 import { sanitizeFolderSegment, sanitizePathSegment, type FolderSettings } from './rustEngine';
 
-export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook';
+export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook' | 'threads' | 'x';
 
 export const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'] as const;
 export const FB_HOST_ORIGINS = ['https://*.facebook.com/*'] as const;
+export const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'] as const;
+export const X_PAGE_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*'] as const;
+export const X_HOST_ORIGINS = [
+  'https://*.x.com/*',
+  'https://*.twitter.com/*',
+  'https://*.twimg.com/*',
+] as const;
 
 export interface PlatformMediaPathInput {
   platform?: SupportedPlatform;
@@ -143,6 +150,10 @@ export function buildMultiPlatformSavePath(
     folders.push('WhatsApp');
   } else if (platform === 'facebook') {
     folders.push('Facebook');
+  } else if (platform === 'threads') {
+    folders.push('Threads');
+  } else if (platform === 'x') {
+    folders.push('X');
   }
 
   const defaultUser =
@@ -150,7 +161,11 @@ export function buildMultiPlatformSavePath(
       ? 'whatsapp_contact'
       : platform === 'facebook'
         ? 'facebook_user'
-        : 'instagram_user';
+        : platform === 'threads'
+          ? 'threads_user'
+          : platform === 'x'
+            ? 'x_user'
+            : 'instagram_user';
   const cleanUser = sanitizePathSegment(item.username) || defaultUser;
 
   if (config.groupByUsername) {
@@ -1331,4 +1346,506 @@ export function classifyPlatformStashError(
       : `Gagal melakukan Stash${snippet ? ` (${snippet})` : ''}. Coba lagi atau cek Log Diagnostik di Pengaturan.`,
   };
 }
+
+// ============================================================================
+// Threads (`threads.com` / `threads.net`) Pure Parsers & Extractors
+// ============================================================================
+
+export interface ThreadsPostTarget {
+  username: string;
+  code: string;
+}
+
+export interface ThreadsMediaItem {
+  id: string;
+  format: 'photo' | 'video';
+  url: string;
+  width: number;
+  height: number;
+  ext: string;
+}
+
+export interface ThreadsExtractedPost {
+  code: string;
+  pk: string;
+  username: string;
+  takenAt: string;
+  media: ThreadsMediaItem[];
+}
+
+/**
+ * Parses a Threads post URL across both threads.com and threads.net:
+ * - https://www.threads.com/@alice/post/DH3kLm9pQ2x
+ * - https://www.threads.net/@alice/post/DH3kLm9pQ2x/media
+ * - https://www.threads.net/t/DH3kLm9pQ2x
+ */
+export function parseThreadsPostUrl(rawUrl: string | null | undefined): ThreadsPostTarget | null {
+  try {
+    const parsed = new URL(String(rawUrl || ''), 'https://www.threads.com');
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host !== 'threads.com' &&
+      !host.endsWith('.threads.com') &&
+      host !== 'threads.net' &&
+      !host.endsWith('.threads.net')
+    ) {
+      return null;
+    }
+    const path = parsed.pathname;
+    const userPostMatch = path.match(/^\/@([^/?#]+)\/post\/([A-Za-z0-9_-]{4,64})(?:\/|$)/);
+    if (userPostMatch) {
+      return {
+        username: sanitizePathSegment(userPostMatch[1]) || 'threads_user',
+        code: userPostMatch[2],
+      };
+    }
+    const shortMatch = path.match(/^\/t\/([A-Za-z0-9_-]{4,64})(?:\/|$)/);
+    if (shortMatch) {
+      return {
+        username: '',
+        code: shortMatch[1],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeHttpMediaUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().replace(/\\u0026/gi, '&').replace(/\\\//g, '/');
+  if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) return '';
+  return trimmed;
+}
+
+function pickBestMetaVideo(versions: unknown): { url: string; width: number; height: number } | null {
+  if (!Array.isArray(versions) || versions.length === 0) return null;
+  let best: { url: string; width: number; height: number; score: number } | null = null;
+  for (const v of versions) {
+    if (!v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const url = normalizeHttpMediaUrl(rec.url);
+    if (!url || url.startsWith('blob:')) continue;
+    const width = Number(rec.width) || 0;
+    const height = Number(rec.height) || 0;
+    const score = width * height + (url.includes('.mp4') ? 500 : 0);
+    if (!best || score > best.score) {
+      best = { url, width, height, score };
+    }
+  }
+  return best ? { url: best.url, width: best.width, height: best.height } : null;
+}
+
+function pickBestMetaImage(imgObj: unknown): { url: string; width: number; height: number } | null {
+  if (!imgObj || typeof imgObj !== 'object') return null;
+  const candidates = (imgObj as Record<string, unknown>).candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  let best: { url: string; width: number; height: number; score: number } | null = null;
+  for (const c of candidates) {
+    if (!c || typeof c !== 'object') continue;
+    const rec = c as Record<string, unknown>;
+    const url = normalizeHttpMediaUrl(rec.url);
+    if (!url || url.startsWith('blob:')) continue;
+    const width = Number(rec.width) || 0;
+    const height = Number(rec.height) || 0;
+    const score = width * height;
+    if (!best || score > best.score) {
+      best = { url, width, height, score };
+    }
+  }
+  return best ? { url: best.url, width: best.width, height: best.height } : null;
+}
+
+function inferExtFromUrl(url: string, format: 'photo' | 'video'): string {
+  try {
+    const parsed = new URL(url);
+    const fmtParam = parsed.searchParams.get('format');
+    if (fmtParam && /^[a-z0-9]{2,5}$/i.test(fmtParam)) {
+      const low = fmtParam.toLowerCase();
+      return low === 'jpeg' ? 'jpg' : low;
+    }
+    const extMatch = parsed.pathname.match(/\.([a-z0-9]{2,5})(?:$|:)/i);
+    if (extMatch) {
+      const low = extMatch[1].toLowerCase();
+      if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'webm', 'mov'].includes(low)) {
+        return low === 'jpeg' ? 'jpg' : low;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return format === 'video' ? 'mp4' : 'jpg';
+}
+
+function extractSingleThreadsMediaNode(
+  node: Record<string, unknown>,
+  fallbackId: string
+): ThreadsMediaItem | null {
+  const bestVid = pickBestMetaVideo(node.video_versions);
+  if (bestVid) {
+    return {
+      id: String(node.pk || node.id || fallbackId),
+      format: 'video',
+      url: bestVid.url,
+      width: bestVid.width || Number(node.original_width) || 0,
+      height: bestVid.height || Number(node.original_height) || 0,
+      ext: 'mp4',
+    };
+  }
+  const bestImg = pickBestMetaImage(node.image_versions2);
+  if (bestImg) {
+    return {
+      id: String(node.pk || node.id || fallbackId),
+      format: 'photo',
+      url: bestImg.url,
+      width: bestImg.width || Number(node.original_width) || 0,
+      height: bestImg.height || Number(node.original_height) || 0,
+      ext: inferExtFromUrl(bestImg.url, 'photo'),
+    };
+  }
+  return null;
+}
+
+function parseMaybeRelayNdjson(payload: unknown): unknown[] {
+  if (payload == null) return [];
+  if (typeof payload !== 'string') return [payload];
+  const cleaned = payload.trim().replace(/^for\s*\(\s*;\s*;\s*\)\s*;\s*/, '');
+  if (!cleaned) return [];
+  try {
+    return [JSON.parse(cleaned)];
+  } catch {
+    const out: unknown[] = [];
+    for (const line of cleaned.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) continue;
+      try {
+        out.push(JSON.parse(trimmed));
+      } catch {
+        // Skip malformed chunk
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * Mirrors th_hook.js::extractThreadsPostsFromPayload.
+ * Passively extracts Threads posts (single photo, single video, and mixed carousels)
+ * from GraphQL JSON, Relay NDJSON chunks, or SSR script payloads.
+ */
+export function extractThreadsPostsFromPayload(payload: unknown): ThreadsExtractedPost[] {
+  const roots = parseMaybeRelayNdjson(payload);
+  const byCode = new Map<string, ThreadsExtractedPost>();
+  const seen = new WeakSet<object>();
+
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 28) return;
+    if (seen.has(node as object)) return;
+    seen.add(node as object);
+
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    const rawCode = typeof rec.code === 'string' ? rec.code.trim() : '';
+    const hasMediaField =
+      Array.isArray(rec.carousel_media) ||
+      Array.isArray(rec.video_versions) ||
+      Boolean(rec.image_versions2 && typeof rec.image_versions2 === 'object');
+
+    if (rawCode && /^[A-Za-z0-9_-]{4,64}$/.test(rawCode) && hasMediaField) {
+      const media: ThreadsMediaItem[] = [];
+      const carousel = Array.isArray(rec.carousel_media) ? rec.carousel_media : [];
+      if (carousel.length > 0) {
+        carousel.forEach((slide, idx) => {
+          if (!slide || typeof slide !== 'object') return;
+          const item = extractSingleThreadsMediaNode(
+            slide as Record<string, unknown>,
+            `${rawCode}_${idx + 1}`
+          );
+          if (item) media.push(item);
+        });
+      } else {
+        const single = extractSingleThreadsMediaNode(rec, rawCode);
+        if (single) media.push(single);
+      }
+
+      if (media.length > 0) {
+        const userObj = (rec.user && typeof rec.user === 'object'
+          ? rec.user
+          : {}) as Record<string, unknown>;
+        const username = sanitizePathSegment(String(userObj.username || '')) || 'threads_user';
+        const pk = String(rec.pk || rec.id || '').split('_')[0] || rawCode;
+        const ts = Number(rec.taken_at);
+        const takenAt =
+          Number.isFinite(ts) && ts > 1_000_000_000
+            ? new Date(ts * 1000).toISOString().slice(0, 10)
+            : '';
+
+        const existing = byCode.get(rawCode);
+        if (!existing || media.length > existing.media.length) {
+          byCode.set(rawCode, { code: rawCode, pk, username, takenAt, media });
+        }
+      }
+    }
+
+    for (const value of Object.values(rec)) {
+      if (value && typeof value === 'object') {
+        walk(value, depth + 1);
+      }
+    }
+  };
+
+  for (const root of roots) walk(root, 0);
+  return Array.from(byCode.values());
+}
+
+// ============================================================================
+// Twitter / X (`x.com` / `twitter.com`) Pure Parsers & Extractors
+// ============================================================================
+
+export interface TwitterStatusTarget {
+  username: string;
+  tweetId: string;
+}
+
+export interface TwitterMediaItem {
+  id: string;
+  format: 'photo' | 'video';
+  mediaType: 'photo' | 'video' | 'animated_gif';
+  url: string;
+  width: number;
+  height: number;
+  ext: string;
+  bitrate?: number;
+}
+
+export interface TwitterExtractedTweet {
+  tweetId: string;
+  username: string;
+  takenAt: string;
+  media: TwitterMediaItem[];
+}
+
+/**
+ * Parses a Twitter / X status URL across x.com, twitter.com, and mobile subdomains:
+ * - https://x.com/alice/status/1889123456789012345
+ * - https://twitter.com/alice/status/1889123456789012345/photo/1
+ * - https://x.com/i/web/status/1889123456789012345
+ */
+export function parseTwitterStatusUrl(rawUrl: string | null | undefined): TwitterStatusTarget | null {
+  try {
+    const parsed = new URL(String(rawUrl || ''), 'https://x.com');
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host !== 'x.com' &&
+      !host.endsWith('.x.com') &&
+      host !== 'twitter.com' &&
+      !host.endsWith('.twitter.com')
+    ) {
+      return null;
+    }
+    const iWebMatch = parsed.pathname.match(/^\/i\/(?:web\/)?status\/(\d{6,24})(?:\/|$)/);
+    if (iWebMatch) {
+      return { username: '', tweetId: iWebMatch[1] };
+    }
+    const userMatch = parsed.pathname.match(/^\/([A-Za-z0-9_]{1,32})\/status\/(\d{6,24})(?:\/|$)/);
+    if (userMatch) {
+      return {
+        username: sanitizePathSegment(userMatch[1]) || 'x_user',
+        tweetId: userMatch[2],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Upgrades any pbs.twimg.com/media URL to original uncompressed resolution (`name=orig`),
+ * preserving its native image format (`jpg`, `png`, `webp`).
+ */
+export function upgradeTwitterImageUrlToOrig(rawUrl: string | null | undefined): string {
+  const str = String(rawUrl || '').trim();
+  if (!str) return '';
+  try {
+    const parsed = new URL(str);
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'pbs.twimg.com' || !parsed.pathname.includes('/media/')) {
+      return str;
+    }
+    // Strip legacy `:small` / `:large` / `:orig` suffix from pathname if present
+    let pathname = parsed.pathname.replace(/:[a-z0-9_]+$/i, '');
+    const extMatch = pathname.match(/\.([a-z0-9]{2,5})$/i);
+    let format = parsed.searchParams.get('format') || '';
+    if (extMatch) {
+      if (!format) format = extMatch[1].toLowerCase();
+      pathname = pathname.slice(0, -extMatch[0].length);
+    }
+    if (!format) format = 'jpg';
+    if (format === 'jpeg') format = 'jpg';
+    parsed.pathname = pathname;
+    parsed.searchParams.set('format', format);
+    parsed.searchParams.set('name', 'orig');
+    return parsed.toString();
+  } catch {
+    return str;
+  }
+}
+
+/**
+ * Picks the highest-bitrate progressive MP4 variant from Twitter's `video_info.variants`.
+ * Ignores HLS playlists (`application/x-mpegURL`) so downloads are direct playable MP4s.
+ */
+export function pickBestTwitterVideoVariant(
+  variants: unknown
+): { url: string; bitrate: number } | null {
+  if (!Array.isArray(variants) || variants.length === 0) return null;
+  let best: { url: string; bitrate: number } | null = null;
+  for (const v of variants) {
+    if (!v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const contentType = String(rec.content_type || '').toLowerCase();
+    const url = normalizeHttpMediaUrl(rec.url);
+    if (!url || contentType !== 'video/mp4') continue;
+    const bitrate = Number(rec.bitrate) || 0;
+    if (!best || bitrate > best.bitrate) {
+      best = { url, bitrate };
+    }
+  }
+  return best;
+}
+
+function parseTwitterCreatedAtDate(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  const ts = Date.parse(raw);
+  if (!Number.isFinite(ts)) return '';
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+/**
+ * Mirrors x_hook.js::extractTwitterTweetsFromPayload.
+ * Extracts tweets with photos, videos, or animated GIFs from X GraphQL/API payloads.
+ * Strictly indexes each tweet (and any nested quoted tweet) under its OWN `tweetId` so
+ * quote-tweet media NEVER bleeds into the outer tweet.
+ */
+export function extractTwitterTweetsFromPayload(payload: unknown): TwitterExtractedTweet[] {
+  const roots = parseMaybeRelayNdjson(payload);
+  const byId = new Map<string, TwitterExtractedTweet>();
+  const seen = new WeakSet<object>();
+
+  const extractUsernameFromTweetNode = (node: Record<string, unknown>): string => {
+    const core = node.core as Record<string, unknown> | undefined;
+    const userResults = core?.user_results as Record<string, unknown> | undefined;
+    const userResult = userResults?.result as Record<string, unknown> | undefined;
+    const fromCore = (userResult?.core as Record<string, unknown> | undefined)?.screen_name;
+    const fromLegacy = (userResult?.legacy as Record<string, unknown> | undefined)?.screen_name;
+    const direct = (node.user as Record<string, unknown> | undefined)?.screen_name;
+    const raw = String(fromCore || fromLegacy || direct || '').trim();
+    return sanitizePathSegment(raw) || '';
+  };
+
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || depth > 30) return;
+    if (seen.has(node as object)) return;
+    seen.add(node as object);
+
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    const legacy =
+      rec.legacy && typeof rec.legacy === 'object'
+        ? (rec.legacy as Record<string, unknown>)
+        : null;
+
+    if (legacy) {
+      const tweetId = String(legacy.id_str || rec.rest_id || '').trim();
+      const extEntities = legacy.extended_entities as Record<string, unknown> | undefined;
+      const entities = legacy.entities as Record<string, unknown> | undefined;
+      const rawMediaList = Array.isArray(extEntities?.media)
+        ? extEntities!.media
+        : Array.isArray(entities?.media)
+          ? entities!.media
+          : [];
+
+      if (/^\d{6,24}$/.test(tweetId) && rawMediaList.length > 0) {
+        const media: TwitterMediaItem[] = [];
+        rawMediaList.forEach((m, idx) => {
+          if (!m || typeof m !== 'object') return;
+          const mRec = m as Record<string, unknown>;
+          const mType = String(mRec.type || 'photo').toLowerCase();
+          const origInfo = (mRec.original_info && typeof mRec.original_info === 'object'
+            ? mRec.original_info
+            : {}) as Record<string, unknown>;
+          const width = Number(origInfo.width) || 0;
+          const height = Number(origInfo.height) || 0;
+          const mediaId = String(mRec.id_str || `${tweetId}_${idx + 1}`);
+
+          if (mType === 'video' || mType === 'animated_gif') {
+            const videoInfo = mRec.video_info as Record<string, unknown> | undefined;
+            const best = pickBestTwitterVideoVariant(videoInfo?.variants);
+            if (best) {
+              media.push({
+                id: mediaId,
+                format: 'video',
+                mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
+                url: best.url,
+                width,
+                height,
+                ext: 'mp4',
+                bitrate: best.bitrate,
+              });
+            }
+          } else {
+            const rawUrl = normalizeHttpMediaUrl(mRec.media_url_https || mRec.media_url);
+            if (rawUrl) {
+              const origUrl = upgradeTwitterImageUrlToOrig(rawUrl);
+              media.push({
+                id: mediaId,
+                format: 'photo',
+                mediaType: 'photo',
+                url: origUrl,
+                width,
+                height,
+                ext: inferExtFromUrl(origUrl, 'photo'),
+              });
+            }
+          }
+        });
+
+        if (media.length > 0) {
+          const username = extractUsernameFromTweetNode(rec) || 'x_user';
+          const takenAt = parseTwitterCreatedAtDate(legacy.created_at);
+          const existing = byId.get(tweetId);
+          if (
+            !existing ||
+            media.length > existing.media.length ||
+            (existing.username === 'x_user' && username !== 'x_user')
+          ) {
+            byId.set(tweetId, { tweetId, username, takenAt, media });
+          }
+        }
+      }
+    }
+
+    // Continue walking children so retweeted_status_result & quoted_status_result
+    // are indexed strictly under their own tweetIds!
+    for (const value of Object.values(rec)) {
+      if (value && typeof value === 'object') {
+        walk(value, depth + 1);
+      }
+    }
+  };
+
+  for (const root of roots) walk(root, 0);
+  return Array.from(byId.values());
+}
+
 

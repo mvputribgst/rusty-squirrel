@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-20
+
+### Added
+- **Optional Threads Stash (`threads.com` / `threads.net` — `th_hook.js`, `th_content.js`)**:
+  - Added an opt-in **Threads** toggle under **Settings -> Optional Extra Platforms** (plus 1-click activation from the extension Popup when viewing Threads) using MV3 `optional_host_permissions` (`https://*.threads.com/*`, `https://*.threads.net/*`) so Instagram-only users are never prompted at install.
+  - Injects clean inline **Stash** buttons onto photo, video, and multi-slide carousel posts with a passive `MAIN`-world GraphQL/SSR/React Fiber sniffer (`th_hook.js`), DOM high-res `srcset` fallback, persistent **`✓ Stashed`** history tracking, Direct Folder / ZIP / Browser support, and a collapsed-by-default **`Rusty · Threads`** utility & diagnostic Log dock saving to `Downloads/RustySquirrel/Threads/<Author>/Posts/`.
+- **Optional Twitter / X Stash (`x.com` / `twitter.com` — `x_hook.js`, `x_content.js`)**:
+  - Added an opt-in **Twitter / X** toggle under **Settings -> Optional Extra Platforms** (plus 1-click Popup activation) using MV3 `optional_host_permissions` (`https://*.x.com/*`, `https://*.twitter.com/*`, `https://*.twimg.com/*`), registering content scripts strictly on `x.com`/`twitter.com` pages while granting `twimg.com` fetch access for Direct Folder & ZIP writes.
+  - Injects inline **Stash** buttons onto media tweets with automatic `pbs.twimg.com` **`name=orig`** photo resolution upgrades, passive `MAIN`-world GraphQL extraction of highest-bitrate progressive `.mp4` videos and animated GIFs (`x_hook.js`), strict **quote-tweet isolation** (quoted tweet media never bleeds into the outer tweet), persistent **`✓ Stashed`** badges, and a collapsed-by-default **`Rusty · X`** utility & diagnostic Log dock saving to `Downloads/RustySquirrel/X/<Author>/Posts/`.
+
 ## [1.17.7] - 2026-12-19
 
 ### Changed
