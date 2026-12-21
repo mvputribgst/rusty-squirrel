@@ -1749,6 +1749,99 @@ export function extractTwitterTweetsFromPayload(payload: unknown): TwitterExtrac
     return sanitizePathSegment(raw) || '';
   };
 
+  const parseMediaArray = (rawList: unknown[], tweetId: string): TwitterMediaItem[] => {
+    const media: TwitterMediaItem[] = [];
+    const seenUrls = new Set<string>();
+    rawList.forEach((m, idx) => {
+      if (!m || typeof m !== 'object') return;
+      const mRec = m as Record<string, unknown>;
+      const mType = String(mRec.type || 'photo').toLowerCase();
+      const origInfo = (mRec.original_info && typeof mRec.original_info === 'object'
+        ? mRec.original_info
+        : {}) as Record<string, unknown>;
+      const width = Number(origInfo.width || mRec.width) || 0;
+      const height = Number(origInfo.height || mRec.height) || 0;
+      const mediaId = String(mRec.id_str || mRec.id || `${tweetId}_${idx + 1}`);
+
+      if (mType === 'video' || mType === 'animated_gif') {
+        const videoInfo = mRec.video_info as Record<string, unknown> | undefined;
+        const best = pickBestTwitterVideoVariant(videoInfo?.variants);
+        if (best && !seenUrls.has(best.url)) {
+          seenUrls.add(best.url);
+          media.push({
+            id: mediaId,
+            format: 'video',
+            mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
+            url: best.url,
+            width,
+            height,
+            ext: 'mp4',
+            bitrate: best.bitrate,
+          });
+        }
+      } else {
+        const rawUrl = normalizeHttpMediaUrl(mRec.media_url_https || mRec.media_url);
+        if (rawUrl) {
+          const origUrl = upgradeTwitterImageUrlToOrig(rawUrl);
+          if (origUrl && !seenUrls.has(origUrl)) {
+            seenUrls.add(origUrl);
+            media.push({
+              id: mediaId,
+              format: 'photo',
+              mediaType: 'photo',
+              url: origUrl,
+              width,
+              height,
+              ext: inferExtFromUrl(origUrl, 'photo'),
+            });
+          }
+        }
+      }
+    });
+    return media;
+  };
+
+  const extractUnifiedCardMedia = (rec: Record<string, unknown>, tweetId: string): TwitterMediaItem[] => {
+    const card = rec.card as Record<string, unknown> | undefined;
+    const cardLegacy = (card?.legacy && typeof card.legacy === 'object'
+      ? card.legacy
+      : card) as Record<string, unknown> | undefined;
+    const bindings = cardLegacy?.binding_values;
+    if (!Array.isArray(bindings)) return [];
+    for (const b of bindings) {
+      if (!b || typeof b !== 'object') continue;
+      const bRec = b as Record<string, unknown>;
+      if (bRec.key !== 'unified_card') continue;
+      const valObj = bRec.value as Record<string, unknown> | undefined;
+      const rawJson = typeof valObj?.string_value === 'string' ? valObj.string_value : '';
+      if (!rawJson) continue;
+      try {
+        const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        const entities = parsed?.media_entities;
+        if (entities && typeof entities === 'object') {
+          const list = Array.isArray(entities) ? entities : Object.values(entities as Record<string, unknown>);
+          const media = parseMediaArray(list, tweetId);
+          if (media.length > 0) return media;
+        }
+      } catch {
+        // ignore malformed card JSON
+      }
+    }
+    return [];
+  };
+
+  const upsertTweet = (tweetId: string, username: string, takenAt: string, media: TwitterMediaItem[]) => {
+    if (!/^\d{6,24}$/.test(tweetId) || media.length === 0) return;
+    const existing = byId.get(tweetId);
+    if (
+      !existing ||
+      media.length > existing.media.length ||
+      (existing.username === 'x_user' && username !== 'x_user')
+    ) {
+      byId.set(tweetId, { tweetId, username: username || 'x_user', takenAt, media });
+    }
+  };
+
   const walk = (node: unknown, depth: number) => {
     if (!node || typeof node !== 'object' || depth > 30) return;
     if (seen.has(node as object)) return;
@@ -1775,62 +1868,32 @@ export function extractTwitterTweetsFromPayload(payload: unknown): TwitterExtrac
           ? entities!.media
           : [];
 
-      if (/^\d{6,24}$/.test(tweetId) && rawMediaList.length > 0) {
-        const media: TwitterMediaItem[] = [];
-        rawMediaList.forEach((m, idx) => {
-          if (!m || typeof m !== 'object') return;
-          const mRec = m as Record<string, unknown>;
-          const mType = String(mRec.type || 'photo').toLowerCase();
-          const origInfo = (mRec.original_info && typeof mRec.original_info === 'object'
-            ? mRec.original_info
-            : {}) as Record<string, unknown>;
-          const width = Number(origInfo.width) || 0;
-          const height = Number(origInfo.height) || 0;
-          const mediaId = String(mRec.id_str || `${tweetId}_${idx + 1}`);
-
-          if (mType === 'video' || mType === 'animated_gif') {
-            const videoInfo = mRec.video_info as Record<string, unknown> | undefined;
-            const best = pickBestTwitterVideoVariant(videoInfo?.variants);
-            if (best) {
-              media.push({
-                id: mediaId,
-                format: 'video',
-                mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
-                url: best.url,
-                width,
-                height,
-                ext: 'mp4',
-                bitrate: best.bitrate,
-              });
-            }
-          } else {
-            const rawUrl = normalizeHttpMediaUrl(mRec.media_url_https || mRec.media_url);
-            if (rawUrl) {
-              const origUrl = upgradeTwitterImageUrlToOrig(rawUrl);
-              media.push({
-                id: mediaId,
-                format: 'photo',
-                mediaType: 'photo',
-                url: origUrl,
-                width,
-                height,
-                ext: inferExtFromUrl(origUrl, 'photo'),
-              });
-            }
-          }
-        });
-
+      if (/^\d{6,24}$/.test(tweetId)) {
+        let media = rawMediaList.length > 0 ? parseMediaArray(rawMediaList, tweetId) : [];
+        if (media.length === 0) {
+          media = extractUnifiedCardMedia(rec, tweetId);
+        }
         if (media.length > 0) {
-          const username = extractUsernameFromTweetNode(rec) || 'x_user';
-          const takenAt = parseTwitterCreatedAtDate(legacy.created_at);
-          const existing = byId.get(tweetId);
-          if (
-            !existing ||
-            media.length > existing.media.length ||
-            (existing.username === 'x_user' && username !== 'x_user')
-          ) {
-            byId.set(tweetId, { tweetId, username, takenAt, media });
-          }
+          upsertTweet(
+            tweetId,
+            extractUsernameFromTweetNode(rec) || 'x_user',
+            parseTwitterCreatedAtDate(legacy.created_at),
+            media
+          );
+        }
+      }
+    } else if (Array.isArray(rec.mediaDetails) && rec.mediaDetails.length > 0) {
+      // X Syndication / Embed API shape ({ id_str, user: { screen_name }, created_at, mediaDetails })
+      const tweetId = String(rec.id_str || rec.rest_id || '').trim();
+      if (/^\d{6,24}$/.test(tweetId)) {
+        const media = parseMediaArray(rec.mediaDetails, tweetId);
+        if (media.length > 0) {
+          upsertTweet(
+            tweetId,
+            extractUsernameFromTweetNode(rec) || 'x_user',
+            parseTwitterCreatedAtDate(rec.created_at),
+            media
+          );
         }
       }
     }
@@ -1847,5 +1910,6 @@ export function extractTwitterTweetsFromPayload(payload: unknown): TwitterExtrac
   for (const root of roots) walk(root, 0);
   return Array.from(byId.values());
 }
+
 
 

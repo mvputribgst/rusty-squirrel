@@ -1466,6 +1466,120 @@ test('generated Threads & Twitter/X scripts compile cleanly, default docks colla
   assert.ok(xContent.includes('data-rs-slot'));
 });
 
+test('Twitter/X extractor parses unified_card videos and syndication mediaDetails cleanly', () => {
+  const unifiedCardPayload = {
+    data: {
+      tweet: {
+        rest_id: '3000000000000000001',
+        core: { user_results: { result: { core: { screen_name: 'card_creator' } } } },
+        legacy: { id_str: '3000000000000000001', created_at: 'Sun Dec 20 12:00:00 +0000 2026' },
+        card: {
+          legacy: {
+            binding_values: [
+              {
+                key: 'unified_card',
+                value: {
+                  string_value: JSON.stringify({
+                    media_entities: {
+                      m1: {
+                        id_str: 'card_vid_1',
+                        type: 'video',
+                        original_info: { width: 1920, height: 1080 },
+                        video_info: {
+                          variants: [
+                            { content_type: 'video/mp4', bitrate: 832000, url: 'https://video.twimg.com/card_sd.mp4' },
+                            { content_type: 'video/mp4', bitrate: 2176000, url: 'https://video.twimg.com/card_hd.mp4' },
+                          ],
+                        },
+                      },
+                    },
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+
+  const cardTweets = extractTwitterTweetsFromPayload(unifiedCardPayload);
+  assert.equal(cardTweets.length, 1);
+  assert.equal(cardTweets[0].tweetId, '3000000000000000001');
+  assert.equal(cardTweets[0].username, 'card_creator');
+  assert.equal(cardTweets[0].media[0].url, 'https://video.twimg.com/card_hd.mp4');
+
+  const syndicationPayload = {
+    id_str: '3000000000000000002',
+    created_at: 'Mon Dec 21 08:15:00 +0000 2026',
+    user: { screen_name: 'embed_artist' },
+    mediaDetails: [
+      {
+        id_str: 'syn_img_1',
+        type: 'photo',
+        media_url_https: 'https://pbs.twimg.com/media/SynPhoto.png',
+        original_info: { width: 1600, height: 2000 },
+      },
+    ],
+  };
+
+  const synTweets = extractTwitterTweetsFromPayload(syndicationPayload);
+  assert.equal(synTweets.length, 1);
+  assert.equal(synTweets[0].username, 'embed_artist');
+  assert.equal(synTweets[0].media[0].url, 'https://pbs.twimg.com/media/SynPhoto?format=png&name=orig');
+});
+
+test('v1.18.1 hardens X hook/content/syndication and prevents stuck Stashing across FB, IG, and WA Story/Status transitions', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const bgJs = files.find((f) => f.path === 'background.js')!.content;
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+  const waContent = files.find((f) => f.path === 'wa_content.js')!.content;
+  const fbContent = files.find((f) => f.path === 'fb_content.js')!.content;
+  const xHook = files.find((f) => f.path === 'x_hook.js')!.content;
+  const xContent = files.find((f) => f.path === 'x_content.js')!.content;
+
+  for (const [name, code] of [
+    ['background.js', bgJs],
+    ['content.js', contentJs],
+    ['wa_content.js', waContent],
+    ['fb_content.js', fbContent],
+    ['x_hook.js', xHook],
+    ['x_content.js', xContent],
+  ] as const) {
+    assert.doesNotThrow(() => new vm.Script(code, { filename: name }), `Syntax error in ${name}`);
+  }
+
+  // background.js: AbortController timeout/stall guard + X syndication fallback
+  assert.ok(bgJs.includes('STALL_TIMEOUT_MS'));
+  assert.ok(bgJs.includes('new AbortController()'));
+  assert.ok(bgJs.includes('RUSTY_SQUIRREL_FETCH_X_TWEET'));
+  assert.ok(bgJs.includes('cdn.syndication.twimg.com/tweet-result'));
+
+  // X hook & content: responseType === 'json', unified_card, quote-card primaryUser exclusion, click hijack guard, lightbox, syndication fallback
+  assert.ok(xHook.includes("if (rType === 'json')"));
+  assert.ok(xHook.includes('extractUnifiedCardMedia'));
+  assert.ok(xHook.includes('fiber.memoizedState'));
+  assert.ok(xContent.includes('if (primaryUser && box.contains(primaryUser)) continue;'));
+  assert.ok(xContent.includes('injectInlineButtonIntoLightbox'));
+  assert.ok(xContent.includes("btn.addEventListener('pointerdown', stopNav)"));
+  assert.ok(xContent.includes('RUSTY_SQUIRREL_FETCH_X_TWEET'));
+  assert.ok(xContent.includes('createAcornSvg'));
+
+  // FB Story, IG Story, WA Status: slide/status transition unlock + run tokens + 55s safety watchdogs
+  assert.ok(fbContent.includes('unlockFbStashOnTransition'));
+  assert.ok(fbContent.includes('fb_slide_advanced'));
+  assert.ok(fbContent.includes('fb_stash_watchdog'));
+
+  assert.ok(contentJs.includes('__rustyOnStoryRouteChange'));
+  assert.ok(contentJs.includes('STORY watchdog unlocked stuck Stash button'));
+  assert.ok(contentJs.includes('storyBgContinuing'));
+
+  assert.ok(waContent.includes('unlockWaStashOnTransition'));
+  assert.ok(waContent.includes('wa_slide_advanced'));
+  assert.ok(waContent.includes('wa_stash_watchdog'));
+});
+
+
 
 
 

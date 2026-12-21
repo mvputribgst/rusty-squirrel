@@ -1203,45 +1203,90 @@ function buildZipBundleFilename(source, username, itemCount, dateStr, partIndex 
 }
 
 async function fetchMediaAsBytes(url, onProgress = null) {
-  const res = await fetch(url, { credentials: 'omit' });
-  if (!res.ok) {
-    throw new Error(\`HTTP \${res.status}\`);
-  }
-  const contentLen = parseInt(res.headers.get('content-length') || '0', 10) || 0;
-  if (typeof onProgress === 'function' && res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-    let lastEmit = 0;
-    onProgress(0, contentLen);
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        chunks.push(value);
-        loaded += value.byteLength;
-        const now = Date.now();
-        if (now - lastEmit >= 140) {
-          lastEmit = now;
-          onProgress(loaded, contentLen);
+  const CONNECT_TIMEOUT_MS = 25000;
+  const STALL_TIMEOUT_MS = 20000;
+  const TOTAL_TIMEOUT_MS = 90000;
+  const controller = new AbortController();
+  let abortReason = '';
+  let connectTimer = null;
+  let stallTimer = null;
+  let totalTimer = null;
+
+  const armAbort = (reason, ms) =>
+    setTimeout(() => {
+      abortReason = reason;
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors
+      }
+    }, ms);
+
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = armAbort('Stream stalled while downloading media', STALL_TIMEOUT_MS);
+  };
+
+  connectTimer = armAbort('Connection timed out while fetching media', CONNECT_TIMEOUT_MS);
+  totalTimer = armAbort('Download exceeded maximum timeout', TOTAL_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, { credentials: 'omit', signal: controller.signal });
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    if (!res.ok) {
+      throw new Error(\`HTTP \${res.status}\`);
+    }
+    const contentLen = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+    if (typeof onProgress === 'function' && res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      let lastEmit = 0;
+      onProgress(0, contentLen);
+      resetStallTimer();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetStallTimer();
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          const now = Date.now();
+          if (now - lastEmit >= 140) {
+            lastEmit = now;
+            onProgress(loaded, contentLen);
+          }
         }
       }
+      const merged = new Uint8Array(loaded);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      onProgress(loaded, contentLen || loaded);
+      return merged;
     }
-    const merged = new Uint8Array(loaded);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
+    resetStallTimer();
+    const buf = await res.arrayBuffer();
+    const out = new Uint8Array(buf);
+    if (typeof onProgress === 'function') {
+      onProgress(out.byteLength, contentLen || out.byteLength);
     }
-    onProgress(loaded, contentLen || loaded);
-    return merged;
+    return out;
+  } catch (err) {
+    if (abortReason) {
+      throw new Error(\`timeout: \${abortReason}\`);
+    }
+    throw err;
+  } finally {
+    if (connectTimer) clearTimeout(connectTimer);
+    if (stallTimer) clearTimeout(stallTimer);
+    if (totalTimer) clearTimeout(totalTimer);
   }
-  const buf = await res.arrayBuffer();
-  const out = new Uint8Array(buf);
-  if (typeof onProgress === 'function') {
-    onProgress(out.byteLength, contentLen || out.byteLength);
-  }
-  return out;
 }
 
 async function downloadMediaAsZipBundle(items, config, options = {}, tabId = null) {
@@ -2152,6 +2197,94 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : null;
     fetchMediaAsBytes(message.url, onChunk)
       .then((bytes) => sendResponse({ ok: true, base64: uint8ToBase64(bytes), size: bytes.length }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === 'RUSTY_SQUIRREL_FETCH_X_TWEET') {
+    (async () => {
+      const tweetId = String(message.tweetId || '').trim();
+      if (!/^\\d{6,24}$/.test(tweetId)) return { ok: false, error: 'invalid_tweet_id' };
+      const xGranted = await hasOriginsPermission(X_HOST_ORIGINS);
+      if (!xGranted) return { ok: false, error: 'x_permission_not_granted' };
+      const token = ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\\.)/g, '').slice(0, 12) || '4';
+      const url = \`https://cdn.syndication.twimg.com/tweet-result?id=\${encodeURIComponent(tweetId)}&lang=en&token=\${encodeURIComponent(token)}\`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        try { controller.abort(); } catch {}
+      }, 10000);
+      try {
+        const res = await fetch(url, { credentials: 'omit', signal: controller.signal });
+        if (!res.ok) return { ok: false, error: \`HTTP \${res.status}\` };
+        const data = await res.json();
+        const rawList = Array.isArray(data?.mediaDetails) ? data.mediaDetails : [];
+        const media = [];
+        for (let i = 0; i < rawList.length; i++) {
+          const m = rawList[i];
+          if (!m || typeof m !== 'object') continue;
+          const mType = String(m.type || 'photo').toLowerCase();
+          const width = Number(m.original_info?.width || m.width) || 0;
+          const height = Number(m.original_info?.height || m.height) || 0;
+          const mediaId = String(m.id_str || \`\${tweetId}_\${i + 1}\`);
+          if (mType === 'video' || mType === 'animated_gif') {
+            const variants = Array.isArray(m.video_info?.variants) ? m.video_info.variants : [];
+            let best = null;
+            for (const v of variants) {
+              if (!v || String(v.content_type || '').toLowerCase() !== 'video/mp4' || !v.url) continue;
+              const br = Number(v.bitrate) || 0;
+              if (!best || br > best.bitrate) best = { url: String(v.url), bitrate: br };
+            }
+            if (best) {
+              media.push({
+                id: mediaId,
+                format: 'video',
+                mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
+                url: best.url,
+                width,
+                height,
+                ext: 'mp4',
+                bitrate: best.bitrate,
+              });
+            }
+          } else if (m.media_url_https || m.media_url) {
+            try {
+              const u = new URL(String(m.media_url_https || m.media_url));
+              let pathname = u.pathname.replace(/:[a-z0-9_]+$/i, '');
+              const extMatch = pathname.match(/\\.([a-z0-9]{2,5})$/i);
+              let fmt = u.searchParams.get('format') || '';
+              if (extMatch) {
+                if (!fmt) fmt = extMatch[1].toLowerCase();
+                pathname = pathname.slice(0, -extMatch[0].length);
+              }
+              if (!fmt || fmt === 'jpeg') fmt = 'jpg';
+              u.pathname = pathname;
+              u.searchParams.set('format', fmt);
+              u.searchParams.set('name', 'orig');
+              media.push({
+                id: mediaId,
+                format: 'photo',
+                mediaType: 'photo',
+                url: u.toString(),
+                width,
+                height,
+                ext: fmt,
+              });
+            } catch {
+              // ignore malformed media URL
+            }
+          }
+        }
+        if (media.length === 0) return { ok: false, error: 'no_media_in_syndication' };
+        const user = sanitizeSegment(data?.user?.screen_name || '') || 'x_user';
+        const ts = Date.parse(String(data?.created_at || ''));
+        const takenAt = Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : '';
+        return { ok: true, tweet: { tweetId, username: user, takenAt, media } };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'syndication_failed' };
+      } finally {
+        clearTimeout(timer);
+      }
+    })()
+      .then((payload) => sendResponse(payload))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
@@ -3174,6 +3307,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       downloadReelHd: 'Stash',
       storyStashDone: 'Rusty berhasil memungut {count} slide.',
       storyHoardDone: 'Rusty berhasil mengumpulkan {count} slide.',
+      storyBgContinuing: 'Slide sebelumnya tetap disimpan di latar — siap Stash slide ini.',
       reelStashDone: 'Rusty berhasil memungut video Reels ini.',
       pickFolder: 'Pilih Folder',
       changeFolderTitle: 'Buka Pengaturan Folder Utama (1 izin untuk Instagram, WA & FB)',
@@ -3319,6 +3453,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       downloadReelHd: 'Stash',
       storyStashDone: 'Rusty stashed {count} slide.',
       storyHoardDone: 'Rusty hoarded {count} slides.',
+      storyBgContinuing: 'Previous slide is finishing in background — ready to Stash this slide.',
       reelStashDone: 'Rusty stashed this Reel.',
       pickFolder: 'Pick Folder',
       changeFolderTitle: 'Open Unified Direct Folder Settings (1 permission for Instagram, WA & FB)',
@@ -10598,13 +10733,71 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const setStoryNote = (msg, tone = 'ok') => storyLogPanel.setStatus(msg, tone);
       const storyFolderBtn = createDirectFolderDockBtn((msg) => setStoryNote(msg, 'ok'));
 
+      let storyRunSeq = 0;
+      let activeStoryRunId = 0;
+      let activeStoryRunPath = '';
+      let activeStoryRunPhase = '';
+      let activeStoryRunIsAll = false;
+      let activeStoryWatchdog = null;
+
+      const clearStoryWatchdog = () => {
+        if (activeStoryWatchdog) {
+          clearTimeout(activeStoryWatchdog);
+          activeStoryWatchdog = null;
+        }
+      };
+
+      const resetStoryButtonsToIdle = (noteMsg = '', tone = 'ok') => {
+        clearStoryWatchdog();
+        activeStoryRunPhase = '';
+        activeStoryRunPath = '';
+        activeStoryRunIsAll = false;
+        storyProgress.update(null);
+        setAcornBusy(false);
+        singleBtn.disabled = false;
+        allBtn.disabled = false;
+        const singleSpan = singleBtn.querySelector('span');
+        const allSpan = allBtn.querySelector('span');
+        if (singleSpan) singleSpan.textContent = t('downloadThisSlide');
+        if (allSpan) allSpan.textContent = t('allSlides');
+        if (noteMsg) setStoryNote(noteMsg, tone);
+      };
+
+      // Expose slide-change unlock hook on the Story dock so advancing to the next slide/profile
+      // during a slow background download NEVER leaves the button stuck on "Loading HD..."!
+      dock.__rustyOnStoryRouteChange = (nextPath) => {
+        if (!activeStoryRunPhase || activeStoryRunIsAll) return;
+        if (activeStoryRunPhase === 'downloading' && activeStoryRunPath && nextPath !== activeStoryRunPath) {
+          addDiagLog('STORY', \`Slide changed (\${activeStoryRunPath} -> \${nextPath}) while saving; unlocking UI\`);
+          activeStoryRunId = ++storyRunSeq;
+          resetStoryButtonsToIdle(t('storyBgContinuing'), 'ok');
+        }
+      };
+
       const triggerStoryDownload = async (button, downloadAll) => {
+        if (singleBtn.disabled || allBtn.disabled) return;
+        const runId = ++storyRunSeq;
+        activeStoryRunId = runId;
+        activeStoryRunPath = window.location.pathname;
+        activeStoryRunPhase = 'resolving';
+        activeStoryRunIsAll = Boolean(downloadAll);
         const span = button.querySelector('span');
         const originalKey = downloadAll ? 'allSlides' : 'downloadThisSlide';
         if (span) span.textContent = downloadAll ? t('downloading') : t('loadingHd');
         singleBtn.disabled = true;
         allBtn.disabled = true;
         setAcornBusy(true);
+
+        clearStoryWatchdog();
+        activeStoryWatchdog = setTimeout(() => {
+          if (activeStoryRunId !== runId) return;
+          addDiagLog('WARN', 'STORY watchdog unlocked stuck Stash button after 55s');
+          activeStoryRunId = ++storyRunSeq;
+          resetStoryButtonsToIdle(t('storyBgContinuing'), 'warn');
+        }, downloadAll ? 180000 : 55000);
+
+        const isCurrentRun = () => activeStoryRunId === runId && document.body.contains(dock);
+
         try {
           const target = parseStoryUrl(window.location.href);
           const tag = target?.kind === 'highlight' ? 'HIGHLIGHT' : 'STORY';
@@ -10620,8 +10813,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (!pick.ok) {
               const reason = describeDirectFolderFailure(pick);
               addDiagLog('FS', \`Direct Folder blocked: \${pick.error || 'not_ready'}\`);
-              setStoryNote(reason, 'warn');
-              if (span) span.textContent = t(originalKey);
+              if (isCurrentRun()) {
+                setStoryNote(reason, 'warn');
+                if (span) span.textContent = t(originalKey);
+              }
               return;
             }
             directTarget = pick;
@@ -10643,6 +10838,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             : pickCurrentStorySlide(items, target?.mediaId || lastHookDiscoveredStoryMediaId || null);
 
           if (toDownload.length > 0) {
+            if (isCurrentRun()) {
+              activeStoryRunPhase = 'downloading';
+              // If the Story already advanced while resolving metadata, unlock immediately for the new slide
+              if (!downloadAll && activeStoryRunPath && window.location.pathname !== activeStoryRunPath) {
+                addDiagLog('STORY', \`Slide changed during resolve (\${activeStoryRunPath} -> \${window.location.pathname}); continuing save in background\`);
+                activeStoryRunId = ++storyRunSeq;
+                resetStoryButtonsToIdle(t('storyBgContinuing'), 'ok');
+              }
+            }
             const first = toDownload[0];
             addDiagLog(
               tag,
@@ -10653,7 +10857,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ? { done: 0, total: toDownload.length }
               : null;
             const renderStorySlideLabel = (done, total) => {
-              if (span && downloadAll && total > 1) {
+              if (isCurrentRun() && span && downloadAll && total > 1) {
                 span.textContent = \`\${t('allSlides')} \${done}/\${total}\`;
               }
             };
@@ -10688,15 +10892,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               const okCount = wr?.succeededCount || 0;
               if (okCount > 0) {
                 addDiagLog(tag, \`Direct write OK (\${okCount}/\${toDownload.length}) -> "\${directTarget.folderName}"\`);
-                if (span) span.textContent = t('savedCount', { count: okCount });
-                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                if (isCurrentRun()) {
+                  if (span) span.textContent = t('savedCount', { count: okCount });
+                  setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                } else if (!activeStoryRunPhase && document.body.contains(dock)) {
+                  setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                }
               } else {
                 const errMsg = wr?.openedSettings
                   ? describeDirectFolderFailure(wr)
                   : wr?.results?.[0]?.error || wr?.error || 'direct_write_failed';
                 addDiagLog('ERR', \`\${tag} direct write failed: \${errMsg}\`);
-                if (span) span.textContent = t('loadFailed');
-                setStoryNote(wr?.openedSettings ? errMsg : t('errorOccurred', { error: errMsg }), 'error');
+                if (isCurrentRun()) {
+                  if (span) span.textContent = t('loadFailed');
+                  setStoryNote(wr?.openedSettings ? errMsg : t('errorOccurred', { error: errMsg }), 'error');
+                }
               }
             } else {
               const effectiveMode = activeConfig.downloadMode || 'browser';
@@ -10718,35 +10928,53 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               const okCount = res?.ok ? res.succeededCount || toDownload.length : 0;
               if (okCount > 0) {
                 addDiagLog(tag, \`Download OK (\${okCount}/\${toDownload.length}) mode=\${effectiveMode}\`);
-                if (span) span.textContent = t('savedCount', { count: okCount });
-                setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                if (isCurrentRun()) {
+                  if (span) span.textContent = t('savedCount', { count: okCount });
+                  setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                } else if (!activeStoryRunPhase && document.body.contains(dock)) {
+                  setStoryNote(t(downloadAll ? 'storyHoardDone' : 'storyStashDone', { count: okCount }), 'ok');
+                }
               } else {
                 const errMsg = res?.results?.[0]?.error || res?.error || 'download_failed';
                 addDiagLog('ERR', \`\${tag} download failed: \${errMsg}\`);
-                if (span) span.textContent = t('loadFailed');
-                setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
+                if (isCurrentRun()) {
+                  if (span) span.textContent = t('loadFailed');
+                  setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
+                }
               }
             }
           } else {
             addDiagLog('ERR', \`\${tag} 0 media slides resolved for \${window.location.pathname}\`);
-            if (span) span.textContent = t('notFound');
-            setStoryNote(t('notFound'), 'error');
+            if (isCurrentRun()) {
+              if (span) span.textContent = t('notFound');
+              setStoryNote(t('notFound'), 'error');
+            }
           }
         } catch (err) {
           const errMsg = err?.message || String(err || 'unknown');
           addDiagLog('ERR', \`Story/Highlight exception: \${errMsg}\`);
-          if (span) span.textContent = t('loadFailed');
-          setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
+          if (isCurrentRun()) {
+            if (span) span.textContent = t('loadFailed');
+            setStoryNote(t('errorOccurred', { error: errMsg }), 'error');
+          }
         } finally {
           persistDiagLogs(true);
-          storyProgress.update(null);
-          setAcornBusy(false);
-          singleBtn.disabled = false;
-          allBtn.disabled = false;
+          if (isCurrentRun()) {
+            clearStoryWatchdog();
+            activeStoryRunPhase = '';
+            activeStoryRunPath = '';
+            activeStoryRunIsAll = false;
+            storyProgress.update(null);
+            setAcornBusy(false);
+            singleBtn.disabled = false;
+            allBtn.disabled = false;
+            setTimeout(() => {
+              if (activeStoryRunId === runId && !activeStoryRunPhase && span) {
+                span.textContent = t(originalKey);
+              }
+            }, 2400);
+          }
         }
-        setTimeout(() => {
-          if (span) span.textContent = t(originalKey);
-        }, 2400);
       };
 
       singleBtn.addEventListener('click', () => triggerStoryDownload(singleBtn, false));
@@ -10859,11 +11087,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   let lastUrl = window.location.href;
   const runInjectors = () => {
-    if (window.location.href !== lastUrl) {
+    const urlChanged = window.location.href !== lastUrl;
+    if (urlChanged) {
       lastUrl = window.location.href;
     }
     injectOneClickButtons();
     syncFloatingMediaDock();
+    if (urlChanged) {
+      const dockEl = document.getElementById(DOCK_ID);
+      if (dockEl && typeof dockEl.__rustyOnStoryRouteChange === 'function') {
+        dockEl.__rustyOnStoryRouteChange(window.location.pathname);
+      }
+    }
   };
 
   window.addEventListener('resize', () => {

@@ -316,6 +316,12 @@ export function generateExtraPlatformScripts(params: {
   let activeConfig = { ...DEFAULT_CONFIG };
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let stashBusy = false;
+  let waStashRunSeq = 0;
+  let activeWaStashRunId = 0;
+  let activeWaStashSig = '';
+  let activeWaStashPhase = '';
+  let activeWaStashWatchdog = null;
+  let activeWaDockControls = null;
   let manualDockPinned = false;
   let sawActiveViewerWhilePinned = false;
   let activeViewerMode = 'status';
@@ -344,6 +350,7 @@ export function generateExtraPlatformScripts(params: {
       stashedOversized: 'Video Status besar dari {contact} disimpan langsung lewat unduhan browser.',
       stashedLocalFallback: 'Status dari {contact} disimpan lewat unduhan lokal browser.',
       stashedProfileLocalFallback: 'Foto Profil {contact} disimpan lewat unduhan lokal browser.',
+      bgContinuing: 'Status sebelumnya tetap disimpan di latar — siap Stash status ini.',
       stashErr: 'Gagal memungut Status: {error}',
       errContextInvalidated: 'Ekstensi baru dimuat ulang — refresh tab ini (F5) lalu klik Stash lagi.',
       errTimeout: 'Waktu habis saat mengambil media — tunggu sebentar lalu klik Stash lagi.',
@@ -386,6 +393,7 @@ export function generateExtraPlatformScripts(params: {
       stashedOversized: 'Large Status video from {contact} saved directly via browser download.',
       stashedLocalFallback: 'Status from {contact} saved via local browser download.',
       stashedProfileLocalFallback: 'Profile Photo of {contact} saved via local browser download.',
+      bgContinuing: 'Previous Status is finishing in background — ready to Stash this one.',
       stashErr: 'Could not stash Status: {error}',
       errContextInvalidated: 'Extension was reloaded — refresh this tab (F5) and click Stash again.',
       errTimeout: 'Request timed out while preparing media — wait a moment and try Stash again.',
@@ -1857,28 +1865,47 @@ export function generateExtraPlatformScripts(params: {
       const isProfile = viewerMode === 'profile_photo';
       let found = findActiveStatusMedia(overlay, viewerMode);
 
+      const runId = ++waStashRunSeq;
+      activeWaStashRunId = runId;
+      activeWaStashPhase = 'extract';
+      activeWaStashSig = '';
       stashBusy = true;
       const labelSpan = stashBtn.querySelector('span');
       if (labelSpan) labelSpan.textContent = found ? t('stashing') : t('waitingMedia');
       stashBtn.style.opacity = '0.75';
 
+      if (activeWaStashWatchdog) clearTimeout(activeWaStashWatchdog);
+      activeWaStashWatchdog = setTimeout(() => {
+        if (activeWaStashRunId !== runId) return;
+        addWaLog('WARN', 'wa_stash_watchdog', 'Unlocked stuck Stash button after 55s');
+        activeWaStashRunId = ++waStashRunSeq;
+        activeWaStashPhase = '';
+        activeWaStashSig = '';
+        stashBusy = false;
+        activeWaDockControls?.resetBtn?.(t('bgContinuing'));
+      }, 55000);
+
+      const isCurrentRun = () => activeWaStashRunId === runId && document.body.contains(dock);
+
       try {
         // Auto-wait briefly if the Status photo/video is still buffering or attaching its stream/blob
         if (!found || (found.meta?.tag === 'video' && (!found.meta?.src?.startsWith('blob:') || (found.el?.readyState || 0) < 2))) {
-          if (labelSpan) labelSpan.textContent = t('waitingMedia');
+          if (isCurrentRun() && labelSpan) labelSpan.textContent = t('waitingMedia');
           const waited = await waitForReadyStatusMedia(overlay, found, 5500, viewerMode);
           overlay = waited.overlay;
           found = waited.found;
         }
         if (!found) {
           addWaLog('WARN', 'wa_no_media', \`No visible image/video element found inside \${viewerMode} viewer\`);
-          setStatus(isProfile ? t('noMediaProfile') : t('noMedia'), true);
+          if (isCurrentRun()) setStatus(isProfile ? t('noMediaProfile') : t('noMedia'), true);
           return;
         }
-        if (labelSpan) labelSpan.textContent = t('stashing');
+        if (isCurrentRun() && labelSpan) labelSpan.textContent = t('stashing');
 
         const contactName = detectStatusContactName(overlay);
         const rawSrc = found.meta?.src || found.el?.currentSrc || found.el?.src || '';
+        const runMediaSig = \`\${viewerMode}|\${contactName}|\${rawSrc}\`;
+        if (isCurrentRun()) activeWaStashSig = runMediaSig;
         let srcKind = rawSrc.startsWith('blob:') ? 'blob' : rawSrc.startsWith('data:') ? 'data' : rawSrc ? 'http' : 'none';
         if (srcKind === 'http') {
           try {
@@ -1893,6 +1920,9 @@ export function generateExtraPlatformScripts(params: {
           'wa_extracted',
           \`viewer=\${viewerMode} format=\${payload.format} ext=\${payload.ext} dims=\${payload.width || 0}x\${payload.height || 0} oversized=\${Boolean(payload.oversized || payload.oversizedInMainHook)}\`
         );
+        if (isCurrentRun()) {
+          activeWaStashPhase = 'save';
+        }
         const takenAt = new Date().toISOString().slice(0, 10);
         const code = \`\${isProfile ? 'wa_profile_' : 'wa_'}\${Date.now().toString(36)}\`;
         const category = isProfile ? 'profile_photo' : 'status';
@@ -1923,14 +1953,16 @@ export function generateExtraPlatformScripts(params: {
           );
           if (remoteRes?.ok) {
             addWaLog('INFO', 'wa_stash_ok', \`viewer=\${viewerMode} saved=remote_url contact=\${contactName}\`);
-            if (labelSpan) labelSpan.textContent = t('stashed');
-            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-            setStatus(
-              isProfile
-                ? t('stashedProfileOk', { contact: contactName })
-                : t('stashedOk', { contact: contactName }),
-              false
-            );
+            if (isCurrentRun()) {
+              if (labelSpan) labelSpan.textContent = t('stashed');
+              stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+              setStatus(
+                isProfile
+                  ? t('stashedProfileOk', { contact: contactName })
+                  : t('stashedOk', { contact: contactName }),
+                false
+              );
+            }
             return;
           }
           throw new Error(remoteRes?.error || 'download_failed');
@@ -1960,9 +1992,11 @@ export function generateExtraPlatformScripts(params: {
             4000
           );
           addWaLog('INFO', 'wa_stash_ok', \`oversized local download file=\${fallbackFilename}\`);
-          if (labelSpan) labelSpan.textContent = t('stashed');
-          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(t('stashedOversized', { contact: contactName }), false);
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('stashed');
+            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+            setStatus(t('stashedOversized', { contact: contactName }), false);
+          }
           return;
         }
 
@@ -1972,9 +2006,11 @@ export function generateExtraPlatformScripts(params: {
             throw new Error(directRes?.error || 'wa_blob_revoked');
           }
           addWaLog('INFO', 'wa_stash_ok', \`oversized main-hook download file=\${fallbackFilename}\`);
-          if (labelSpan) labelSpan.textContent = t('stashed');
-          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(t('stashedOversized', { contact: contactName }), false);
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('stashed');
+            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+            setStatus(t('stashedOversized', { contact: contactName }), false);
+          }
           return;
         }
 
@@ -1989,24 +2025,32 @@ export function generateExtraPlatformScripts(params: {
         );
 
         if (res?.ok) {
-          if (labelSpan) labelSpan.textContent = t('stashed');
-          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           if (res.fallbackFromDirect) {
             addWaLog('WARN', 'wa_fallback_direct', 'Direct Folder permission needed; saved to standard Downloads');
-            setStatus(t('stashedFallbackDirect'), false, true);
+            if (isCurrentRun()) {
+              if (labelSpan) labelSpan.textContent = t('stashed');
+              stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+              setStatus(t('stashedFallbackDirect'), false, true);
+            }
           } else {
             addWaLog('INFO', 'wa_stash_ok', \`viewer=\${viewerMode} saved=\${res.folderName ? 'direct:' + res.folderName : 'browser'} contact=\${contactName}\`);
-            setStatus(
-              res.folderName
-                ? t(isProfile ? 'stashedProfileDirect' : 'stashedDirect', { contact: contactName, folder: res.folderName })
-                : t(isProfile ? 'stashedProfileOk' : 'stashedOk', { contact: contactName }),
-              false
-            );
+            const doneMsg = res.folderName
+              ? t(isProfile ? 'stashedProfileDirect' : 'stashedDirect', { contact: contactName, folder: res.folderName })
+              : t(isProfile ? 'stashedProfileOk' : 'stashedOk', { contact: contactName });
+            if (isCurrentRun()) {
+              if (labelSpan) labelSpan.textContent = t('stashed');
+              stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+              setStatus(doneMsg, false);
+            } else if (!stashBusy && document.body.contains(dock)) {
+              setStatus(doneMsg, false);
+            }
           }
         } else if (res?.code === 'context_invalidated') {
           addWaLog('ERR', 'context_invalidated', res?.error || 'Extension context invalidated');
-          if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('errContextInvalidated'), true);
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('failed');
+            setStatus(t('errContextInvalidated'), true);
+          }
         } else if (payload.blob || payload.dataUrl) {
           // Verified fallback to in-tab download if service worker IPC failed or timed out
           addWaLog('WARN', res?.code || 'sw_fallback', res?.error || 'Fell back to local anchor download');
@@ -2021,30 +2065,53 @@ export function generateExtraPlatformScripts(params: {
             a.click();
             a.remove();
           }
-          if (labelSpan) labelSpan.textContent = t('stashed');
-          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
-          setStatus(
-            t(isProfile ? 'stashedProfileLocalFallback' : 'stashedLocalFallback', { contact: contactName }),
-            false
-          );
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('stashed');
+            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+            setStatus(
+              t(isProfile ? 'stashedProfileLocalFallback' : 'stashedLocalFallback', { contact: contactName }),
+              false
+            );
+          }
         } else {
           throw new Error(res?.error || 'download_failed');
         }
       } catch (err) {
         const errCode = err?.message || 'unknown';
         addWaLog('ERR', 'wa_stash_fail', errCode);
-        if (labelSpan) labelSpan.textContent = t('failed');
-        setStatus(formatWaError(err), true);
+        if (isCurrentRun()) {
+          if (labelSpan) labelSpan.textContent = t('failed');
+          setStatus(formatWaError(err), true);
+        }
       } finally {
-        stashBusy = false;
-        stashBtn.style.opacity = '1';
-        setTimeout(() => {
-          const sp = stashBtn.querySelector('span');
-          if (sp && !stashBusy) sp.textContent = t('stashBtn');
-          stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
-        }, 2600);
+        if (activeWaStashRunId === runId) {
+          if (activeWaStashWatchdog) {
+            clearTimeout(activeWaStashWatchdog);
+            activeWaStashWatchdog = null;
+          }
+          activeWaStashPhase = '';
+          activeWaStashSig = '';
+          stashBusy = false;
+          stashBtn.style.opacity = '1';
+          setTimeout(() => {
+            if (activeWaStashRunId !== runId || stashBusy) return;
+            const sp = stashBtn.querySelector('span');
+            if (sp) sp.textContent = t('stashBtn');
+            stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
+          }, 2600);
+        }
       }
     });
+
+    activeWaDockControls = {
+      resetBtn: (noteMsg) => {
+        stashBtn.style.opacity = '1';
+        stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
+        const sp = stashBtn.querySelector('span');
+        if (sp) sp.textContent = t('stashBtn');
+        if (noteMsg) setStatus(noteMsg, false);
+      },
+    };
 
     mainRow.appendChild(brand);
     mainRow.appendChild(stashBtn);
@@ -2060,6 +2127,18 @@ export function generateExtraPlatformScripts(params: {
     return dock;
   }
 
+  function unlockWaStashOnTransition(reasonNote) {
+    if (activeWaStashWatchdog) {
+      clearTimeout(activeWaStashWatchdog);
+      activeWaStashWatchdog = null;
+    }
+    activeWaStashRunId = ++waStashRunSeq;
+    activeWaStashPhase = '';
+    activeWaStashSig = '';
+    stashBusy = false;
+    activeWaDockControls?.resetBtn?.(reasonNote || '');
+  }
+
   function syncDockVisibility() {
     try {
       const detected = findActiveWaViewer();
@@ -2067,6 +2146,18 @@ export function generateExtraPlatformScripts(params: {
       if (detected) {
         if (manualDockPinned) sawActiveViewerWhilePinned = true;
         renderDock(detected.mode);
+        // If the Status auto-advanced to a new slide/contact while the previous payload is already
+        // saving in background.js, unlock immediately so the user can Stash the new Status!
+        if (stashBusy && activeWaStashPhase === 'save' && activeWaStashSig) {
+          const liveMedia = findActiveStatusMedia(detected.overlay, detected.mode);
+          const liveContact = detectStatusContactName(detected.overlay);
+          const liveSrc = liveMedia?.meta?.src || liveMedia?.el?.currentSrc || liveMedia?.el?.src || '';
+          const liveSig = \`\${detected.mode}|\${liveContact}|\${liveSrc}\`;
+          if (liveSrc && liveSig !== activeWaStashSig) {
+            addWaLog('INFO', 'wa_slide_advanced', 'Status changed while saving; unlocking Stash button');
+            unlockWaStashOnTransition(t('bgContinuing'));
+          }
+        }
       } else {
         if (manualDockPinned && sawActiveViewerWhilePinned) {
           manualDockPinned = false;
@@ -2074,8 +2165,14 @@ export function generateExtraPlatformScripts(params: {
         }
         if (manualDockPinned) {
           renderDock('status');
-        } else if (existing && !stashBusy) {
-          existing.remove();
+        } else if (existing) {
+          if (stashBusy && activeWaStashPhase === 'save') {
+            unlockWaStashOnTransition('');
+          }
+          if (!stashBusy) {
+            existing.remove();
+            activeWaDockControls = null;
+          }
         }
       }
     } catch {
@@ -2835,6 +2932,12 @@ export function generateExtraPlatformScripts(params: {
   let activeLang = activeConfig.language === 'en' ? 'en' : 'id';
   let currentDockMode = '';
   let stashBusy = false;
+  let fbStashRunSeq = 0;
+  let activeFbStashRunId = 0;
+  let activeFbStashSig = '';
+  let activeFbStashPhase = '';
+  let activeFbStashWatchdog = null;
+  let activeFbDockResetBtn = null;
   let lastStoryContextSig = '';
   let activeDockContextEl = null;
   let activeDockSetStatus = null;
@@ -2859,6 +2962,7 @@ export function generateExtraPlatformScripts(params: {
       stashedDirect: 'Rusty memungut {kind} dari {author} ke "{folder}".',
       stashedSdFallback: 'Rusty memungut {kind} (SD cadangan) dari {author}.',
       stashedFallbackDirect: 'Tersimpan ke Downloads standar — izin folder utama perlu diperbarui sekali di Pengaturan.',
+      bgContinuing: 'Slide sebelumnya tetap disimpan di latar — siap Stash slide ini.',
       reconfirmFolderBtn: 'Buka Pengaturan Folder',
       dashOnlyErr: 'Video ini hanya menyediakan stream DASH terpisah (belum ada MP4 progresif tunggal).',
       notFoundErr: 'URL media belum tertangkap — putar sebentar atau muat ulang halaman lalu klik Stash lagi.',
@@ -2897,6 +3001,7 @@ export function generateExtraPlatformScripts(params: {
       stashedDirect: 'Rusty stashed {kind} from {author} into "{folder}".',
       stashedSdFallback: 'Rusty stashed {kind} (SD fallback) from {author}.',
       stashedFallbackDirect: 'Saved to standard Downloads — renew your unified Direct Folder permission once in Settings.',
+      bgContinuing: 'Previous slide is finishing in background — ready to Stash this slide.',
       reconfirmFolderBtn: 'Open Folder Settings',
       dashOnlyErr: 'This video only exposes a split DASH stream (no single progressive MP4 available).',
       notFoundErr: 'Media URL not captured yet — let it play briefly or refresh this tab, then click Stash.',
@@ -4051,6 +4156,18 @@ export function generateExtraPlatformScripts(params: {
     (document.head || document.documentElement).appendChild(style);
   }
 
+  function unlockFbStashOnTransition(reasonNote) {
+    if (activeFbStashWatchdog) {
+      clearTimeout(activeFbStashWatchdog);
+      activeFbStashWatchdog = null;
+    }
+    activeFbStashRunId = ++fbStashRunSeq;
+    activeFbStashPhase = '';
+    activeFbStashSig = '';
+    stashBusy = false;
+    activeFbDockResetBtn?.(reasonNote || '');
+  }
+
   function updateLiveStoryContextUi(route) {
     if (!activeDockContextEl || route?.mode !== 'story') return;
     const author = detectActiveStoryAuthor('');
@@ -4071,8 +4188,13 @@ export function generateExtraPlatformScripts(params: {
       activeDockContextEl.textContent = '';
       activeDockContextEl.style.display = 'none';
     }
-    // Clear stale status banner automatically whenever the user moves to a new slide or person
-    if (lastStoryContextSig && sig !== lastStoryContextSig && !stashBusy) {
+    // If Story advanced to another slide or profile while previous slide is saving in background.js,
+    // unlock immediately so the Stash button NEVER gets stuck on "Stashing..."!
+    if (stashBusy && activeFbStashPhase === 'save' && activeFbStashSig && sig !== activeFbStashSig) {
+      addFbLog('INFO', 'fb_slide_advanced', \`Slide changed while saving; unlocking Stash button\`);
+      unlockFbStashOnTransition(t('bgContinuing'));
+    } else if (lastStoryContextSig && sig !== lastStoryContextSig && !stashBusy) {
+      // Clear stale status banner automatically whenever the user moves to a new slide or person
       activeDockSetStatus?.('');
     }
     lastStoryContextSig = sig;
@@ -4081,7 +4203,10 @@ export function generateExtraPlatformScripts(params: {
   function renderDock(mode) {
     const existing = document.getElementById(DOCK_ID);
     if (existing && currentDockMode === mode) return existing;
-    if (existing) existing.remove();
+    if (existing) {
+      if (stashBusy) unlockFbStashOnTransition('');
+      existing.remove();
+    }
     currentDockMode = mode;
     lastStoryContextSig = '';
 
@@ -4398,15 +4523,41 @@ export function generateExtraPlatformScripts(params: {
       return { ...browserRes, ok: true, fallbackFromDirect };
     };
 
+    activeFbDockResetBtn = (noteMsg) => {
+      stashBtn.style.opacity = '1';
+      stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
+      const sp = stashBtn.querySelector('span');
+      if (sp) sp.textContent = t('stashBtn');
+      if (noteMsg) setStatus(noteMsg, 'ok');
+    };
+
     stashBtn.addEventListener('click', async () => {
       if (stashBusy) return;
       const route = parseFacebookMediaUrl(window.location.href);
       if (!route) return;
 
+      const runId = ++fbStashRunSeq;
+      activeFbStashRunId = runId;
+      activeFbStashPhase = 'resolve';
+      const startAuthor = route.mode === 'story' ? detectActiveStoryAuthor('') : '';
+      const startProg = route.mode === 'story' ? detectStoryProgressBarState() : { activeIndex: -1, totalSlides: 0 };
+      const startSig = route.mode === 'story'
+        ? \`\${route.bucketId}|\${route.storyId}|\${startAuthor}|\${startProg.activeIndex}/\${startProg.totalSlides}\`
+        : \`reel|\${route.reelId}\`;
+      activeFbStashSig = startSig;
       stashBusy = true;
       const labelSpan = stashBtn.querySelector('span');
       if (labelSpan) labelSpan.textContent = t('stashing');
       stashBtn.style.opacity = '0.75';
+
+      if (activeFbStashWatchdog) clearTimeout(activeFbStashWatchdog);
+      activeFbStashWatchdog = setTimeout(() => {
+        if (activeFbStashRunId !== runId) return;
+        addFbLog('WARN', 'fb_stash_watchdog', 'Unlocked stuck Stash button after 55s');
+        unlockFbStashOnTransition(t('bgContinuing'));
+      }, 55000);
+
+      const isCurrentRun = () => activeFbStashRunId === runId && document.body.contains(dock);
 
       try {
         addFbLog(
@@ -4417,20 +4568,26 @@ export function generateExtraPlatformScripts(params: {
         const resolved = await resolveCurrentFacebookMedia(route);
         if (resolved?.error === 'slide_not_synced') {
           addFbLog('WARN', 'fb_slide_not_synced', \`mode=\${route.mode} bucket=\${route.bucketId || '-'} story=\${route.storyId || '-'}\`);
-          if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('slideNotSyncedErr'), 'warn');
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('failed');
+            setStatus(t('slideNotSyncedErr'), 'warn');
+          }
           return;
         }
         if (resolved?.error === 'dash_only') {
           addFbLog('WARN', 'fb_dash_only', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'}\`);
-          if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('dashOnlyErr'), 'error');
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('failed');
+            setStatus(t('dashOnlyErr'), 'error');
+          }
           return;
         }
         if (!resolved?.url) {
           addFbLog('WARN', 'fb_not_indexed', \`mode=\${route.mode} id=\${route.storyId || route.reelId || 'feed'} indexed=\${mediaIndex.size}\`);
-          if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(t('notFoundErr'), 'error');
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('failed');
+            setStatus(t('notFoundErr'), 'error');
+          }
           return;
         }
 
@@ -4445,10 +4602,16 @@ export function generateExtraPlatformScripts(params: {
         const cooldown = checkRecentStashCooldown(recentStashes, assetFp, Date.now(), DUPLICATE_COOLDOWN_MS);
         if (cooldown.blocked) {
           addFbLog('WARN', 'fb_duplicate_cooldown', \`fp=\${assetFp} wait=\${cooldown.remainingSeconds}s\`);
-          if (labelSpan) labelSpan.textContent = t('cooldownBtn', { sec: cooldown.remainingSeconds });
-          stashBtn.style.background = 'linear-gradient(135deg,#b45309,#d97706)';
-          setStatus(t('duplicateCooldownErr', { sec: cooldown.remainingSeconds }), 'warn');
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('cooldownBtn', { sec: cooldown.remainingSeconds });
+            stashBtn.style.background = 'linear-gradient(135deg,#b45309,#d97706)';
+            setStatus(t('duplicateCooldownErr', { sec: cooldown.remainingSeconds }), 'warn');
+          }
           return;
+        }
+
+        if (isCurrentRun()) {
+          activeFbStashPhase = 'save';
         }
 
         const sourceTag = route.mode === 'story' ? 'fb_story' : 'fb_reel';
@@ -4480,44 +4643,57 @@ export function generateExtraPlatformScripts(params: {
 
         if (res?.ok) {
           recentStashes.set(assetFp, Date.now());
-          if (labelSpan) labelSpan.textContent = t('stashed');
-          stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
           const kindLabel = route.mode === 'story' ? 'Story' : 'Reel';
           addFbLog(
             'INFO',
             'fb_stash_ok',
             \`kind=\${kindLabel} author=\${baseItem.username} target=\${res.folderName ? 'direct:' + res.folderName : res.fallbackFromDirect ? 'browser_fallback' : 'browser'}\${usedSdFallback ? ' (SD)' : ''}\`
           );
-          if (res.fallbackFromDirect) {
-            setStatus(t('stashedFallbackDirect'), 'warn', true);
-          } else if (usedSdFallback) {
-            setStatus(t('stashedSdFallback', { kind: kindLabel, author: baseItem.username }), 'ok');
-          } else {
-            setStatus(
-              res.folderName
+          const doneMsg = res.fallbackFromDirect
+            ? t('stashedFallbackDirect')
+            : usedSdFallback
+              ? t('stashedSdFallback', { kind: kindLabel, author: baseItem.username })
+              : res.folderName
                 ? t('stashedDirect', { kind: kindLabel, author: baseItem.username, folder: res.folderName })
-                : t('stashedOk', { kind: kindLabel, author: baseItem.username }),
-              'ok'
-            );
+                : t('stashedOk', { kind: kindLabel, author: baseItem.username });
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('stashed');
+            stashBtn.style.background = 'linear-gradient(135deg,#059669,#10b981)';
+            setStatus(doneMsg, res.fallbackFromDirect ? 'warn' : 'ok', Boolean(res.fallbackFromDirect));
+          } else if (!stashBusy && document.body.contains(dock)) {
+            setStatus(doneMsg, res.fallbackFromDirect ? 'warn' : 'ok', Boolean(res.fallbackFromDirect));
           }
         } else {
           const errDetail = res?.error || res?.code || 'download_failed';
           addFbLog('ERR', 'fb_stash_fail', errDetail);
-          if (labelSpan) labelSpan.textContent = t('failed');
-          setStatus(formatFbError(errDetail), 'error');
+          if (isCurrentRun()) {
+            if (labelSpan) labelSpan.textContent = t('failed');
+            setStatus(formatFbError(errDetail), 'error');
+          }
         }
       } catch (err) {
         addFbLog('ERR', 'fb_stash_exc', err?.message || 'unknown');
-        if (labelSpan) labelSpan.textContent = t('failed');
-        setStatus(formatFbError(err), 'error');
+        if (isCurrentRun()) {
+          if (labelSpan) labelSpan.textContent = t('failed');
+          setStatus(formatFbError(err), 'error');
+        }
       } finally {
-        stashBusy = false;
-        stashBtn.style.opacity = '1';
-        setTimeout(() => {
-          const sp = stashBtn.querySelector('span');
-          if (sp && !stashBusy) sp.textContent = t('stashBtn');
-          stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
-        }, 2600);
+        if (activeFbStashRunId === runId) {
+          if (activeFbStashWatchdog) {
+            clearTimeout(activeFbStashWatchdog);
+            activeFbStashWatchdog = null;
+          }
+          activeFbStashPhase = '';
+          activeFbStashSig = '';
+          stashBusy = false;
+          stashBtn.style.opacity = '1';
+          setTimeout(() => {
+            if (activeFbStashRunId !== runId || stashBusy) return;
+            const sp = stashBtn.querySelector('span');
+            if (sp) sp.textContent = t('stashBtn');
+            stashBtn.style.background = 'linear-gradient(135deg,#e1306c,#f56040)';
+          }, 2600);
+        }
       }
     });
 
@@ -4547,11 +4723,16 @@ export function generateExtraPlatformScripts(params: {
         if (route.mode === 'story') {
           updateLiveStoryContextUi(route);
         }
-      } else if (existing && !stashBusy) {
+      } else if (existing) {
+        // Leaving Stories/Reels cleanly unlocks UI & removes dock; in-flight background.js save continues!
+        if (stashBusy) {
+          unlockFbStashOnTransition('');
+        }
         existing.remove();
         currentDockMode = '';
         activeDockContextEl = null;
         activeDockSetStatus = null;
+        activeFbDockResetBtn = null;
       }
     } catch {
       // Never throw inside route polling

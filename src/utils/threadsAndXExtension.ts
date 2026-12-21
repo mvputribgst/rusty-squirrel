@@ -1374,6 +1374,78 @@ export function generateThreadsAndXScripts(params: {
     return sanitizeUser(raw);
   }
 
+  function parseMediaArray(rawMediaList, tweetId) {
+    const media = [];
+    const seenUrls = new Set();
+    for (let i = 0; i < rawMediaList.length; i++) {
+      const m = rawMediaList[i];
+      if (!m || typeof m !== 'object') continue;
+      const mType = String(m.type || 'photo').toLowerCase();
+      const width = Number(m.original_info?.width || m.width) || 0;
+      const height = Number(m.original_info?.height || m.height) || 0;
+      const mediaId = String(m.id_str || m.id || \`\${tweetId}_\${i + 1}\`);
+
+      if (mType === 'video' || mType === 'animated_gif') {
+        const best = pickBestMp4Variant(m.video_info?.variants);
+        if (best && !seenUrls.has(best.url)) {
+          seenUrls.add(best.url);
+          media.push({
+            id: mediaId,
+            format: 'video',
+            mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
+            url: best.url,
+            width,
+            height,
+            ext: 'mp4',
+            bitrate: best.bitrate,
+          });
+        }
+      } else {
+        const rawUrl = normalizeHttpUrl(m.media_url_https || m.media_url);
+        if (rawUrl) {
+          const origUrl = upgradeImageToOrig(rawUrl);
+          if (origUrl && !seenUrls.has(origUrl)) {
+            seenUrls.add(origUrl);
+            media.push({
+              id: mediaId,
+              format: 'photo',
+              mediaType: 'photo',
+              url: origUrl,
+              width,
+              height,
+              ext: inferExt(origUrl, 'photo'),
+            });
+          }
+        }
+      }
+    }
+    return media;
+  }
+
+  function extractUnifiedCardMedia(node, tweetId) {
+    const cardLegacy = node?.card?.legacy || node?.card;
+    const bindings = cardLegacy?.binding_values;
+    if (!Array.isArray(bindings)) return [];
+    for (let i = 0; i < bindings.length; i++) {
+      const b = bindings[i];
+      if (!b || b.key !== 'unified_card') continue;
+      const rawJson = typeof b.value?.string_value === 'string' ? b.value.string_value : '';
+      if (!rawJson) continue;
+      try {
+        const parsed = JSON.parse(rawJson);
+        const entities = parsed?.media_entities;
+        if (entities && typeof entities === 'object') {
+          const list = Array.isArray(entities) ? entities : Object.values(entities);
+          const media = parseMediaArray(list, tweetId);
+          if (media.length > 0) return media;
+        }
+      } catch {
+        // ignore malformed card JSON
+      }
+    }
+    return [];
+  }
+
   function extractTweetsFromObject(rootObj) {
     const found = [];
     const seen = new WeakSet();
@@ -1397,52 +1469,29 @@ export function generateThreadsAndXScripts(params: {
             ? legacy.entities.media
             : [];
 
-        if (/^\\d{6,24}$/.test(tweetId) && rawMediaList.length > 0) {
-          const media = [];
-          for (let i = 0; i < rawMediaList.length; i++) {
-            const m = rawMediaList[i];
-            if (!m || typeof m !== 'object') continue;
-            const mType = String(m.type || 'photo').toLowerCase();
-            const width = Number(m.original_info?.width) || 0;
-            const height = Number(m.original_info?.height) || 0;
-            const mediaId = String(m.id_str || \`\${tweetId}_\${i + 1}\`);
-
-            if (mType === 'video' || mType === 'animated_gif') {
-              const best = pickBestMp4Variant(m.video_info?.variants);
-              if (best) {
-                media.push({
-                  id: mediaId,
-                  format: 'video',
-                  mediaType: mType === 'animated_gif' ? 'animated_gif' : 'video',
-                  url: best.url,
-                  width,
-                  height,
-                  ext: 'mp4',
-                  bitrate: best.bitrate,
-                });
-              }
-            } else {
-              const rawUrl = normalizeHttpUrl(m.media_url_https || m.media_url);
-              if (rawUrl) {
-                const origUrl = upgradeImageToOrig(rawUrl);
-                media.push({
-                  id: mediaId,
-                  format: 'photo',
-                  mediaType: 'photo',
-                  url: origUrl,
-                  width,
-                  height,
-                  ext: inferExt(origUrl, 'photo'),
-                });
-              }
-            }
+        if (/^\\d{6,24}$/.test(tweetId)) {
+          let media = rawMediaList.length > 0 ? parseMediaArray(rawMediaList, tweetId) : [];
+          if (media.length === 0) {
+            media = extractUnifiedCardMedia(node, tweetId);
           }
-
           if (media.length > 0) {
             found.push({
               tweetId,
               username: extractUsername(node) || 'x_user',
               takenAt: parseCreatedDate(legacy.created_at),
+              media,
+            });
+          }
+        }
+      } else if (Array.isArray(node.mediaDetails) && node.mediaDetails.length > 0) {
+        const tweetId = String(node.id_str || node.rest_id || '').trim();
+        if (/^\\d{6,24}$/.test(tweetId)) {
+          const media = parseMediaArray(node.mediaDetails, tweetId);
+          if (media.length > 0) {
+            found.push({
+              tweetId,
+              username: extractUsername(node) || 'x_user',
+              takenAt: parseCreatedDate(node.created_at),
               media,
             });
           }
@@ -1490,54 +1539,106 @@ export function generateThreadsAndXScripts(params: {
     }
   }
 
+  function ingestParsedObject(parsed) {
+    if (!parsed || typeof parsed !== 'object') return;
+    try {
+      rememberAndEmitTweets(extractTweetsFromObject(parsed));
+    } catch {
+      // ignore
+    }
+  }
+
   function ingestJsonText(text) {
     if (typeof text !== 'string' || text.length < 40 || text.length > MAX_PAYLOAD_CHARS) return;
-    if (!text.includes('extended_entities') && !text.includes('video_info') && !text.includes('media_url_https')) {
+    if (
+      !text.includes('extended_entities') &&
+      !text.includes('video_info') &&
+      !text.includes('media_url_https') &&
+      !text.includes('unified_card') &&
+      !text.includes('mediaDetails')
+    ) {
       return;
     }
     try {
       const parsed = JSON.parse(text);
-      rememberAndEmitTweets(extractTweetsFromObject(parsed));
+      ingestParsedObject(parsed);
     } catch {
       // ignore non-JSON
     }
   }
 
-  function probeTweetViaReactFiber(tweetId) {
-    if (!tweetId) return null;
-    try {
-      const articles = document.querySelectorAll('article[data-testid="tweet"]');
-      for (let i = 0; i < articles.length; i++) {
-        const art = articles[i];
-        if (!art.querySelector(\`a[href*="/status/\${CSS.escape(tweetId)}"]\`)) continue;
-        const keys = Object.keys(art);
-        for (let k = 0; k < keys.length; k++) {
-          const key = keys[k];
-          if (!key.startsWith('__reactFiber$') && !key.startsWith('__reactProps$')) continue;
-          let fiber = art[key];
-          for (let f = 0; fiber && f < 24; f++) {
-            const props = fiber.memoizedProps || fiber.pendingProps || fiber;
-            if (props && typeof props === 'object') {
-              const items = extractTweetsFromObject(props);
+  function probeElementFiberForTweet(el, tweetId) {
+    if (!el) return null;
+    const keys = Object.keys(el);
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k];
+      if (!key.startsWith('__reactFiber$') && !key.startsWith('__reactProps$')) continue;
+      let fiber = el[key];
+      for (let f = 0; fiber && f < 36; f++) {
+        const candidates = [fiber.memoizedProps, fiber.pendingProps, fiber.memoizedState];
+        for (let c = 0; c < candidates.length; c++) {
+          const obj = candidates[c];
+          if (obj && typeof obj === 'object') {
+            const items = extractTweetsFromObject(obj);
+            if (items.length > 0) {
+              rememberAndEmitTweets(items);
               const match = items.find((tw) => tw.tweetId === tweetId);
-              if (match) {
-                rememberAndEmitTweets(items);
-                return match;
-              }
+              if (match) return match;
             }
-            fiber = fiber.return || null;
           }
         }
+        fiber = fiber.return || null;
       }
-    } catch {
-      // ignore
     }
     return null;
   }
 
+  function probeTweetViaReactFiber(tweetId) {
+    if (!tweetId) return null;
+    try {
+      const matchedNodes = [];
+      const fallbackNodes = [];
+      const articles = document.querySelectorAll('article[data-testid="tweet"]');
+      for (let i = 0; i < articles.length; i++) {
+        const art = articles[i];
+        if (art.querySelector(\`a[href*="/status/\${CSS.escape(tweetId)}"]\`)) {
+          matchedNodes.push(art);
+          const vp = art.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
+          if (vp) matchedNodes.push(vp);
+        } else {
+          fallbackNodes.push(art);
+        }
+      }
+      const modals = document.querySelectorAll('[aria-modal="true"]');
+      for (let i = 0; i < modals.length; i++) {
+        matchedNodes.push(modals[i]);
+        const vp = modals[i].querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
+        if (vp) matchedNodes.push(vp);
+      }
+
+      for (let i = 0; i < matchedNodes.length; i++) {
+        const hit = probeElementFiberForTweet(matchedNodes[i], tweetId);
+        if (hit) return hit;
+      }
+      for (let i = 0; i < fallbackNodes.length; i++) {
+        const hit = probeElementFiberForTweet(fallbackNodes[i], tweetId);
+        if (hit) return hit;
+      }
+    } catch {
+      // ignore
+    }
+    return tweetsById.get(tweetId) || null;
+  }
+
   function isXApiUrl(url) {
     const s = String(url || '');
-    return s.includes('/i/api/') || s.includes('api.x.com') || s.includes('api.twitter.com');
+    return (
+      s.includes('/i/api/') ||
+      s.includes('/graphql/') ||
+      s.includes('/2/timeline/') ||
+      s.includes('api.x.com') ||
+      s.includes('api.twitter.com')
+    );
   }
 
   if (typeof window.fetch === 'function') {
@@ -1550,7 +1651,9 @@ export function generateThreadsAndXScripts(params: {
           try {
             if (!res || !res.ok) return;
             const ct = String(res.headers?.get('content-type') || '').toLowerCase();
-            if (!ct.includes('json')) return;
+            if (ct && (ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('font/'))) {
+              return;
+            }
             res
               .clone()
               .text()
@@ -1581,8 +1684,20 @@ export function generateThreadsAndXScripts(params: {
         if (isXApiUrl(this.__rustyXUrl)) {
           this.addEventListener('load', () => {
             try {
-              if (this.status >= 200 && this.status < 400 && typeof this.responseText === 'string') {
-                ingestJsonText(this.responseText);
+              if (this.status < 200 || this.status >= 400) return;
+              const rType = String(this.responseType || '').toLowerCase();
+              if (rType === 'json') {
+                if (this.response && typeof this.response === 'object') {
+                  ingestParsedObject(this.response);
+                }
+              } else if (rType === '' || rType === 'text') {
+                if (typeof this.responseText === 'string') {
+                  ingestJsonText(this.responseText);
+                }
+              } else if (rType === 'arraybuffer' && this.response instanceof ArrayBuffer) {
+                if (this.response.byteLength > 40 && this.response.byteLength <= MAX_PAYLOAD_CHARS) {
+                  ingestJsonText(new TextDecoder('utf-8').decode(this.response));
+                }
               }
             } catch {
               // ignore
@@ -1594,6 +1709,15 @@ export function generateThreadsAndXScripts(params: {
       }
       return origSend.apply(this, args);
     };
+  }
+
+  // Bootstrap from __INITIAL_STATE__ if already embedded by X SSR
+  try {
+    if (window.__INITIAL_STATE__ && typeof window.__INITIAL_STATE__ === 'object') {
+      ingestParsedObject(window.__INITIAL_STATE__);
+    }
+  } catch {
+    // ignore
   }
 
   window.addEventListener('message', (event) => {
@@ -1613,13 +1737,12 @@ export function generateThreadsAndXScripts(params: {
 
   const xContentJs = `// Rusty Squirrel — Twitter / X Stash Content Script v${extensionVersion}
 // 100% local & opt-in: injects inline Stash buttons on media Tweets (strict quote-tweet isolation)
-// + a collapsed-by-default Rusty · X utility & diagnostic dock.
+// + Lightbox support + syndication fallback + collapsed-by-default Rusty · X dock.
 (() => {
   if (window.__rustyXContentInstalled) return;
   window.__rustyXContentInstalled = true;
 
   const DEFAULT_CONFIG = ${defaultConfigJson};
-  const RUSTY_ICON_URL = ${JSON.stringify(embeddedRustyIconDataUrl)};
   const DOCK_ID = 'rusty-squirrel-x-dock';
   const STYLE_ID = 'rusty-squirrel-x-dock-style';
   const DOCK_COLLAPSED_KEY = 'rusty_squirrel_x_dock_collapsed_v2';
@@ -1686,6 +1809,17 @@ export function generateThreadsAndXScripts(params: {
   let dockLogDrawerEl = null;
   let dockLogOpen = false;
   let scanScheduled = false;
+
+  function createAcornSvg(size = 20) {
+    return (
+      \`<svg width="\${size}" height="\${size}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:block;flex-shrink:0;pointer-events:none;">\` +
+      '<path d="M12 3.2C12 2.5 12.6 2 13.4 2C14.1 2 14.7 2.4 14.9 3.1C14.1 3.4 13.4 4.1 13.1 5.1H11.5C11.6 4.3 11.8 3.7 12 3.2Z" fill="#d97706"/>' +
+      '<path d="M5.2 9.4C5.2 6.5 8.1 4.8 12 4.8C15.9 4.8 18.8 6.5 18.8 9.4C18.8 10.3 18.2 10.9 17.2 10.9H6.8C5.8 10.9 5.2 10.3 5.2 9.4Z" fill="#92400e"/>' +
+      '<path d="M6.9 10.9H17.1V13.4C17.1 17.3 14.8 20.4 12 21.8C9.2 20.4 6.9 17.3 6.9 13.4V10.9Z" fill="#f59e0b"/>' +
+      '<path d="M9.4 13.1C9.4 15.6 10.4 17.7 12 19.2" stroke="#fef3c7" stroke-width="1.35" stroke-linecap="round" opacity="0.65"/>' +
+      '</svg>'
+    );
+  }
 
   function t(key, vars = {}) {
     const lang = activeConfig.language === 'en' ? 'en' : 'id';
@@ -1838,17 +1972,27 @@ export function generateThreadsAndXScripts(params: {
   }
 
   /**
-   * Detects nested quote-tweet cards inside an article[data-testid="tweet"] so quote-tweet
-   * media never bleeds into the outer tweet's Stash extraction.
+   * Detects ONLY nested quote-tweet cards inside an article[data-testid="tweet"].
+   * Strictly excludes any container holding the outer tweet's primary author header
+   * or primary action bar so outer tweets are NEVER misclassified as quote cards.
    */
   function findQuoteCardContainers(article, ownTweetId) {
     const quotes = [];
+    if (!article) return quotes;
+    const primaryUser =
+      article.querySelector('[data-testid="User-Name"]') ||
+      article.querySelector('[data-testid="Tweet-User-Avatar"]');
     const roleLinks = article.querySelectorAll('div[role="link"][tabindex="0"], div[role="link"]');
     for (let i = 0; i < roleLinks.length; i++) {
       const box = roleLinks[i];
+      if (box === article) continue;
+      // Never classify an outer wrapper containing the article's own primary author header or action bar!
+      if (primaryUser && box.contains(primaryUser)) continue;
+      if (box.querySelector('[data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"]')) {
+        continue;
+      }
       const hasUserBlock = Boolean(box.querySelector('[data-testid="User-Name"], [data-testid="Tweet-User-Avatar"]'));
       if (!hasUserBlock) continue;
-      // Ensure it is truly a nested card (not the article itself)
       const statusLink = box.querySelector('a[href*="/status/"]');
       const parsed = statusLink ? parseStatusHref(statusLink.getAttribute('href') || '') : null;
       if (!parsed || !ownTweetId || parsed.tweetId !== ownTweetId) {
@@ -1866,30 +2010,39 @@ export function generateThreadsAndXScripts(params: {
   }
 
   function resolveOuterTweetIdentity(article) {
-    // 1. Prefer a status link wrapping <time> that is NOT inside a nested quote card
     const prelimQuotes = findQuoteCardContainers(article, '');
-    const timeLinks = article.querySelectorAll('a[href*="/status/"]');
-    for (let i = 0; i < timeLinks.length; i++) {
-      const a = timeLinks[i];
+    const statusLinks = article.querySelectorAll('a[href*="/status/"]');
+
+    // 1. Prefer a status link wrapping <time> that is NOT inside a nested quote card
+    for (let i = 0; i < statusLinks.length; i++) {
+      const a = statusLinks[i];
       if (!a.querySelector('time')) continue;
       if (isInsideAny(a, prelimQuotes)) continue;
       const parsed = parseStatusHref(a.getAttribute('href') || '');
       if (parsed?.tweetId) return parsed;
     }
 
-    // 2. Focal tweet on /<user>/status/<id> detail page often places timestamp without /status/ anchor inside header
+    // 2. Focal tweet on /<user>/status/<id> detail page
     const pageTarget = parseStatusHref(window.location.href);
     if (pageTarget?.tweetId) {
-      // Check if this article has the focal analytics/views link or matches page tweetId
       const selfLink = article.querySelector(\`a[href*="/status/\${CSS.escape(pageTarget.tweetId)}"]\`);
       if (selfLink && !isInsideAny(selfLink, prelimQuotes)) {
+        return pageTarget;
+      }
+      // On focal tweet detail view, if article has no conflicting outer <time> status link, treat as focal tweet
+      const hasOtherTimeLink = Array.from(statusLinks).some((a) => {
+        if (isInsideAny(a, prelimQuotes)) return false;
+        const p = parseStatusHref(a.getAttribute('href') || '');
+        return Boolean(p?.tweetId && p.tweetId !== pageTarget.tweetId);
+      });
+      if (!hasOtherTimeLink) {
         return pageTarget;
       }
     }
 
     // 3. Fallback to first non-quoted status link
-    for (let i = 0; i < timeLinks.length; i++) {
-      const a = timeLinks[i];
+    for (let i = 0; i < statusLinks.length; i++) {
+      const a = statusLinks[i];
       if (isInsideAny(a, prelimQuotes)) continue;
       const parsed = parseStatusHref(a.getAttribute('href') || '');
       if (parsed?.tweetId) return parsed;
@@ -1898,13 +2051,14 @@ export function generateThreadsAndXScripts(params: {
     return null;
   }
 
-  function extractDomMediaForTweet(article, tweetId) {
-    const quotes = findQuoteCardContainers(article, tweetId);
+  function extractDomMediaForTweet(container, tweetId, skipQuoteCheck = false) {
+    const quotes = skipQuoteCheck ? [] : findQuoteCardContainers(container, tweetId);
     const media = [];
     const seenUrls = new Set();
     let hasVideoOrGif = false;
+    let hasPhotoContainer = false;
 
-    const videoEls = article.querySelectorAll('[data-testid="videoPlayer"], [data-testid="videoComponent"], video');
+    const videoEls = container.querySelectorAll('[data-testid="videoPlayer"], [data-testid="videoComponent"], video');
     for (let i = 0; i < videoEls.length; i++) {
       const el = videoEls[i];
       if (isInsideAny(el, quotes)) continue;
@@ -1924,7 +2078,17 @@ export function generateThreadsAndXScripts(params: {
       }
     }
 
-    const photoImgs = article.querySelectorAll('[data-testid="tweetPhoto"] img, a[href*="/photo/"] img');
+    const photoContainers = container.querySelectorAll('[data-testid="tweetPhoto"], a[href*="/photo/"]');
+    for (let i = 0; i < photoContainers.length; i++) {
+      if (!isInsideAny(photoContainers[i], quotes)) {
+        hasPhotoContainer = true;
+        break;
+      }
+    }
+
+    const photoImgs = container.querySelectorAll(
+      '[data-testid="tweetPhoto"] img, a[href*="/photo/"] img, img[src*="pbs.twimg.com/media/"]'
+    );
     for (let i = 0; i < photoImgs.length; i++) {
       const img = photoImgs[i];
       if (isInsideAny(img, quotes)) continue;
@@ -1950,12 +2114,12 @@ export function generateThreadsAndXScripts(params: {
       });
     }
 
-    return { media, hasVideoOrGif };
+    return { media, hasVideoOrGif, hasPhotoContainer };
   }
 
-  function findOuterActionGroup(article, tweetId) {
-    const quotes = findQuoteCardContainers(article, tweetId);
-    const groups = article.querySelectorAll('div[role="group"]');
+  function findOuterActionGroup(container, tweetId, skipQuoteCheck = false) {
+    const quotes = skipQuoteCheck ? [] : findQuoteCardContainers(container, tweetId);
+    const groups = container.querySelectorAll('div[role="group"]');
     let best = null;
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
@@ -2070,20 +2234,40 @@ export function generateThreadsAndXScripts(params: {
     return { ...browserRes, ok: true, fallbackFromDirect };
   }
 
-  async function handleXStashClick(btn, article, target) {
+  async function handleXStashClick(btn, container, target, isLightbox = false) {
     if (btn.dataset.rsBusy === '1') return;
     btn.dataset.rsBusy = '1';
     patchInlineBtn(btn, 'busy', t('stashing'));
     const tweetId = target.tweetId;
 
     try {
-      addXLog('INFO', 'x_stash_start', \`id=\${tweetId} user=@\${target.username || '-'} mode=\${activeConfig.downloadMode || 'browser'}\`);
+      addXLog('INFO', 'x_stash_start', \`id=\${tweetId} user=@\${target.username || '-'} indexed=\${tweetIndex.size} mode=\${activeConfig.downloadMode || 'browser'}\`);
       let tw = tweetIndex.get(tweetId) || null;
-      const domFallback = extractDomMediaForTweet(article, tweetId);
+      const domFallback = extractDomMediaForTweet(container, tweetId, isLightbox);
+      let resolveSrc = tw?.media?.length ? 'hook' : 'dom';
 
       if (!tw || (domFallback.hasVideoOrGif && !tw.media.some((m) => m.format === 'video'))) {
         const probed = await probeTweetFromMainWorld(tweetId);
-        if (probed?.media?.length) tw = probed;
+        if (probed?.media?.length) {
+          tw = probed;
+          resolveSrc = 'fiber';
+        }
+      }
+
+      // Last-resort Syndication API fallback via background.js (works even if tab opened before enabling X!)
+      if (
+        (!tw?.media?.length && domFallback.media.length === 0) ||
+        (domFallback.hasVideoOrGif && !tw?.media?.some((m) => m.format === 'video') && !domFallback.media.some((m) => m.format === 'video'))
+      ) {
+        const synRes = await sendRuntimeMessageSafe(
+          { type: 'RUSTY_SQUIRREL_FETCH_X_TWEET', tweetId },
+          12000
+        );
+        if (synRes?.ok && synRes.tweet?.media?.length) {
+          tw = synRes.tweet;
+          tweetIndex.set(tweetId, tw);
+          resolveSrc = 'syndication';
+        }
       }
 
       const username = tw?.username && tw.username !== 'x_user' ? tw.username : target.username || 'x_user';
@@ -2092,7 +2276,7 @@ export function generateThreadsAndXScripts(params: {
 
       if (!rawMedia || rawMedia.length === 0) {
         const msg = domFallback.hasVideoOrGif ? t('videoNotIndexed') : t('noMedia');
-        addXLog('WARN', domFallback.hasVideoOrGif ? 'x_video_not_indexed' : 'x_no_media', \`id=\${tweetId}\`);
+        addXLog('WARN', domFallback.hasVideoOrGif ? 'x_video_not_indexed' : 'x_no_media', \`id=\${tweetId} indexed=\${tweetIndex.size}\`);
         patchInlineBtn(btn, 'error', t('retry'));
         setDockStatus(msg, 'warn');
         return;
@@ -2114,7 +2298,7 @@ export function generateThreadsAndXScripts(params: {
         takenAt,
       }));
 
-      addXLog('INFO', 'x_resolved', \`id=\${tweetId} user=@\${username} items=\${items.length} src=\${tw?.media?.length ? 'hook' : 'dom'}\`);
+      addXLog('INFO', 'x_resolved', \`id=\${tweetId} user=@\${username} items=\${items.length} src=\${resolveSrc}\`);
       const res = await dispatchBatch(items, 'x_stash');
       if (res?.code === 'context_invalidated') {
         patchInlineBtn(btn, 'error', t('retry'));
@@ -2146,24 +2330,9 @@ export function generateThreadsAndXScripts(params: {
     }
   }
 
-  function injectInlineButtonIntoTweet(article) {
-    const target = resolveOuterTweetIdentity(article);
-    if (!target?.tweetId) return;
-
-    const actionGroup = findOuterActionGroup(article, target.tweetId);
-    if (!actionGroup) return;
-
-    if (actionGroup.querySelector(\`button[data-rusty-x-id="\${CSS.escape(target.tweetId)}"]\`)) {
-      return;
-    }
-
-    const cached = tweetIndex.get(target.tweetId);
-    const domCheck = cached?.media?.length ? null : extractDomMediaForTweet(article, target.tweetId);
-    const hasMedia = Boolean(cached?.media?.length || domCheck?.media?.length || domCheck?.hasVideoOrGif);
-    if (!hasMedia) return;
-
+  function createStashButtonWrap(container, target, isLightbox = false) {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:inline-flex;align-items:center;margin-left:6px;flex-shrink:0;';
+    wrap.style.cssText = 'display:inline-flex;align-items:center;margin-left:6px;flex-shrink:0;position:relative;z-index:3;';
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -2184,14 +2353,62 @@ export function generateThreadsAndXScripts(params: {
       patchInlineBtn(btn, 'stashed', t('stashed'));
     }
 
+    // Stop pointerdown/mousedown too so X's outer tweet click-to-open-detail handler NEVER hijacks Stash!
+    const stopNav = (e) => {
+      e.stopPropagation();
+    };
+    btn.addEventListener('pointerdown', stopNav);
+    btn.addEventListener('mousedown', stopNav);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      handleXStashClick(btn, article, target);
+      handleXStashClick(btn, container, target, isLightbox);
     });
 
     wrap.appendChild(btn);
-    actionGroup.appendChild(wrap);
+    return wrap;
+  }
+
+  function injectInlineButtonIntoTweet(article) {
+    const target = resolveOuterTweetIdentity(article);
+    if (!target?.tweetId) return;
+
+    const actionGroup = findOuterActionGroup(article, target.tweetId, false);
+    if (!actionGroup) return;
+
+    if (actionGroup.querySelector(\`button[data-rusty-x-id="\${CSS.escape(target.tweetId)}"]\`)) {
+      return;
+    }
+
+    const cached = tweetIndex.get(target.tweetId);
+    const domCheck = cached?.media?.length ? null : extractDomMediaForTweet(article, target.tweetId, false);
+    const hasMedia = Boolean(
+      cached?.media?.length ||
+      domCheck?.media?.length ||
+      domCheck?.hasVideoOrGif ||
+      domCheck?.hasPhotoContainer
+    );
+    if (!hasMedia) return;
+
+    actionGroup.appendChild(createStashButtonWrap(article, target, false));
+  }
+
+  function injectInlineButtonIntoLightbox() {
+    const pageTarget = parseStatusHref(window.location.href);
+    if (!pageTarget?.tweetId) return;
+    const modals = document.querySelectorAll('[aria-modal="true"]');
+    for (let i = 0; i < modals.length; i++) {
+      const modal = modals[i];
+      if (modal.querySelector('article[data-testid="tweet"]')) continue;
+      const actionGroup = findOuterActionGroup(modal, pageTarget.tweetId, true);
+      if (!actionGroup) continue;
+      if (actionGroup.querySelector(\`button[data-rusty-x-id="\${CSS.escape(pageTarget.tweetId)}"]\`)) continue;
+      const domCheck = extractDomMediaForTweet(modal, pageTarget.tweetId, true);
+      if (!tweetIndex.get(pageTarget.tweetId)?.media?.length && !domCheck.media.length && !domCheck.hasVideoOrGif && !domCheck.hasPhotoContainer) {
+        continue;
+      }
+      actionGroup.appendChild(createStashButtonWrap(modal, pageTarget, true));
+    }
   }
 
   function scanTweets() {
@@ -2199,6 +2416,7 @@ export function generateThreadsAndXScripts(params: {
     for (let i = 0; i < articles.length; i++) {
       injectInlineButtonIntoTweet(articles[i]);
     }
+    injectInlineButtonIntoLightbox();
   }
 
   function scheduleScan() {
@@ -2212,12 +2430,16 @@ export function generateThreadsAndXScripts(params: {
 
   function ensureXDockResetStyle() {
     if (document.getElementById(STYLE_ID)) return;
-    const st = document.createElement('style');
-    st.id = STYLE_ID;
-    st.textContent =
-      \`#\${DOCK_ID}, #\${DOCK_ID} * { box-sizing: border-box !important; }\\n\` +
-      \`#\${DOCK_ID} * { max-width: 100%; }\`;
-    (document.head || document.documentElement).appendChild(st);
+    try {
+      const st = document.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent =
+        \`#\${DOCK_ID}, #\${DOCK_ID} * { box-sizing: border-box !important; }\\n\` +
+        \`#\${DOCK_ID} * { max-width: 100%; }\`;
+      (document.head || document.documentElement).appendChild(st);
+    } catch {
+      // Inline styles on dock elements still guarantee containment even under strict CSP
+    }
   }
 
   function clampDock(dock) {
@@ -2249,32 +2471,25 @@ export function generateThreadsAndXScripts(params: {
     acornBtn.title = t('expandTitle');
     acornBtn.style.cssText =
       'width:36px;height:36px;padding:0;border:none;border-radius:999px;background:transparent;display:flex;align-items:center;justify-content:center;cursor:grab;overflow:hidden;flex-shrink:0;';
-    const acornImg = document.createElement('img');
-    acornImg.src = RUSTY_ICON_URL;
-    acornImg.alt = 'Rusty';
-    acornImg.draggable = false;
-    acornImg.style.cssText = 'width:24px;height:24px;border-radius:6px;pointer-events:none;display:block;';
-    acornBtn.appendChild(acornImg);
+    acornBtn.innerHTML = createAcornSvg(22);
 
     const expandedWrap = document.createElement('div');
     expandedWrap.dataset.rustyXExpanded = '1';
     expandedWrap.style.cssText =
-      'display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;max-height:calc(100vh - 44px);overflow-y:auto;overflow-x:hidden;';
+      'display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;max-height:calc(100vh - 44px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;';
 
     const headerRow = document.createElement('div');
     headerRow.style.cssText =
       'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;width:100%;min-width:0;cursor:grab;';
     const titleWrap = document.createElement('div');
     titleWrap.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;';
-    const miniImg = document.createElement('img');
-    miniImg.src = RUSTY_ICON_URL;
-    miniImg.alt = 'Rusty';
-    miniImg.draggable = false;
-    miniImg.style.cssText = 'width:20px;height:20px;border-radius:5px;flex-shrink:0;';
+    const miniIconWrap = document.createElement('span');
+    miniIconWrap.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;';
+    miniIconWrap.innerHTML = createAcornSvg(18);
     const titleEl = document.createElement('span');
     titleEl.textContent = t('dockTitle');
     titleEl.style.cssText = 'font-size:12.5px;font-weight:700;color:#fbbf24;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-    titleWrap.append(miniImg, titleEl);
+    titleWrap.append(miniIconWrap, titleEl);
 
     const actions = document.createElement('div');
     actions.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-left:auto;';
@@ -2294,7 +2509,7 @@ export function generateThreadsAndXScripts(params: {
       sendRuntimeMessageSafe({ type: 'RUSTY_SQUIRREL_OPEN_DIRECT_FOLDER_PICKER' }, 5000);
     });
 
-    dockLogToggleBtn = makeSmallBtn(\`\${t('logBtn')} (0)\`, t('logTitle'));
+    dockLogToggleBtn = makeSmallBtn(\`\${t('logBtn')} (\${diagLogs.length})\`, t('logTitle'));
     const collapseBtn = makeSmallBtn('–', t('collapseTitle'));
     actions.append(folderBtn, dockLogToggleBtn, collapseBtn);
     headerRow.append(titleWrap, actions);
@@ -2369,7 +2584,7 @@ export function generateThreadsAndXScripts(params: {
       let origL = 0;
       let origT = 0;
       handleEl.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.target?.closest?.('button') !== handleEl && handleEl !== headerRow) return;
+        if (e.button !== 0) return;
         if (handleEl === headerRow && e.target?.closest?.('button')) return;
         dragging = true;
         moved = false;
@@ -2452,6 +2667,7 @@ export function generateThreadsAndXScripts(params: {
     }
     hydrateStashedHistory(stored?.[HISTORY_KEY]);
     mountXDock();
+    addXLog('INFO', 'x_ready', \`host=\${window.location.hostname} path=\${window.location.pathname}\`);
     scheduleScan();
   });
 
@@ -2481,6 +2697,10 @@ export function generateThreadsAndXScripts(params: {
     scheduleScan();
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(() => {
+    if (!document.getElementById(DOCK_ID)) mountXDock();
+    scanTweets();
+  }, 1500);
   window.addEventListener('resize', () => clampDock(document.getElementById(DOCK_ID)));
 })();
 `;

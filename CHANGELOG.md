@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.1] - 2026-12-21
+
+### Fixed
+- **Twitter / X Stash Reliability (`x_hook.js`, `x_content.js`, `background.js`, `platformStash.ts`)**:
+  - Fixed `x_hook.js` XHR interception throwing `InvalidStateError` when X sets `xhr.responseType = 'json'` (now reads `this.response` directly, plus `text`/`arraybuffer` and `window.__INITIAL_STATE__`), and expanded extraction to cover `unified_card` media entities, syndication `mediaDetails`, and deep React Fiber `memoizedProps` + `memoizedState` probing.
+  - Fixed `findQuoteCardContainers` in `x_content.js` falsely matching outer tweet containers by strictly excluding any `div[role="link"]` containing the primary author header or outer action bar.
+  - Stopped `pointerdown`/`mousedown` propagation on inline Stash buttons so X's outer tweet navigation handler never hijacks clicks, added Lightbox modal (`[aria-modal="true"]`) and lazy-loaded photo container detection, switched dock icons to CSP-safe inline Acorn SVG, and added a `background.js` syndication fallback (`RUSTY_SQUIRREL_FETCH_X_TWEET`) so video/GIF Stash works even on tabs opened before enabling X.
+- **Stuck "Stashing..." Recovery Across Slide & Status Transitions (`background.js`, `fb_content.js`, `content.js`, `wa_content.js`)**:
+  - Added `AbortController` connection (`25s`), stream-stall (`20s`), and total (`90s`) timeouts to `background.js::fetchMediaAsBytes` so stalled CDN streams can never hang Direct Folder or ZIP downloads indefinitely.
+  - Added run-token guards, two-phase slide/status-transition unlocking, clean viewer-exit teardown, and `55s` safety watchdogs across **Facebook Stories**, **Instagram Stories**, and **WhatsApp Web Status**: when a Story or Status auto-advances to the next slide/profile while a previous slow download is still finishing in `background.js`, the Stash button immediately unlocks for the new slide while the previous save completes silently in the background.
+
 ## [1.18.0] - 2026-12-20
 
 ### Added
