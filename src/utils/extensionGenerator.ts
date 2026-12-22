@@ -2,6 +2,7 @@ import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
 import { getActiveExtensionVersion } from './extensionVersion';
 import { generateExtraPlatformScripts } from './extraPlatformsExtension';
 import { generateThreadsAndXScripts } from './threadsAndXExtension';
+import { generateTikTokScripts } from './tiktokExtension';
 import { generateDuplicateScannerPage } from './duplicateScannerPageGenerator';
 import type { FolderSettings } from './rustEngine';
 import type { ZipFileEntry } from './zipBuilder';
@@ -75,6 +76,12 @@ export function generateExtensionFiles(
         'https://*.x.com/*',
         'https://*.twitter.com/*',
         'https://*.twimg.com/*',
+        'https://*.tiktok.com/*',
+        'https://*.tiktokcdn.com/*',
+        'https://*.tiktokcdn-us.com/*',
+        'https://*.tiktokcdn-eu.com/*',
+        'https://*.tiktokv.com/*',
+        'https://*.tiktokv.us/*',
       ],
       action: {
         default_popup: 'popup.html',
@@ -481,6 +488,15 @@ const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
 const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
 const X_PAGE_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*'];
 const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
+const TIKTOK_PAGE_ORIGINS = ['https://*.tiktok.com/*'];
+const TIKTOK_HOST_ORIGINS = [
+  'https://*.tiktok.com/*',
+  'https://*.tiktokcdn.com/*',
+  'https://*.tiktokcdn-us.com/*',
+  'https://*.tiktokcdn-eu.com/*',
+  'https://*.tiktokv.com/*',
+  'https://*.tiktokv.us/*',
+];
 const BG_DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
 const MAX_BG_DIAG_LOGS = 1500;
 let extraPlatformSyncChain = Promise.resolve();
@@ -506,6 +522,9 @@ function isTabMatchingExtraPlatform(tabUrl, platform) {
         host === 'twitter.com' ||
         host.endsWith('.twitter.com')
       );
+    }
+    if (platform === 'tiktok') {
+      return host === 'tiktok.com' || host.endsWith('.tiktok.com');
     }
     return false;
   } catch {
@@ -572,7 +591,9 @@ async function injectScriptsIntoMatchingTabs(origins, hookFile, contentFile, pla
             ? 'TH'
             : platform === 'x'
               ? 'X'
-              : 'EXT';
+              : platform === 'tiktok'
+                ? 'TT'
+                : 'EXT';
     for (const tab of tabMap.values()) {
       try {
         await chrome.scripting.executeScript({
@@ -613,10 +634,11 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
   const fbGranted = await hasOriginsPermission(FB_HOST_ORIGINS);
   const thGranted = await hasOriginsPermission(THREADS_HOST_ORIGINS);
   const xGranted = await hasOriginsPermission(X_HOST_ORIGINS);
+  const ttGranted = await hasOriginsPermission(TIKTOK_HOST_ORIGINS);
 
   if (!chrome.scripting?.registerContentScripts) {
     await appendExtraDiagLog('SYS', 'ERR', 'scripting_unavailable', 'chrome.scripting API unavailable');
-    return { ok: false, waGranted, fbGranted, thGranted, xGranted, error: 'scripting_unavailable' };
+    return { ok: false, waGranted, fbGranted, thGranted, xGranted, ttGranted, error: 'scripting_unavailable' };
   }
 
   const managedIds = [
@@ -628,6 +650,8 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
     'rusty-th-content',
     'rusty-x-hook',
     'rusty-x-content',
+    'rusty-tt-hook',
+    'rusty-tt-content',
   ];
 
   try {
@@ -714,6 +738,22 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
       world: 'ISOLATED',
       persistAcrossSessions: true,
     });
+    ensureScript(ttGranted, {
+      id: 'rusty-tt-hook',
+      matches: TIKTOK_PAGE_ORIGINS,
+      js: ['tt_hook.js'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      persistAcrossSessions: true,
+    });
+    ensureScript(ttGranted, {
+      id: 'rusty-tt-content',
+      matches: TIKTOK_PAGE_ORIGINS,
+      js: ['tt_content.js'],
+      runAt: 'document_idle',
+      world: 'ISOLATED',
+      persistAcrossSessions: true,
+    });
 
     if (toUnregister.length > 0) {
       await chrome.scripting.unregisterContentScripts({ ids: toUnregister });
@@ -756,13 +796,21 @@ async function syncExtraPlatformScriptsInternal(options = {}) {
           'x'
         );
       }
+      if (ttGranted && (!options.platform || options.platform === 'tiktok')) {
+        injectedTabs += await injectScriptsIntoMatchingTabs(
+          TIKTOK_PAGE_ORIGINS,
+          'tt_hook.js',
+          'tt_content.js',
+          'tiktok'
+        );
+      }
     }
 
-    return { ok: true, waGranted, fbGranted, thGranted, xGranted, injectedTabs };
+    return { ok: true, waGranted, fbGranted, thGranted, xGranted, ttGranted, injectedTabs };
   } catch (err) {
     const errMsg = err?.message || 'sync_failed';
     await appendExtraDiagLog('SYS', 'ERR', 'script_sync', errMsg);
-    return { ok: false, waGranted, fbGranted, thGranted, xGranted, error: errMsg };
+    return { ok: false, waGranted, fbGranted, thGranted, xGranted, ttGranted, error: errMsg };
   }
 }
 
@@ -843,6 +891,7 @@ function buildPath(item, config) {
   else if (platform === 'facebook') folders.push('Facebook');
   else if (platform === 'threads') folders.push('Threads');
   else if (platform === 'x') folders.push('X');
+  else if (platform === 'tiktok') folders.push('TikTok');
 
   const fallbackUser =
     platform === 'whatsapp'
@@ -853,7 +902,9 @@ function buildPath(item, config) {
           ? 'threads_user'
           : platform === 'x'
             ? 'x_user'
-            : 'instagram_user';
+            : platform === 'tiktok'
+              ? 'tiktok_user'
+              : 'instagram_user';
 
   if (config.groupByUsername) folders.push(sanitizeSegment(item.username) || fallbackUser);
   if (config.groupByCategory) folders.push(resolveCategoryFolder(item.category, item.format));
@@ -876,7 +927,9 @@ function buildPath(item, config) {
           ? 'th'
           : platform === 'x'
             ? 'x'
-            : 'ig';
+            : platform === 'tiktok'
+              ? 'tt'
+              : 'ig';
   const user = sanitizeSegment(item.username || userPrefixFallback);
   const res = item.width && item.height ? \`\${item.width}x\${item.height}\` : 'HD';
 
@@ -1202,6 +1255,15 @@ function buildZipBundleFilename(source, username, itemCount, dateStr, partIndex 
   return \`rusty_squirrel_\${safeSource}_\${safeUser}_\${safeDate}_\${count}files\${partSuffix}.zip\`;
 }
 
+function isTikTokCdnUrl(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl || '')).hostname.toLowerCase();
+    return /(?:^|\\.)(?:tiktok\\.com|tiktokcdn(?:-us|-eu)?\\.com|tiktokv\\.(?:com|us))$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchMediaAsBytes(url, onProgress = null) {
   const CONNECT_TIMEOUT_MS = 25000;
   const STALL_TIMEOUT_MS = 20000;
@@ -1231,7 +1293,8 @@ async function fetchMediaAsBytes(url, onProgress = null) {
   totalTimer = armAbort('Download exceeded maximum timeout', TOTAL_TIMEOUT_MS);
 
   try {
-    const res = await fetch(url, { credentials: 'omit', signal: controller.signal });
+    const creds = isTikTokCdnUrl(url) ? 'include' : 'omit';
+    const res = await fetch(url, { credentials: creds, signal: controller.signal });
     if (connectTimer) {
       clearTimeout(connectTimer);
       connectTimer = null;
@@ -1318,21 +1381,25 @@ async function downloadMediaAsZipBundle(items, config, options = {}, tabId = nul
     const relPath = buildPath(item, config);
     const pid = String(item.parentMediaId || item.pk || item.shortcode || item.id || '').trim();
     try {
-      const bytes = await fetchMediaAsBytes(item.url, (loaded, total) => {
-        emitFileProgress(tabId, {
-          source,
-          phase: 'zip_fetch',
-          fileIndex: i + 1,
-          totalFiles: validItems.length,
-          completedCount,
-          processedCount,
-          completedParentsCount: liveCompletedParents.size,
-          parentMediaId: pid,
-          filename: relPath,
-          bytesReceived: loaded,
-          totalBytes: total,
-        });
-      });
+      const bytes = await fetchMediaAsBytesWithRetry(
+        item.url,
+        (loaded, total) => {
+          emitFileProgress(tabId, {
+            source,
+            phase: 'zip_fetch',
+            fileIndex: i + 1,
+            totalFiles: validItems.length,
+            completedCount,
+            processedCount,
+            completedParentsCount: liveCompletedParents.size,
+            parentMediaId: pid,
+            filename: relPath,
+            bytesReceived: loaded,
+            totalBytes: total,
+          });
+        },
+        item.backupUrls
+      );
       fetched.push({ item, pid, relPath, bytes });
       completedCount++;
       processedCount++;
@@ -1758,14 +1825,24 @@ async function resolveUniqueFileHandleBg(dirHandle, filename, conflictAction) {
   };
 }
 
-async function fetchMediaAsBytesWithRetry(url, onProgress = null) {
+async function fetchMediaAsBytesWithRetry(url, onProgress = null, backupUrls = []) {
+  const candidates = [
+    url,
+    ...(Array.isArray(backupUrls)
+      ? backupUrls.filter((u) => typeof u === 'string' && u && u !== url && !u.startsWith('blob:'))
+      : []),
+  ];
   let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      return await fetchMediaAsBytes(url, onProgress);
-    } catch (err) {
-      lastErr = err;
-      if (attempt < 2) await sleep(650);
+  for (let c = 0; c < candidates.length; c++) {
+    const targetUrl = candidates[c];
+    const maxAttempts = c === 0 ? 2 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fetchMediaAsBytes(targetUrl, onProgress);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) await sleep(650);
+      }
     }
   }
   throw lastErr || new Error('media fetch failed');
@@ -1826,21 +1903,25 @@ async function writeItemsToExtensionDirHandle(items, options = {}, tabId = null)
     });
 
     try {
-      const bytes = await fetchMediaAsBytesWithRetry(item.url, (loaded, total) => {
-        emitFileProgress(tabId, {
-          source,
-          phase: 'downloading',
-          fileIndex: globalIdx,
-          totalFiles: batchTotalFiles,
-          completedCount,
-          processedCount,
-          completedParentsCount: completedParentSet.size,
-          parentMediaId: pid,
-          filename,
-          bytesReceived: loaded,
-          totalBytes: total,
-        });
-      });
+      const bytes = await fetchMediaAsBytesWithRetry(
+        item.url,
+        (loaded, total) => {
+          emitFileProgress(tabId, {
+            source,
+            phase: 'downloading',
+            fileIndex: globalIdx,
+            totalFiles: batchTotalFiles,
+            completedCount,
+            processedCount,
+            completedParentsCount: completedParentSet.size,
+            parentMediaId: pid,
+            filename,
+            bytesReceived: loaded,
+            totalBytes: total,
+          });
+        },
+        item.backupUrls
+      );
 
       let curDir = handle;
       for (const seg of dirs) {
@@ -1978,8 +2059,11 @@ function decodeDataUrlToUint8Array(dataUrl) {
 
 async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
   const rawUrl = String(dataUrl || '');
+  const logTag = String(source || '').startsWith('tt_') || item?.platform === 'tiktok' ? 'TT' : 'WA';
+  const defaultUser = item?.platform === 'tiktok' ? 'tiktok_user' : 'whatsapp_contact';
+  const defaultCat = item?.platform === 'tiktok' ? 'post' : 'status';
   if (!rawUrl.startsWith('data:') || rawUrl.indexOf(',') < 0 || rawUrl.length < 20) {
-    await appendExtraDiagLog('WA', 'ERR', 'invalid_data_url', 'Missing or empty media data URL');
+    await appendExtraDiagLog(logTag, 'ERR', 'invalid_data_url', 'Missing or empty media data URL');
     return { ok: false, code: 'invalid_data', error: 'Invalid media data' };
   }
   const stored = await chrome.storage.local.get('rustySquirrelConfig');
@@ -2020,10 +2104,10 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
           {
             id: \`data_direct_\${Date.now()}\`,
             timestamp: new Date().toISOString(),
-            username: String(item?.username || 'whatsapp_contact'),
-            category: String(item?.category || 'status'),
+            username: String(item?.username || defaultUser),
+            category: String(item?.category || defaultCat),
             shortcode: String(item?.shortcode || ''),
-            parentMediaId: String(item?.id || ''),
+            parentMediaId: String(item?.parentMediaId || item?.id || ''),
             format: item?.format === 'video' ? 'video' : 'photo',
             filename: displayPath,
             source: \`\${source}:direct\`,
@@ -2042,7 +2126,7 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
     } catch (err) {
       fallbackFromDirect = true;
       await appendExtraDiagLog(
-        'WA',
+        logTag,
         'WARN',
         'direct_write_fallback',
         err?.message || 'Direct folder write failed, falling back to browser download'
@@ -2058,7 +2142,7 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
       saveAs: false,
     });
     if (typeof downloadId !== 'number') {
-      await appendExtraDiagLog('WA', 'ERR', 'download_no_id', 'chrome.downloads.download returned no ID');
+      await appendExtraDiagLog(logTag, 'ERR', 'download_no_id', 'chrome.downloads.download returned no ID');
       return {
         ok: false,
         code: 'download_failed',
@@ -2075,10 +2159,10 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
         {
           id: \`data_\${Date.now()}_\${downloadId}\`,
           timestamp: new Date().toISOString(),
-          username: String(item?.username || 'whatsapp_contact'),
-          category: String(item?.category || 'status'),
+          username: String(item?.username || defaultUser),
+          category: String(item?.category || defaultCat),
           shortcode: String(item?.shortcode || ''),
-          parentMediaId: String(item?.id || ''),
+          parentMediaId: String(item?.parentMediaId || item?.id || ''),
           format: item?.format === 'video' ? 'video' : 'photo',
           filename: relPath,
           source,
@@ -2087,7 +2171,7 @@ async function saveDataUrlItem(item, dataUrl, source = 'wa_status') {
       ]);
     } else {
       await appendExtraDiagLog(
-        'WA',
+        logTag,
         'ERR',
         'download_interrupted',
         waitRes?.error || 'Download did not complete'
@@ -11483,7 +11567,15 @@ const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
 const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
 const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
-let activeExtraPlatform = null; // 'facebook' | 'whatsapp' | 'threads' | 'x' | null
+const TIKTOK_HOST_ORIGINS = [
+  'https://*.tiktok.com/*',
+  'https://*.tiktokcdn.com/*',
+  'https://*.tiktokcdn-us.com/*',
+  'https://*.tiktokcdn-eu.com/*',
+  'https://*.tiktokv.com/*',
+  'https://*.tiktokv.us/*',
+];
+let activeExtraPlatform = null; // 'facebook' | 'whatsapp' | 'threads' | 'x' | 'tiktok' | null
 
 const POPUP_I18N = {
   id: {
@@ -11555,6 +11647,11 @@ const POPUP_I18N = {
     xEnableBtn: 'Aktifkan di Twitter / X',
     xActive: '✓ Rusty aktif di Twitter/X. Klik tombol Stash di bilah bawah tweet media atau buka dock Rusty · X. (Muat ulang tab bila video belum terindeks).',
     xRefreshBtn: 'Segarkan Tombol & Dock',
+    ttTitle: 'TikTok Posts & Stories (tiktok.com)',
+    ttNeedEnable: 'Izin TikTok bersifat opsional dan belum aktif. Klik tombol di bawah untuk mengaktifkan tombol Stash video tanpa watermark, slide foto (foto saja) & Story web TikTok.',
+    ttEnableBtn: 'Aktifkan di TikTok',
+    ttActive: '✓ Rusty aktif di TikTok. Klik tombol Stash pada postingan/Story atau buka dock Rusty · TikTok.',
+    ttRefreshBtn: 'Segarkan Tombol & Dock',
     extraEnabling: 'Mengaktifkan izin...',
     extraDenied: 'Izin ditolak browser — fitur tetap nonaktif.',
     extraRefreshed: '✓ Dock disegarkan pada tab aktif.',
@@ -11628,6 +11725,11 @@ const POPUP_I18N = {
     xEnableBtn: 'Enable on Twitter / X',
     xActive: '✓ Rusty is active on Twitter/X. Click the Stash button on any media tweet or expand the Rusty · X dock. (Reload tab once if a video was loaded earlier).',
     xRefreshBtn: 'Refresh Buttons & Dock',
+    ttTitle: 'TikTok Posts & Stories (tiktok.com)',
+    ttNeedEnable: 'TikTok support is opt-in and not enabled yet. Click below to enable Stash for no-watermark videos, photo slides (photos only) & web Stories.',
+    ttEnableBtn: 'Enable on TikTok',
+    ttActive: '✓ Rusty is active on TikTok. Click inline Stash on any post/Story or expand the Rusty · TikTok dock.',
+    ttRefreshBtn: 'Refresh Buttons & Dock',
     extraEnabling: 'Requesting permission...',
     extraDenied: 'Permission declined — feature remains off.',
     extraRefreshed: '✓ Dock refreshed on this tab.',
@@ -11676,6 +11778,9 @@ function detectExtraPlatformTab(rawUrl) {
     ) {
       return { platform: 'x', onMediaRoute: false };
     }
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+      return { platform: 'tiktok', onMediaRoute: false };
+    }
   } catch {
     // Ignore non-URL tabs
   }
@@ -11686,6 +11791,7 @@ function getExtraPlatformOrigins(platform) {
   if (platform === 'facebook') return FB_HOST_ORIGINS;
   if (platform === 'threads') return THREADS_HOST_ORIGINS;
   if (platform === 'x') return X_HOST_ORIGINS;
+  if (platform === 'tiktok') return TIKTOK_HOST_ORIGINS;
   return WA_HOST_ORIGINS;
 }
 
@@ -11730,7 +11836,9 @@ async function syncPopupPageContext() {
           ? t('thTitle')
           : extra.platform === 'x'
             ? t('xTitle')
-            : t('waTitle');
+            : extra.platform === 'tiktok'
+              ? t('ttTitle')
+              : t('waTitle');
   }
   if (extraPlatformBadge) {
     extraPlatformBadge.textContent = granted ? t('extraOnBadge') : t('extraOffBadge');
@@ -11746,6 +11854,8 @@ async function syncPopupPageContext() {
       extraPlatformDesc.textContent = !granted ? t('thNeedEnable') : t('thActive');
     } else if (extra.platform === 'x') {
       extraPlatformDesc.textContent = !granted ? t('xNeedEnable') : t('xActive');
+    } else if (extra.platform === 'tiktok') {
+      extraPlatformDesc.textContent = !granted ? t('ttNeedEnable') : t('ttActive');
     } else {
       extraPlatformDesc.textContent = !granted ? t('waNeedEnable') : t('waActive');
     }
@@ -11760,14 +11870,18 @@ async function syncPopupPageContext() {
           ? t('thRefreshBtn')
           : extra.platform === 'x'
             ? t('xRefreshBtn')
-            : t('fbRefreshBtn')
+            : extra.platform === 'tiktok'
+              ? t('ttRefreshBtn')
+              : t('fbRefreshBtn')
       : extra.platform === 'facebook'
         ? t('fbEnableBtn')
         : extra.platform === 'threads'
           ? t('thEnableBtn')
           : extra.platform === 'x'
             ? t('xEnableBtn')
-            : t('waEnableBtn');
+            : extra.platform === 'tiktok'
+              ? t('ttEnableBtn')
+              : t('waEnableBtn');
   }
 }
 
@@ -12598,6 +12712,13 @@ themeToggle.addEventListener('click', async () => {
               </span>
               <input id="toggleXMedia" type="checkbox" />
             </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="ttMediaTitle">TikTok Posts &amp; Stories (tiktok.com)</strong>
+                <small data-i18n="ttMediaDesc">Stash video TikTok tanpa watermark, slide foto (foto saja tanpa audio) &amp; Story web — tersimpan ke Downloads/RustySquirrel/TikTok/&lt;Akun&gt;/Posts|Stories/</small>
+              </span>
+              <input id="toggleTikTokMedia" type="checkbox" />
+            </label>
           </div>
           <p id="extraPlatformsStatus" class="hint-text" role="status" aria-live="polite" style="margin-top: 10px;"></p>
         </section>
@@ -13383,6 +13504,10 @@ const OPTIONS_I18N = {
     extraThreadsDisabled: 'Izin Threads dicabut. Rusty tidak lagi berjalan di threads.com / threads.net.',
     extraXEnabled: '✓ Twitter / X Stash aktif. Buka atau muat ulang x.com / twitter.com (agar indeks video siap) untuk melihat tombol Stash di tweet media.',
     extraXDisabled: 'Izin Twitter / X dicabut. Rusty tidak lagi berjalan di x.com / twitter.com.',
+    ttMediaTitle: 'TikTok Posts & Stories (tiktok.com)',
+    ttMediaDesc: 'Stash video TikTok tanpa watermark, slide foto (foto saja tanpa audio) & Story web — tersimpan ke Downloads/RustySquirrel/TikTok/<Akun>/Posts|Stories/',
+    extraTikTokEnabled: '✓ TikTok Stash aktif. Buka atau muat ulang tiktok.com untuk melihat tombol Stash pada postingan, slide foto & Story.',
+    extraTikTokDisabled: 'Izin TikTok dicabut. Rusty tidak lagi berjalan di tiktok.com.',
     extraDenied: 'Izin situs ditolak oleh browser — fitur tetap nonaktif.',
     extraUnsupported: 'API izin opsional tidak tersedia pada browser ini.',
     extraSyncFailed: 'Izin diberikan, tetapi gagal mendaftarkan skrip ({error}). Coba muat ulang ekstensi.',
@@ -13501,6 +13626,10 @@ const OPTIONS_I18N = {
     extraThreadsDisabled: 'Threads permission removed. Rusty no longer runs on threads.com / threads.net.',
     extraXEnabled: '✓ Twitter / X Stash enabled. Open or reload x.com / twitter.com (so video streams index cleanly) to see inline Stash buttons on media tweets.',
     extraXDisabled: 'Twitter / X permission removed. Rusty no longer runs on x.com / twitter.com.',
+    ttMediaTitle: 'TikTok Posts & Stories (tiktok.com)',
+    ttMediaDesc: 'Stash no-watermark TikTok videos, photo slides (photos only, no audio) & web Stories — saves to Downloads/RustySquirrel/TikTok/<Author>/Posts|Stories/',
+    extraTikTokEnabled: '✓ TikTok Stash enabled. Open or reload tiktok.com to see Stash buttons on posts, photo slides & Stories.',
+    extraTikTokDisabled: 'TikTok permission removed. Rusty no longer runs on tiktok.com.',
     extraDenied: 'Browser permission prompt was declined — feature remains off.',
     extraUnsupported: 'Optional permissions API is unavailable in this browser.',
     extraSyncFailed: 'Permission updated, but script registration failed ({error}). Try reloading the extension.',
@@ -14370,25 +14499,36 @@ const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'];
 const FB_HOST_ORIGINS = ['https://*.facebook.com/*'];
 const THREADS_HOST_ORIGINS = ['https://*.threads.com/*', 'https://*.threads.net/*'];
 const X_HOST_ORIGINS = ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.twimg.com/*'];
+const TIKTOK_HOST_ORIGINS = [
+  'https://*.tiktok.com/*',
+  'https://*.tiktokcdn.com/*',
+  'https://*.tiktokcdn-us.com/*',
+  'https://*.tiktokcdn-eu.com/*',
+  'https://*.tiktokv.com/*',
+  'https://*.tiktokv.us/*',
+];
 const toggleWaStatusInput = document.getElementById('toggleWaStatus');
 const toggleFbMediaInput = document.getElementById('toggleFbMedia');
 const toggleThreadsMediaInput = document.getElementById('toggleThreadsMedia');
 const toggleXMediaInput = document.getElementById('toggleXMedia');
+const toggleTikTokMediaInput = document.getElementById('toggleTikTokMedia');
 const extraPlatformsStatus = document.getElementById('extraPlatformsStatus');
 
 async function refreshExtraPlatformToggles() {
   if (!chrome.permissions?.contains) return;
   try {
-    const [waGranted, fbGranted, thGranted, xGranted] = await Promise.all([
+    const [waGranted, fbGranted, thGranted, xGranted, ttGranted] = await Promise.all([
       chrome.permissions.contains({ origins: WA_HOST_ORIGINS }),
       chrome.permissions.contains({ origins: FB_HOST_ORIGINS }),
       chrome.permissions.contains({ origins: THREADS_HOST_ORIGINS }),
       chrome.permissions.contains({ origins: X_HOST_ORIGINS }),
+      chrome.permissions.contains({ origins: TIKTOK_HOST_ORIGINS }),
     ]);
     if (toggleWaStatusInput) toggleWaStatusInput.checked = Boolean(waGranted);
     if (toggleFbMediaInput) toggleFbMediaInput.checked = Boolean(fbGranted);
     if (toggleThreadsMediaInput) toggleThreadsMediaInput.checked = Boolean(thGranted);
     if (toggleXMediaInput) toggleXMediaInput.checked = Boolean(xGranted);
+    if (toggleTikTokMediaInput) toggleTikTokMediaInput.checked = Boolean(ttGranted);
   } catch {
     // Ignore permissions read errors
   }
@@ -14442,7 +14582,9 @@ async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
             ? t('extraFbEnabled')
             : platformKey === 'threads'
               ? t('extraThreadsEnabled')
-              : t('extraXEnabled');
+              : platformKey === 'tiktok'
+                ? t('extraTikTokEnabled')
+                : t('extraXEnabled');
       setExtraPlatformsMessage(enabledMsg, 'success');
     } else {
       await chrome.permissions.remove({ origins });
@@ -14465,7 +14607,9 @@ async function handleExtraPlatformToggle(inputEl, origins, platformKey) {
             ? t('extraFbDisabled')
             : platformKey === 'threads'
               ? t('extraThreadsDisabled')
-              : t('extraXDisabled');
+              : platformKey === 'tiktok'
+                ? t('extraTikTokDisabled')
+                : t('extraXDisabled');
       setExtraPlatformsMessage(disabledMsg, 'info');
     }
   } catch (err) {
@@ -14490,6 +14634,10 @@ toggleThreadsMediaInput?.addEventListener('change', () => {
 
 toggleXMediaInput?.addEventListener('change', () => {
   handleExtraPlatformToggle(toggleXMediaInput, X_HOST_ORIGINS, 'x');
+});
+
+toggleTikTokMediaInput?.addEventListener('change', () => {
+  handleExtraPlatformToggle(toggleTikTokMediaInput, TIKTOK_HOST_ORIGINS, 'tiktok');
 });
 
 function focusDirectFolderFromHash() {
@@ -14995,6 +15143,11 @@ init().then(() => loadLocalRecords());
     defaultConfigJson,
   });
 
+  const tikTokScripts = generateTikTokScripts({
+    extensionVersion,
+    defaultConfigJson,
+  });
+
   const readmeMd = isEn
     ? `# Rusty Squirrel v${extensionVersion} — Stash & Hoard Instagram Media Locally for Chrome & Brave
 
@@ -15010,6 +15163,7 @@ Enable any site opt-in anytime in extension **Settings -> Optional Extra Platfor
 - **Facebook Stories & Reels** (\`facebook.com\`): Opens a draggable \`Rusty · FB Story\` or \`Rusty · FB Reels\` dock to Stash original photos and progressive MP4 videos to \`Downloads/RustySquirrel/Facebook/<Author>/Stories|Reels/\`.
 - **Threads** (\`threads.com\` / \`threads.net\`): Adds inline **Stash** buttons on photo, video & carousel posts and saves to \`Downloads/RustySquirrel/Threads/<Author>/Posts/\`.
 - **Twitter / X** (\`x.com\` / \`twitter.com\`): Adds inline **Stash** buttons on media tweets (orig photos, highest-bitrate MP4 videos & GIFs with quote-tweet isolation) and saves to \`Downloads/RustySquirrel/X/<Author>/Posts/\`.
+- **TikTok** (\`tiktok.com\`): Adds inline **Stash** buttons & a draggable \`Rusty · TikTok\` dock for no-watermark videos, photo slides (photos only, no audio), and web Stories saving to \`Downloads/RustySquirrel/TikTok/<Author>/Posts|Stories/\`.
 
 ## Verified Features
 - **Compact Unified 4-Mode Floating Docks**: Single-row Liquid-Glass header (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) with embedded Rusty logo, **top-center** default placement on Saved pages, collapsible **Advanced Options** drawer (Limit, Auto-unsave, Keep collections, Skip videos, Direct Folder picker), live per-file progress bars (MB & %), and one-click **Collapse to Acorn icon** across every mode.
@@ -15055,6 +15209,7 @@ Aktifkan kapan saja di halaman **Pengaturan ekstensi -> Platform Tambahan Opsion
 - **Facebook Stories & Reels** (\`facebook.com\`): Memunculkan dock \`Rusty · FB Story\` atau \`Rusty · FB Reels\` untuk Stash foto asli & video MP4 ke \`Downloads/RustySquirrel/Facebook/<Akun>/Stories|Reels/\`.
 - **Threads** (\`threads.com\` / \`threads.net\`): Menambahkan tombol **Stash** pada postingan foto, video & carousel lalu menyimpannya ke \`Downloads/RustySquirrel/Threads/<Akun>/Posts/\`.
 - **Twitter / X** (\`x.com\` / \`twitter.com\`): Menambahkan tombol **Stash** pada tweet foto asli (orig), video MP4 & GIF (terpisah dari quote tweet) ke \`Downloads/RustySquirrel/X/<Akun>/Posts/\`.
+- **TikTok** (\`tiktok.com\`): Menambahkan tombol **Stash** & dock \`Rusty · TikTok\` untuk video tanpa watermark, slide foto (foto saja tanpa audio), dan Story web ke \`Downloads/RustySquirrel/TikTok/<Akun>/Posts|Stories/\`.
 
 ## Fitur Terverifikasi
 - **Dock 4 Mode Ringkas & Seragam**: Satu baris Liquid Glass (\`Rusty · Saved\`, \`Rusty · Profile\`, \`Rusty · Story\`, \`Rusty · Reels\`) dengan logo Rusty tertanam, posisi bawaan **tengah atas** pada halaman Saved, laci **Opsi Lanjutan** tersembunyi (Batas, Auto-unsave, Pertahankan koleksi, Lewati video, Pilih Folder), bilah progres per file langsung (MB & %), serta tombol **kecilkan jadi ikon buah ek** di semua mode.
@@ -15249,6 +15404,24 @@ chmod +x build-wasm.sh
         ? 'Optional bilingual inline Stash buttons & Rusty · X utility dock for x.com/twitter.com (opt-in)'
         : 'Tombol Stash inline & dock Rusty · X dwibahasa opsional untuk x.com/twitter.com (opt-in)',
       content: threadsAndXScripts.xContentJs,
+    },
+    {
+      path: 'tt_hook.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional MAIN-world hydration/API sniffer & session fetch bridge for TikTok videos, photo slides & Stories (opt-in)'
+        : 'Sniffer hidrasi/API & jembatan fetch sesi MAIN-world opsional untuk video, slide foto & Story TikTok (opt-in)',
+      content: tikTokScripts.ttHookJs,
+    },
+    {
+      path: 'tt_content.js',
+      language: 'javascript',
+      category: 'extension',
+      description: isEn
+        ? 'Optional bilingual inline Stash buttons & Rusty · TikTok dock for tiktok.com posts, photo slides (no audio) & Stories (opt-in)'
+        : 'Tombol Stash inline & dock Rusty · TikTok dwibahasa opsional untuk postingan, slide foto (tanpa audio) & Story tiktok.com (opt-in)',
+      content: tikTokScripts.ttContentJs,
     },
     {
       path: 'popup.html',

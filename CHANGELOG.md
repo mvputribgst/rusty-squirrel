@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-21
+
+### Added
+- **Optional TikTok Posts & Stories Stash (`tiktok.com` — `tt_hook.js`, `tt_content.js`)**:
+  - Added an opt-in **TikTok** toggle under **Settings -> Optional Extra Platforms** (plus 1-click activation from the extension Popup when viewing `tiktok.com`) using MV3 `optional_host_permissions` covering `tiktok.com` and regional TikTok CDNs (`tiktokcdn.com`, `tiktokcdn-us.com`, `tiktokcdn-eu.com`, `tiktokv.com`, `tiktokv.us`) so Instagram-only users are never prompted at install.
+  - **No-Watermark Videos**: Passively indexes TikTok hydration JSON (`__UNIVERSAL_DATA_FOR_REHYDRATION__`, `SIGI_STATE`), feed/detail API responses, and React Fiber nodes (`tt_hook.js`) to extract highest-quality no-watermark H.264 `playAddr` streams, fetching videos through an in-page session bridge (`credentials: 'include'` + `Referer`) and CDN `backupUrls` retry in `background.js` so downloads never fail with HTTP 403.
+  - **Photo Mode Carousels (Photos Only, No Audio)**: Automatically saves all high-resolution photo slides from `/@<user>/photo/<id>` and `imagePost` carousels while intentionally excluding background audio tracks.
+  - **TikTok Web Stories**: Automatically detects TikTok Stories presented on web (via Story flags, Story endpoints, `/story/` URLs, or Story viewer overlays), switches the dock title to `Rusty · TT Story`, routes saved files to `Downloads/RustySquirrel/TikTok/<Author>/Stories/`, and includes run-token transition unlocking + a `55s` watchdog so moving to the next video or Story slide never leaves Stash stuck.
+
 ## [1.18.1] - 2026-12-21
 
 ### Fixed

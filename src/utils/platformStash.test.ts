@@ -6,6 +6,7 @@ import { generateExtensionFiles } from './extensionGenerator';
 import {
   FB_HOST_ORIGINS,
   THREADS_HOST_ORIGINS,
+  TIKTOK_HOST_ORIGINS,
   WA_HOST_ORIGINS,
   X_HOST_ORIGINS,
   buildMultiPlatformSavePath,
@@ -17,15 +18,19 @@ import {
   extractFacebookAssetFingerprint,
   extractFacebookMediaRecordsFromPayload,
   extractThreadsPostsFromPayload,
+  extractTikTokImagePostSlides,
+  extractTikTokItemsFromPayload,
   extractTwitterTweetsFromPayload,
   mimeTypeToExtension,
   parseContentRangeHeader,
   parseFacebookMediaUrl,
   parseThreadsPostUrl,
+  parseTikTokUrl,
   parseTwitterStatusUrl,
   pickActiveFacebookStorySlide,
   pickActiveWaStatusMediaCandidate,
   pickBestFacebookMediaRecord,
+  pickBestTikTokVideoUrl,
   pickBestTwitterVideoVariant,
   resolveFacebookProgressBarIndex,
   sanitizePlatformContactName,
@@ -362,8 +367,10 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
     ...FB_HOST_ORIGINS,
     ...THREADS_HOST_ORIGINS,
     ...X_HOST_ORIGINS,
+    ...TIKTOK_HOST_ORIGINS,
   ]);
   assert.ok(manifest.optional_host_permissions.includes('https://*.facebook.com/*'));
+  assert.ok(manifest.optional_host_permissions.includes('https://*.tiktok.com/*'));
   assert.ok(
     !manifest.host_permissions.includes('https://web.whatsapp.com/*'),
     'WhatsApp Web must stay opt-in via optional_host_permissions'
@@ -379,6 +386,10 @@ test('extension generator wires optional_host_permissions, scripting, Settings t
   assert.ok(
     !manifest.host_permissions.includes('https://*.x.com/*'),
     'Twitter/X must stay opt-in via optional_host_permissions'
+  );
+  assert.ok(
+    !manifest.host_permissions.includes('https://*.tiktok.com/*'),
+    'TikTok must stay opt-in via optional_host_permissions'
   );
 
   for (const scriptName of [
@@ -1578,6 +1589,233 @@ test('v1.18.1 hardens X hook/content/syndication and prevents stuck Stashing acr
   assert.ok(waContent.includes('wa_slide_advanced'));
   assert.ok(waContent.includes('wa_stash_watchdog'));
 });
+
+test('TikTok pure parsers handle video, photo-only carousel (no audio), Stories, and save paths', () => {
+  // URL parser
+  assert.deepEqual(parseTikTokUrl('https://www.tiktok.com/@rusty.creator/video/7412345678901234567'), {
+    username: 'rusty.creator',
+    itemId: '7412345678901234567',
+    isPhoto: false,
+    isStory: false,
+  });
+  assert.deepEqual(parseTikTokUrl('https://www.tiktok.com/@photo_artist/photo/7412345678901234568'), {
+    username: 'photo_artist',
+    itemId: '7412345678901234568',
+    isPhoto: true,
+    isStory: false,
+  });
+  assert.deepEqual(parseTikTokUrl('https://www.tiktok.com/@story_user/story/7412345678901234569'), {
+    username: 'story_user',
+    itemId: '7412345678901234569',
+    isPhoto: false,
+    isStory: true,
+  });
+  assert.equal(parseTikTokUrl('https://www.instagram.com/p/ABC123/'), null);
+
+  // Video ranker: prefers H.264 no-watermark PlayAddr over downloadAddr and HEVC
+  const bestVid = pickBestTikTokVideoUrl({
+    width: 1080,
+    height: 1920,
+    downloadAddr: 'https://v16.tiktokcdn.com/watermarked.mp4',
+    bitrateInfo: [
+      {
+        Bitrate: 900000,
+        CodecType: 'h264',
+        PlayAddr: { Width: 720, Height: 1280, UrlList: ['https://v16-webapp-prime.tiktok.com/vid_720.mp4'] },
+      },
+      {
+        Bitrate: 2400000,
+        CodecType: 'h264',
+        PlayAddr: {
+          Width: 1080,
+          Height: 1920,
+          UrlList: [
+            'https://v16-webapp-prime.tiktok.com/vid_1080_a.mp4',
+            'https://v16m.tiktokcdn.com/vid_1080_b.mp4',
+          ],
+        },
+      },
+      {
+        Bitrate: 2600000,
+        CodecType: 'h265_hvc1',
+        PlayAddr: { Width: 1080, Height: 1920, UrlList: ['https://v16m.tiktokcdn.com/vid_1080_hevc.mp4'] },
+      },
+    ],
+  });
+  assert.ok(bestVid);
+  assert.equal(bestVid.url, 'https://v16-webapp-prime.tiktok.com/vid_1080_a.mp4');
+  assert.ok(bestVid.backupUrls.includes('https://v16m.tiktokcdn.com/vid_1080_b.mp4'));
+  assert.ok(!bestVid.url.includes('watermarked'));
+
+  // Photo Mode extractor: prefers JPG/PNG over HEIC and strictly returns photos only
+  const slides = extractTikTokImagePostSlides(
+    {
+      images: [
+        {
+          imageWidth: 1080,
+          imageHeight: 1440,
+          imageURL: {
+            urlList: [
+              'https://p16-sign.tiktokcdn.com/slide1~tplv-photomode.heic',
+              'https://p16-sign.tiktokcdn.com/slide1~tplv-photomode.jpeg',
+            ],
+          },
+        },
+        {
+          imageWidth: 1080,
+          imageHeight: 1440,
+          imageURL: {
+            urlList: ['https://p16-sign.tiktokcdn.com/slide2~tplv-photomode.webp'],
+          },
+        },
+      ],
+    },
+    '7412345678901234568'
+  );
+  assert.equal(slides.length, 2);
+  assert.equal(slides[0].url, 'https://p16-sign.tiktokcdn.com/slide1~tplv-photomode.jpeg');
+  assert.equal(slides[0].ext, 'jpg');
+  assert.equal(slides[1].ext, 'webp');
+
+  // Full payload extraction: Video Post + Photo Mode Post (with music ignored!) + Web Story
+  const payload = {
+    __DEFAULT_SCOPE__: {
+      'webapp.video-detail': {
+        itemInfo: {
+          itemStruct: {
+            id: '7412345678901234567',
+            createTime: 1766300000,
+            author: { uniqueId: 'video_author' },
+            video: {
+              width: 1080,
+              height: 1920,
+              playAddr: 'https://v16-webapp-prime.tiktok.com/clean_video.mp4',
+            },
+          },
+        },
+      },
+      'webapp.photo-detail': {
+        itemStruct: {
+          id: '7412345678901234568',
+          createTime: 1766300100,
+          author: { uniqueId: 'photo_author' },
+          music: { playUrl: 'https://sf16-ies-music.tiktokcdn.com/song.mp3' },
+          imagePost: {
+            images: [
+              { imageWidth: 1080, imageHeight: 1350, imageURL: { urlList: ['https://p16.tiktokcdn.com/p1.jpg'] } },
+              { imageWidth: 1080, imageHeight: 1350, imageURL: { urlList: ['https://p16.tiktokcdn.com/p2.jpg'] } },
+            ],
+          },
+        },
+      },
+      storyList: [
+        {
+          id: '7412345678901234569',
+          createTime: 1766300200,
+          isStory: true,
+          author: { uniqueId: 'story_creator' },
+          video: {
+            width: 1080,
+            height: 1920,
+            playAddr: 'https://v16-webapp-prime.tiktok.com/story_clip.mp4',
+          },
+        },
+      ],
+    },
+  };
+
+  const extracted = extractTikTokItemsFromPayload(payload);
+  assert.equal(extracted.length, 3);
+
+  const vidItem = extracted.find((x) => x.itemId === '7412345678901234567')!;
+  assert.equal(vidItem.isStory, false);
+  assert.equal(vidItem.isPhotoPost, false);
+  assert.equal(vidItem.media.length, 1);
+  assert.equal(vidItem.media[0].format, 'video');
+
+  const photoItem = extracted.find((x) => x.itemId === '7412345678901234568')!;
+  assert.equal(photoItem.isPhotoPost, true);
+  assert.equal(photoItem.media.length, 2);
+  assert.ok(photoItem.media.every((m) => m.format === 'photo'), 'Photo Mode must exclude audio/music');
+
+  const storyItem = extracted.find((x) => x.itemId === '7412345678901234569')!;
+  assert.equal(storyItem.isStory, true);
+  assert.equal(storyItem.username, 'story_creator');
+
+  // Path routing: Posts vs Stories
+  const postPath = buildMultiPlatformSavePath(
+    {
+      platform: 'tiktok',
+      username: 'photo_author',
+      category: 'post',
+      format: 'photo',
+      shortcode: '7412345678901234568',
+      takenAt: '2026-12-21',
+      slideIndex: 2,
+      ext: 'jpg',
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(postPath, 'RustySquirrel/TikTok/photo_author/Posts/photo_author_2026-12-21_7412345678901234568_02.jpg');
+
+  const storyPath = buildMultiPlatformSavePath(
+    {
+      platform: 'tiktok',
+      username: 'story_creator',
+      category: 'story',
+      format: 'video',
+      shortcode: '7412345678901234569',
+      takenAt: '2026-12-21',
+      ext: 'mp4',
+    },
+    DEFAULT_FOLDER_SETTINGS
+  );
+  assert.equal(storyPath, 'RustySquirrel/TikTok/story_creator/Stories/story_creator_2026-12-21_7412345678901234569.mp4');
+});
+
+test('extension generator wires TikTok opt-in scripts, session fetch bridge, photo-only guard, and valid JS', () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const bgJs = files.find((f) => f.path === 'background.js')!.content;
+  const optionsHtml = files.find((f) => f.path === 'options.html')!.content;
+  const optionsJs = files.find((f) => f.path === 'options.js')!.content;
+  const popupJs = files.find((f) => f.path === 'popup.js')!.content;
+  const ttHook = files.find((f) => f.path === 'tt_hook.js')!.content;
+  const ttContent = files.find((f) => f.path === 'tt_content.js')!.content;
+
+  for (const [name, code] of [
+    ['tt_hook.js', ttHook],
+    ['tt_content.js', ttContent],
+    ['background.js', bgJs],
+    ['options.js', optionsJs],
+    ['popup.js', popupJs],
+  ] as const) {
+    assert.doesNotThrow(() => new vm.Script(code, { filename: name }), `Syntax error in ${name}`);
+  }
+
+  // background.js registers TikTok scripts strictly on TIKTOK_PAGE_ORIGINS & includes cookie-aware TikTok fetch
+  assert.ok(bgJs.includes("id: 'rusty-tt-hook'"));
+  assert.ok(bgJs.includes("id: 'rusty-tt-content'"));
+  assert.ok(bgJs.includes('matches: TIKTOK_PAGE_ORIGINS'));
+  assert.ok(bgJs.includes("else if (platform === 'tiktok') folders.push('TikTok');"));
+  assert.ok(bgJs.includes('function isTikTokCdnUrl'));
+  assert.ok(bgJs.includes("const creds = isTikTokCdnUrl(url) ? 'include' : 'omit';"));
+
+  // Options & Popup expose opt-in toggle & activation card
+  assert.ok(optionsHtml.includes('id="toggleTikTokMedia"'));
+  assert.ok(optionsJs.includes('toggleTikTokMediaInput'));
+  assert.ok(popupJs.includes("return { platform: 'tiktok', onMediaRoute: false };"));
+
+  // tt_hook.js & tt_content.js enforce session fetch bridge, collapsed-by-default dock, containment, photo-only, and transition unlock
+  assert.ok(ttHook.includes('RUSTY_TT_FETCH_MEDIA'));
+  assert.ok(ttHook.includes("credentials: 'include'"));
+  assert.ok(ttHook.includes('__UNIVERSAL_DATA_FOR_REHYDRATION__'));
+  assert.ok(ttContent.includes("const DOCK_COLLAPSED_KEY = 'rusty_tt_dock_collapsed_v1'"));
+  assert.ok(ttContent.includes("const isCollapsedInit = storedCollapsed === '0' ? false : true;"));
+  assert.ok(ttContent.includes('ensureTikTokDockResetStyle'));
+  assert.ok(ttContent.includes('unlockDockOnTransition'));
+  assert.ok(ttContent.includes("rawMedia = rawMedia.filter((m) => m.format === 'photo')"));
+});
+
 
 
 

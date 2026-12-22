@@ -1,6 +1,6 @@
 import { sanitizeFolderSegment, sanitizePathSegment, type FolderSettings } from './rustEngine';
 
-export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook' | 'threads' | 'x';
+export type SupportedPlatform = 'instagram' | 'whatsapp' | 'facebook' | 'threads' | 'x' | 'tiktok';
 
 export const WA_HOST_ORIGINS = ['https://web.whatsapp.com/*'] as const;
 export const FB_HOST_ORIGINS = ['https://*.facebook.com/*'] as const;
@@ -10,6 +10,15 @@ export const X_HOST_ORIGINS = [
   'https://*.x.com/*',
   'https://*.twitter.com/*',
   'https://*.twimg.com/*',
+] as const;
+export const TIKTOK_PAGE_ORIGINS = ['https://*.tiktok.com/*'] as const;
+export const TIKTOK_HOST_ORIGINS = [
+  'https://*.tiktok.com/*',
+  'https://*.tiktokcdn.com/*',
+  'https://*.tiktokcdn-us.com/*',
+  'https://*.tiktokcdn-eu.com/*',
+  'https://*.tiktokv.com/*',
+  'https://*.tiktokv.us/*',
 ] as const;
 
 export interface PlatformMediaPathInput {
@@ -154,6 +163,8 @@ export function buildMultiPlatformSavePath(
     folders.push('Threads');
   } else if (platform === 'x') {
     folders.push('X');
+  } else if (platform === 'tiktok') {
+    folders.push('TikTok');
   }
 
   const defaultUser =
@@ -165,7 +176,9 @@ export function buildMultiPlatformSavePath(
           ? 'threads_user'
           : platform === 'x'
             ? 'x_user'
-            : 'instagram_user';
+            : platform === 'tiktok'
+              ? 'tiktok_user'
+              : 'instagram_user';
   const cleanUser = sanitizePathSegment(item.username) || defaultUser;
 
   if (config.groupByUsername) {
@@ -1910,6 +1923,408 @@ export function extractTwitterTweetsFromPayload(payload: unknown): TwitterExtrac
   for (const root of roots) walk(root, 0);
   return Array.from(byId.values());
 }
+
+// ============================================================================
+// TikTok (`tiktok.com`) Pure Parsers & Extractors (Video, Photo Mode, Stories)
+// ============================================================================
+
+export interface TikTokRouteTarget {
+  username: string;
+  itemId: string;
+  isPhoto: boolean;
+  isStory: boolean;
+}
+
+export interface TikTokMediaItem {
+  id: string;
+  format: 'photo' | 'video';
+  url: string;
+  backupUrls?: string[];
+  width: number;
+  height: number;
+  ext: string;
+  bitrate?: number;
+}
+
+export interface TikTokExtractedItem {
+  itemId: string;
+  username: string;
+  takenAt: string;
+  isStory: boolean;
+  isPhotoPost: boolean;
+  media: TikTokMediaItem[];
+}
+
+/**
+ * Parses a TikTok post, photo carousel, or story URL across tiktok.com subdomains:
+ * - https://www.tiktok.com/@alice/video/7412345678901234567
+ * - https://www.tiktok.com/@alice/photo/7412345678901234567
+ * - https://www.tiktok.com/@alice/story/7412345678901234567
+ * - https://www.tiktok.com/story/7412345678901234567
+ * - https://m.tiktok.com/v/7412345678901234567.html
+ */
+export function parseTikTokUrl(rawUrl: string | null | undefined): TikTokRouteTarget | null {
+  try {
+    const parsed = new URL(String(rawUrl || ''), 'https://www.tiktok.com');
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'tiktok.com' && !host.endsWith('.tiktok.com')) {
+      return null;
+    }
+    const path = parsed.pathname.replace(/\/+$/, '');
+    const isStoryQuery =
+      parsed.searchParams.get('is_story') === '1' ||
+      parsed.searchParams.get('story') === '1';
+
+    const userItemMatch = path.match(/^\/@([^/?#]+)\/(video|photo|story)\/(\d{6,24})(?:\/|$)/i);
+    if (userItemMatch) {
+      const kind = userItemMatch[2].toLowerCase();
+      return {
+        username: sanitizePathSegment(decodeURIComponent(userItemMatch[1])) || 'tiktok_user',
+        itemId: userItemMatch[3],
+        isPhoto: kind === 'photo',
+        isStory: kind === 'story' || isStoryQuery,
+      };
+    }
+
+    const directStoryMatch = path.match(/^\/story\/(\d{6,24})(?:\/|$)/i);
+    if (directStoryMatch) {
+      return {
+        username: '',
+        itemId: directStoryMatch[1],
+        isPhoto: false,
+        isStory: true,
+      };
+    }
+
+    const mobileMatch = path.match(/^\/v\/(\d{6,24})(?:\.html)?$/i);
+    if (mobileMatch) {
+      return {
+        username: '',
+        itemId: mobileMatch[1],
+        isPhoto: false,
+        isStory: isStoryQuery,
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function collectTikTokUrlList(raw: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (val: unknown) => {
+    const u = normalizeHttpMediaUrl(val);
+    if (!u || u.startsWith('blob:') || seen.has(u)) return;
+    seen.add(u);
+    out.push(u);
+  };
+  if (typeof raw === 'string') {
+    add(raw);
+  } else if (Array.isArray(raw)) {
+    for (const entry of raw) add(entry);
+  } else if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    const list = rec.UrlList || rec.urlList || rec.url_list;
+    if (Array.isArray(list)) {
+      for (const entry of list) add(entry);
+    }
+    if (typeof rec.url === 'string') add(rec.url);
+  }
+  return out;
+}
+
+/**
+ * Picks the highest-quality no-watermark progressive MP4 stream from a TikTok `video` object.
+ * Prefers `bitrateInfo[].PlayAddr` / `playAddr` (clean no-watermark stream) over `downloadAddr`,
+ * and favors H.264/AVC streams for universal desktop playback compatibility.
+ */
+export function pickBestTikTokVideoUrl(
+  videoObj: unknown
+): { url: string; backupUrls: string[]; width: number; height: number; bitrate: number } | null {
+  if (!videoObj || typeof videoObj !== 'object') return null;
+  const v = videoObj as Record<string, unknown>;
+  const baseW = Number(v.width) || 0;
+  const baseH = Number(v.height) || 0;
+
+  interface VideoCandidate {
+    urls: string[];
+    width: number;
+    height: number;
+    bitrate: number;
+    score: number;
+  }
+
+  const candidates: VideoCandidate[] = [];
+
+  const bitrateList = Array.isArray(v.bitrateInfo)
+    ? v.bitrateInfo
+    : Array.isArray(v.bit_rate)
+      ? v.bit_rate
+      : [];
+  for (const entry of bitrateList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const playAddrObj = e.PlayAddr || e.play_addr || e.playAddr;
+    const urls = collectTikTokUrlList(playAddrObj);
+    if (urls.length === 0) continue;
+    const playRec = (playAddrObj && typeof playAddrObj === 'object'
+      ? playAddrObj
+      : {}) as Record<string, unknown>;
+    const width = Number(playRec.Width || playRec.width || baseW) || 0;
+    const height = Number(playRec.Height || playRec.height || baseH) || 0;
+    const bitrate = Number(e.Bitrate || e.bit_rate || e.bitrate) || 0;
+    const codec = String(e.CodecType || e.codec_type || '').toLowerCase();
+    const isH264 = codec.includes('h264') || codec.includes('avc') || (!codec.includes('h265') && !codec.includes('hevc') && !codec.includes('bytevc'));
+    const isHevc = codec.includes('h265') || codec.includes('hevc') || codec.includes('bytevc1');
+    // Prefer H.264 highest resolution + bitrate, while still allowing HEVC if it's the only high-res stream
+    const score =
+      (isH264 ? 50_000_000 : isHevc ? 10_000_000 : 25_000_000) +
+      width * height * 10 +
+      bitrate / 100;
+    candidates.push({ urls, width, height, bitrate, score });
+  }
+
+  const directPlayUrls = [
+    ...collectTikTokUrlList(v.playAddr),
+    ...collectTikTokUrlList(v.play_addr),
+    ...collectTikTokUrlList(v.PlayAddrStruct),
+  ];
+  if (directPlayUrls.length > 0) {
+    candidates.push({
+      urls: directPlayUrls,
+      width: baseW,
+      height: baseH,
+      bitrate: Number(v.bitrate) || 0,
+      score: 45_000_000 + baseW * baseH * 10,
+    });
+  }
+
+  // Last-resort fallback only if no playAddr exists at all (downloadAddr may have watermark)
+  if (candidates.length === 0) {
+    const dlUrls = [
+      ...collectTikTokUrlList(v.downloadAddr),
+      ...collectTikTokUrlList(v.download_addr),
+    ];
+    if (dlUrls.length > 0) {
+      candidates.push({
+        urls: dlUrls,
+        width: baseW,
+        height: baseH,
+        bitrate: Number(v.bitrate) || 0,
+        score: 1_000,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+
+  const orderedUrls: string[] = [];
+  const seenUrls = new Set<string>();
+  for (const c of candidates) {
+    for (const u of c.urls) {
+      if (!seenUrls.has(u)) {
+        seenUrls.add(u);
+        orderedUrls.push(u);
+      }
+    }
+  }
+  if (orderedUrls.length === 0) return null;
+
+  const top = candidates[0];
+  return {
+    url: orderedUrls[0],
+    backupUrls: orderedUrls.slice(1, 5),
+    width: top.width || baseW,
+    height: top.height || baseH,
+    bitrate: top.bitrate,
+  };
+}
+
+function rankTikTokImageUrl(url: string): number {
+  const low = url.toLowerCase();
+  if (/\.heic(?:[?#]|$)/.test(low) || /~tplv-[^/]*\.heic/.test(low)) return 10;
+  if (/\.avif(?:[?#]|$)/.test(low)) return 20;
+  if (/\.(?:jpe?g|png)(?:[?#]|$)/.test(low) || /~tplv-[^/]*\.jpe?g/.test(low)) return 100;
+  if (/\.webp(?:[?#]|$)/.test(low)) return 75;
+  return 60;
+}
+
+/**
+ * Extracts ONLY the full-resolution photo slides from a TikTok Photo Mode / Carousel `imagePost`.
+ * Intentionally ignores audio/music tracks (photo-only Stash).
+ */
+export function extractTikTokImagePostSlides(
+  imagePostObj: unknown,
+  itemId: string
+): TikTokMediaItem[] {
+  if (!imagePostObj || typeof imagePostObj !== 'object') return [];
+  const rec = imagePostObj as Record<string, unknown>;
+  const rawImages = Array.isArray(rec.images) ? rec.images : [];
+  if (rawImages.length === 0) return [];
+
+  const slides: TikTokMediaItem[] = [];
+  rawImages.forEach((imgEntry, idx) => {
+    if (!imgEntry || typeof imgEntry !== 'object') return;
+    const e = imgEntry as Record<string, unknown>;
+    const urls = [
+      ...collectTikTokUrlList(e.imageURL),
+      ...collectTikTokUrlList(e.displayImage),
+      ...collectTikTokUrlList(e.display_image),
+      ...collectTikTokUrlList(e.image_url),
+    ];
+    if (urls.length === 0) return;
+
+    // Deduplicate and rank JPEG/PNG > WebP > HEIC so saved files open natively everywhere
+    const unique = Array.from(new Set(urls)).sort(
+      (a, b) => rankTikTokImageUrl(b) - rankTikTokImageUrl(a)
+    );
+    const bestUrl = unique[0];
+    const width = Number(e.imageWidth || e.width || 0) || 0;
+    const height = Number(e.imageHeight || e.height || 0) || 0;
+    slides.push({
+      id: `${itemId}_photo_${idx + 1}`,
+      format: 'photo',
+      url: bestUrl,
+      backupUrls: unique.slice(1, 4),
+      width,
+      height,
+      ext: inferExtFromUrl(bestUrl, 'photo'),
+    });
+  });
+
+  return slides;
+}
+
+/**
+ * Mirrors tt_hook.js::extractTikTokItemsFromPayload.
+ * Passively extracts TikTok Videos (no-watermark playAddr), Photo Mode carousels (photos only, no audio),
+ * and TikTok Web Stories from hydration JSON (`__UNIVERSAL_DATA_FOR_REHYDRATION__`, `SIGI_STATE`)
+ * and feed/detail/story API payloads.
+ */
+export function extractTikTokItemsFromPayload(payload: unknown): TikTokExtractedItem[] {
+  const roots = parseMaybeRelayNdjson(payload);
+  const byId = new Map<string, TikTokExtractedItem>();
+  const seen = new WeakSet<object>();
+
+  const extractAuthorUsername = (node: Record<string, unknown>): string => {
+    if (typeof node.author === 'string' && node.author.trim()) {
+      return sanitizePathSegment(node.author.trim()) || 'tiktok_user';
+    }
+    const authorObj = (node.author && typeof node.author === 'object'
+      ? node.author
+      : null) as Record<string, unknown> | null;
+    const raw = String(
+      authorObj?.uniqueId ||
+        authorObj?.unique_id ||
+        node.authorUniqueId ||
+        authorObj?.nickname ||
+        ''
+    ).trim();
+    return sanitizePathSegment(raw) || 'tiktok_user';
+  };
+
+  const looksLikeStoryNode = (node: Record<string, unknown>, inheritedStory: boolean): boolean => {
+    if (inheritedStory) return true;
+    if (node.isStory === true || node.is_story === true) return true;
+    if (node.storyInfo || node.story_info || node.storyModel || node.isStoryItem === true) return true;
+    const awemeType = Number(node.aweme_type ?? node.awemeType);
+    if (awemeType === 40 || awemeType === 41) return true;
+    return false;
+  };
+
+  const walk = (node: unknown, depth: number, inStoryCtx: boolean) => {
+    if (!node || typeof node !== 'object' || depth > 28) return;
+    if (seen.has(node as object)) return;
+    seen.add(node as object);
+
+    if (Array.isArray(node)) {
+      for (const el of node) walk(el, depth + 1, inStoryCtx);
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    const rawId = String(rec.id || rec.aweme_id || rec.itemId || '').trim();
+    const hasImagePost = Boolean(
+      (rec.imagePost && typeof rec.imagePost === 'object') ||
+        (rec.image_post_info && typeof rec.image_post_info === 'object')
+    );
+    const hasVideo = Boolean(rec.video && typeof rec.video === 'object');
+
+    if (/^\d{10,24}$/.test(rawId) && (hasImagePost || hasVideo)) {
+      const isStory = looksLikeStoryNode(rec, inStoryCtx);
+      const imagePostObj = rec.imagePost || rec.image_post_info;
+      const photoSlides = hasImagePost ? extractTikTokImagePostSlides(imagePostObj, rawId) : [];
+
+      let media: TikTokMediaItem[] = [];
+      let isPhotoPost = false;
+
+      if (photoSlides.length > 0) {
+        // Photo Mode: strictly photos only, never attach music/audio tracks
+        media = photoSlides;
+        isPhotoPost = true;
+      } else if (hasVideo) {
+        const bestVid = pickBestTikTokVideoUrl(rec.video);
+        if (bestVid) {
+          media = [
+            {
+              id: rawId,
+              format: 'video',
+              url: bestVid.url,
+              backupUrls: bestVid.backupUrls,
+              width: bestVid.width,
+              height: bestVid.height,
+              ext: 'mp4',
+              bitrate: bestVid.bitrate,
+            },
+          ];
+        }
+      }
+
+      if (media.length > 0) {
+        const username = extractAuthorUsername(rec);
+        const ts = Number(rec.createTime || rec.create_time || 0);
+        const takenAt =
+          Number.isFinite(ts) && ts > 1_000_000_000
+            ? new Date(ts * 1000).toISOString().slice(0, 10)
+            : '';
+
+        const existing = byId.get(rawId);
+        const shouldReplace =
+          !existing ||
+          media.length > existing.media.length ||
+          (existing.username === 'tiktok_user' && username !== 'tiktok_user') ||
+          (!existing.isStory && isStory) ||
+          ((media[0]?.bitrate || 0) > (existing.media[0]?.bitrate || 0) && !isPhotoPost);
+
+        if (shouldReplace) {
+          byId.set(rawId, {
+            itemId: rawId,
+            username: username !== 'tiktok_user' ? username : existing?.username || 'tiktok_user',
+            takenAt: takenAt || existing?.takenAt || '',
+            isStory: Boolean(isStory || existing?.isStory),
+            isPhotoPost,
+            media,
+          });
+        }
+      }
+    }
+
+    for (const [k, value] of Object.entries(rec)) {
+      if (!value || typeof value !== 'object') continue;
+      const childInStory =
+        inStoryCtx || /^(?:stories|storyList|storyItems|storyFeed|userStories|storyStruct)$/i.test(k);
+      walk(value, depth + 1, childInStory);
+    }
+  };
+
+  for (const root of roots) walk(root, 0, false);
+  return Array.from(byId.values());
+}
+
 
 
 
