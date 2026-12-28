@@ -1634,7 +1634,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.19.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.20.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2040,10 +2040,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.19.0'), '1.19.0');
-  assert.equal(normalizeSemverTriplet('v1.19.0'), '1.19.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.19.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.19.0');
+  assert.equal(normalizeSemverTriplet('1.20.0'), '1.20.0');
+  assert.equal(normalizeSemverTriplet('v1.20.0'), '1.20.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.20.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.20.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -3247,3 +3247,221 @@ test('all floating docks default to collapsed badge and enforce strict overflow/
   assert.doesNotThrow(() => new vm.Script(waContent, { filename: 'wa_content.js' }));
   assert.doesNotThrow(() => new vm.Script(fbContent, { filename: 'fb_content.js' }));
 });
+
+test('extractInstagramHighlightReelItems handles Polaris xdt_api__v1__feed__reels_media and never returns wrong highlight from multi-reel batches', () => {
+  const polarisBatch = {
+    data: {
+      xdt_api__v1__feed__reels_media: {
+        reels_media: [
+          {
+            id: 'highlight:17900000000000001',
+            title: 'Other Trip',
+            user: { username: 'alice' },
+            items: [
+              {
+                pk_id: '55001',
+                image_versions2: {
+                  candidates: [{ url: 'https://cdn.example/wrong_hl.jpg', width: 1080, height: 1920 }],
+                },
+              },
+            ],
+          },
+          {
+            id: '17900000000000002',
+            reel_type: 'highlight_reel',
+            title: 'Tokyo 2026',
+            user: { username: 'alice' },
+            items: [
+              {
+                pk_id: '55002',
+                video_versions: [{ url: 'https://cdn.example/tokyo_hd.mp4', width: 1080, height: 1920 }],
+                image_versions2: {
+                  candidates: [{ url: 'https://cdn.example/tokyo_poster.jpg', width: 1080, height: 1920 }],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const matched = extractInstagramHighlightReelItems(polarisBatch, '17900000000000002');
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0].pk, '55002');
+  assert.equal(matched[0].highlightName, 'Tokyo 2026');
+  assert.equal(matched[0].format, 'video');
+  assert.equal(matched[0].url, 'https://cdn.example/tokyo_hd.mp4');
+
+  // Requesting a highlight ID absent from a multi-reel batch must return [] instead of silently falling back to [0]
+  const missing = extractInstagramHighlightReelItems(polarisBatch, '17900000000009999');
+  assert.equal(missing.length, 0);
+});
+
+test('ig_hook.js strictly isolates Highlight cache from regular Stories, sniffs /api/graphql highlights, and content.js gates Tier0 short-circuit', async () => {
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'id' });
+  const igHookJs = files.find((f) => f.path === 'ig_hook.js')!.content;
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+
+  // Content.js markers for Tier-0 gating, Polaris SSR support, Fiber mediaId Tier 4, and Highlight dock submode sync
+  assert.ok(contentJs.includes('function canShortCircuitStoryHook('));
+  assert.ok(contentJs.includes('xdt_api__v1__feed__reels_media'));
+  assert.ok(contentJs.includes('fetchHighlightById(target.highlightId, target.mediaId, { downloadAll })'));
+  assert.ok(contentJs.includes('existing.dataset.storySubmode !== nextStorySubmode'));
+
+  // Execute ig_hook.js inside a lightweight VM sandbox to verify runtime Highlight isolation & sniffing
+  const listeners: Array<(ev: { source: unknown; data: Record<string, unknown> }) => void> = [];
+  const postedMessages: Array<Record<string, unknown>> = [];
+  const mockXhrProto: Record<string, unknown> = {
+    open() {},
+    send() {},
+  };
+  let fetchResponder: (url: string) => { ok: boolean; headers: { get: (k: string) => string }; clone: () => { text: () => Promise<string> } } =
+    () => ({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      clone: () => ({ text: async () => '{}' }),
+    });
+
+  const sandboxWindow: Record<string, unknown> = {
+    location: { origin: 'https://www.instagram.com' },
+    innerWidth: 1280,
+    innerHeight: 900,
+    fetch: (url: string) => Promise.resolve(fetchResponder(url)),
+    addEventListener: (type: string, fn: (ev: { source: unknown; data: Record<string, unknown> }) => void) => {
+      if (type === 'message') listeners.push(fn);
+    },
+    postMessage: (msg: Record<string, unknown>) => {
+      postedMessages.push(msg);
+    },
+  };
+  const sandbox: Record<string, unknown> = {
+    window: sandboxWindow,
+    document: { querySelectorAll: () => [] },
+    XMLHttpRequest: { prototype: mockXhrProto },
+    TextDecoder,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Date,
+    Math,
+    JSON,
+    RegExp,
+    Promise,
+  };
+
+  vm.runInNewContext(igHookJs, sandbox, { filename: 'ig_hook.js' });
+  const hookedFetch = sandboxWindow.fetch as (url: string) => Promise<unknown>;
+
+  // 1. Sniff a regular Story for @alice via /api/v1/feed/reels_media
+  fetchResponder = () => ({
+    ok: true,
+    headers: { get: () => 'application/json' },
+    clone: () => ({
+      text: async () =>
+        JSON.stringify({
+          reels_media: [
+            {
+              id: '12345678',
+              user: { pk: '12345678', username: 'alice' },
+              items: [
+                {
+                  pk: '999000111222333444',
+                  image_versions2: {
+                    candidates: [{ url: 'https://cdn.example/regular_story.jpg', width: 1080, height: 1920 }],
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+    }),
+  });
+  await hookedFetch('https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=12345678');
+  await new Promise((r) => setTimeout(r, 10));
+
+  // 2. Ask ig_hook.js for Highlight 17988888888888888 (NOT yet cached) while passing username='alice'
+  //    MUST return items=[] (NEVER leak @alice's regular Story into Highlight!)
+  postedMessages.length = 0;
+  for (const fn of listeners) {
+    fn({
+      source: sandboxWindow,
+      data: {
+        type: 'RUSTY_IG_INSPECT_STORY_REQ',
+        reqId: 1,
+        username: 'alice',
+        highlightId: '17988888888888888',
+        mediaId: '',
+      },
+    });
+  }
+  const missRes = postedMessages.find((m) => m.type === 'RUSTY_IG_INSPECT_STORY_RES' && m.reqId === 1) as
+    | { items: unknown[]; source: string }
+    | undefined;
+  assert.ok(missRes, 'ig_hook.js must answer RUSTY_IG_INSPECT_STORY_REQ');
+  assert.equal(missRes.items.length, 0, 'Uncached Highlight must NEVER receive regular Story cache');
+  assert.equal(missRes.source, 'none');
+
+  // 3. Sniff a Polaris /api/graphql Highlight reel with numeric id + reel_type='highlight_reel'
+  fetchResponder = () => ({
+    ok: true,
+    headers: { get: () => 'application/json' },
+    clone: () => ({
+      text: async () =>
+        JSON.stringify({
+          data: {
+            xdt_api__v1__feed__reels_media: {
+              reels_media: [
+                {
+                  id: '17988888888888888',
+                  reel_type: 'highlight_reel',
+                  title: 'Summer',
+                  user: { pk: '12345678', username: 'alice' },
+                  items: [
+                    {
+                      pk: '888000111222333444',
+                      video_versions: [{ url: 'https://cdn.example/hl_summer.mp4', width: 1080, height: 1920 }],
+                      image_versions2: {
+                        candidates: [{ url: 'https://cdn.example/hl_summer.jpg', width: 1080, height: 1920 }],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+    }),
+  });
+  await hookedFetch('https://www.instagram.com/api/graphql');
+  await new Promise((r) => setTimeout(r, 10));
+
+  postedMessages.length = 0;
+  for (const fn of listeners) {
+    fn({
+      source: sandboxWindow,
+      data: {
+        type: 'RUSTY_IG_INSPECT_STORY_REQ',
+        reqId: 2,
+        username: 'alice',
+        highlightId: '17988888888888888',
+        mediaId: '',
+      },
+    });
+  }
+  const hitRes = postedMessages.find((m) => m.type === 'RUSTY_IG_INSPECT_STORY_RES' && m.reqId === 2) as
+    | { items: Array<{ category: string; highlightName: string; url: string; format: string }>; source: string }
+    | undefined;
+  assert.ok(hitRes, 'ig_hook.js must answer cached Highlight request');
+  assert.equal(hitRes.source, 'hook_highlight_cache');
+  assert.equal(hitRes.items.length, 1);
+  assert.equal(hitRes.items[0].category, 'highlight');
+  assert.equal(hitRes.items[0].highlightName, 'Summer');
+  assert.equal(hitRes.items[0].format, 'video');
+  assert.equal(hitRes.items[0].url, 'https://cdn.example/hl_summer.mp4');
+});
+

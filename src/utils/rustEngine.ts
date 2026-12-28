@@ -1814,37 +1814,68 @@ export function extractInstagramHighlightReelItems(
     string,
     unknown
   >;
-  const reelKey = `highlight:${highlightId}`;
+  const targetId = String(highlightId || '').trim();
+  const reelKey = `highlight:${targetId}`;
+
+  const matchesHighlightId = (rawId: unknown): boolean => {
+    const s = String(rawId || '').trim();
+    if (!s) return false;
+    const clean = s.replace(/^highlight:/i, '').split('_')[0].trim();
+    return s === reelKey || s === targetId || clean === targetId;
+  };
+
+  const pickMatchingReelFromList = (list: unknown[]): Record<string, unknown> | null => {
+    const objs = list.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'));
+    if (objs.length === 0) return null;
+    const exact = objs.find(
+      (r) => matchesHighlightId(r.id) || matchesHighlightId(r.highlight_reel_id)
+    );
+    if (exact) return exact;
+    if (objs.length === 1) {
+      const only = objs[0];
+      const onlyId = String(only.id || only.highlight_reel_id || '').trim();
+      if (!onlyId || matchesHighlightId(onlyId)) return only;
+    }
+    return null;
+  };
 
   let reel: Record<string, unknown> | null = null;
   const reelsMap = dataObj.reels as Record<string, unknown> | undefined;
   if (reelsMap && typeof reelsMap === 'object') {
+    const entries = Object.entries(reelsMap).filter(
+      (e): e is [string, Record<string, unknown>] => Boolean(e[1] && typeof e[1] === 'object')
+    );
     reel =
       (reelsMap[reelKey] as Record<string, unknown>) ||
-      (reelsMap[highlightId] as Record<string, unknown>) ||
-      (Object.values(reelsMap).find((v) => v && typeof v === 'object') as Record<string, unknown>) ||
-      null;
+      (reelsMap[targetId] as Record<string, unknown>) ||
+      entries.find(([k, v]) => matchesHighlightId(k) || matchesHighlightId(v.id))?.[1] ||
+      (entries.length === 1 && (!entries[0][1].id || matchesHighlightId(entries[0][1].id))
+        ? entries[0][1]
+        : null);
   }
   if (!reel && Array.isArray(dataObj.reels_media) && dataObj.reels_media.length > 0) {
-    reel =
-      (dataObj.reels_media.find((r) => {
-        const id = String((r as Record<string, unknown>)?.id || '');
-        return id === reelKey || id === highlightId;
-      }) as Record<string, unknown>) || (dataObj.reels_media[0] as Record<string, unknown>);
+    reel = pickMatchingReelFromList(dataObj.reels_media);
+  }
+  if (!reel) {
+    const polarisDirect = dataObj.xdt_api__v1__feed__reels_media as
+      | { reels_media?: unknown[] }
+      | undefined;
+    if (Array.isArray(polarisDirect?.reels_media)) {
+      reel = pickMatchingReelFromList(polarisDirect.reels_media);
+    }
   }
   if (!reel) {
     const conn = dataObj.xdt_api__v1__feed__reels_media__connection as
       | { edges?: Array<{ node?: Record<string, unknown> }> }
       | undefined;
-    const edgeNode = conn?.edges?.find((e) => {
-      const id = String(e?.node?.id || '');
-      return id === reelKey || id === highlightId;
-    })?.node || conn?.edges?.[0]?.node;
-    if (edgeNode) reel = edgeNode;
+    if (Array.isArray(conn?.edges)) {
+      const nodes = conn.edges.map((e) => e?.node).filter(Boolean);
+      reel = pickMatchingReelFromList(nodes);
+    }
   }
   if (!reel) return [];
 
-  const title = String(reel.title || '').trim() || `Highlight_${highlightId}`;
+  const title = String(reel.title || '').trim() || `Highlight_${targetId}`;
   const reelUser = (reel.user || reel.owner) as Record<string, unknown> | undefined;
   const defaultUser = String(reelUser?.username || fallbackUsername || 'instagram_user');
   const rawItems = Array.isArray(reel.items) ? (reel.items as Array<Record<string, unknown>>) : [];
@@ -1853,7 +1884,7 @@ export function extractInstagramHighlightReelItems(
   for (let idx = 0; idx < rawItems.length; idx++) {
     const entry = rawItems[idx];
     if (!entry || typeof entry !== 'object') continue;
-    const pkRaw = String(entry.pk || entry.id || `${highlightId}_${idx + 1}`).split('_')[0];
+    const pkRaw = String(entry.pk_id || entry.pk || entry.id || `${targetId}_${idx + 1}`).split('_')[0];
     const shortcode = String(entry.code || entry.shortcode || pkRaw);
     const entryUser = (entry.user || entry.owner) as Record<string, unknown> | undefined;
     const username = String(entryUser?.username || defaultUser || 'instagram_user');

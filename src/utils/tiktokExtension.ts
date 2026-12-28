@@ -783,6 +783,10 @@ export function generateTikTokScripts(params: {
       logTitle: 'Log Diagnostik TikTok',
       copyLog: 'Salin',
       copied: 'Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
       logEmpty: 'Belum ada log TikTok.',
       collapseTitle: 'Kecilkan dock',
@@ -812,6 +816,10 @@ export function generateTikTokScripts(params: {
       logTitle: 'TikTok Diagnostic Log',
       copyLog: 'Copy',
       copied: 'Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Failed',
       clearLog: 'Clear',
       logEmpty: 'No TikTok logs yet.',
       collapseTitle: 'Collapse dock',
@@ -843,6 +851,37 @@ export function generateTikTokScripts(params: {
       .slice(0, 64);
   }
 
+  let ttAutoReportTimer = null;
+
+  function dispatchTtDiagnosticLog(trigger, entriesOverride) {
+    return new Promise((resolve) => {
+      try {
+        const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+          ? entriesOverride
+          : diagLogs.slice(-25);
+        chrome.runtime.sendMessage(
+          {
+            type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+            platform: 'tiktok',
+            trigger: trigger || 'manual',
+            pageRoute: window.location.href,
+            summary: list[list.length - 1] || 'TikTok diagnostic log',
+            entries: list,
+          },
+          (resp) => {
+            if (chrome.runtime.lastError) {
+              resolve({ ok: false, error: chrome.runtime.lastError.message });
+              return;
+            }
+            resolve(resp || { ok: false, error: 'no_response' });
+          }
+        );
+      } catch (err) {
+        resolve({ ok: false, error: err?.message || 'send_failed' });
+      }
+    });
+  }
+
   function addTtLog(level, code, detail) {
     const time = new Date().toTimeString().slice(0, 8);
     const line = \`[\${time}] [\${level}] [TT:\${code}]\${detail ? ' ' + String(detail).slice(0, 180) : ''}\`;
@@ -854,6 +893,12 @@ export function generateTikTokScripts(params: {
     if (dockLogOpen && dockLogBodyEl) {
       dockLogBodyEl.textContent = diagLogs.join('\\n');
       dockLogBodyEl.scrollTop = dockLogBodyEl.scrollHeight;
+    }
+    if (/^(ERR|ERROR|FAIL|WARN)$/i.test(String(level || ''))) {
+      clearTimeout(ttAutoReportTimer);
+      ttAutoReportTimer = setTimeout(() => {
+        dispatchTtDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
     }
   }
 
@@ -1962,8 +2007,20 @@ export function generateTikTokScripts(params: {
     logHeadTitle.style.cssText = 'font-size:11px;font-weight:700;color:#fbbf24;';
     const logBtns = document.createElement('div');
     logBtns.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;';
+    const sendBtn = makeSmallBtn(t('sendLog'));
     const copyBtn = makeSmallBtn(t('copyLog'));
     const clearBtn = makeSmallBtn(t('clearLog'));
+    sendBtn.addEventListener('click', async () => {
+      if (diagLogs.length === 0) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = t('sendingLog');
+      const res = await dispatchTtDiagnosticLog('manual', diagLogs.slice(-30));
+      sendBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+      setTimeout(() => {
+        sendBtn.disabled = false;
+        sendBtn.textContent = t('sendLog');
+      }, 2200);
+    });
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(diagLogs.join('\\n') || t('logEmpty'));
@@ -1978,7 +2035,7 @@ export function generateTikTokScripts(params: {
       if (dockLogToggleBtn) dockLogToggleBtn.textContent = \`\${t('logBtn')} (0)\`;
       if (dockLogBodyEl) dockLogBodyEl.textContent = t('logEmpty');
     });
-    logBtns.append(copyBtn, clearBtn);
+    logBtns.append(sendBtn, copyBtn, clearBtn);
     logHead.append(logHeadTitle, logBtns);
 
     dockLogBodyEl = document.createElement('pre');

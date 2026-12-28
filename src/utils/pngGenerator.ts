@@ -1,4 +1,4 @@
-import { crc32 } from './zipBuilder';
+import { crc32 } from './zipBuilder.ts';
 
 function adler32(data: Uint8Array): number {
   let a = 1;

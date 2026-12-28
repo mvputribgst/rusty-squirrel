@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-22
+
+### Added
+- **Zero-Config Redacted Diagnostic Log API & Web Console (`server.ts`, `src/utils/logRedactor.ts`, `src/components/DiagnosticLogsView.tsx`, Firebase Firestore)**:
+  - Added full-stack Express API (`POST /api/debug-logs/ingest`, `GET /api/debug-logs`, `GET /api/debug-logs/summary`, `DELETE /api/debug-logs/:batchId`, `POST /api/extension/package`) backed by Firebase Firestore with hardened `firestore.rules`.
+  - Embedded write-only ingest endpoint & server-side secret automatically when packaging the extension ZIP (zero manual URL/token configuration required by users).
+  - Double-layer diagnostic-preserving redaction (client extension + Express server) strips cookies, auth tokens, signed CDN query params, local OS paths, emails, phone numbers, WhatsApp JIDs, IPs, captions, and raw usernames while preserving route shapes, deterministic per-session pseudonyms, CDN hostnames, HTTP status codes, resolver tiers, slide counts, and error codes.
+  - Added 3-second debounced auto-reporting on errors/warnings (with 30s anti-flood cooldown) plus manual **Kirim Log / Send Log** buttons across all 6 platform docks (Instagram, Facebook, WhatsApp Web, Threads, Twitter/X, TikTok) and Extension Settings (**Uji Kirim** & auto-report toggle).
+  - Added the **Log Diagnostik** tab in the web app for instant login-free log inspection, platform/severity/version filtering, JSON export, and Google Sign-In protected admin deletion.
+- **Comprehensive Regression Test Suite (`src/utils/extensionRegression.test.ts`, `firestore.rules.test.ts`, `duplicateScanner.test.ts`)**:
+  - Wired all 5 test suites into `npm test` covering `zipBuilder.ts`, `pngGenerator.ts`, exhaustive generated extension JS compilation & manifest permission audit, runtime `vm` sandbox tests for all 6 MAIN-world hooks (`ig_hook.js`, `fb_hook.js`, `wa_hook.js`, `th_hook.js`, `x_hook.js`, `tt_hook.js`), `logRedactor.ts`, `logApiCore.ts`, and Firestore Dirty Dozen security rule verification.
+
+## [1.19.1] - 2026-12-22
+
+### Fixed
+- **Instagram Highlight Stash & Hoard All Reliability (`ig_hook.js`, `content.js`, `rustEngine.ts`)**:
+  - Fixed a regression where `ig_hook.js` fell back to the user's regular active Story cache (`reelsByUser` / `reelsById`) whenever a Highlight reel was not yet cached, causing Highlight Stash/Hoard to download the wrong regular Story or skip Highlight API tiers.
+  - Expanded `ig_hook.js` passive sniffing to cover `/api/graphql`, `/api/v1/highlights/`, `responseType === 'json'` / `'arraybuffer'` XHR responses, Polaris GraphQL Highlight reels without a `highlight:` prefix (`reel_type === 'highlight_reel'`, `highlight_reel_id`, `cover_media`), and raised payload traversal limits from 5,000 to 25,000 nodes so large Highlight batches are no longer truncated.
+  - Added `canShortCircuitStoryHook` gating in `fetchHighlightById` and `fetchStoriesByUsername` so single-slide React Fiber hits never short-circuit **Hoard All**, video slides never stop on a poster-only thumbnail, and missing active slide IDs continue through REST, GraphQL, Inline SSR (`xdt_api__v1__feed__reels_media`), and `/api/v1/media/<id>/info/` (including Fiber-discovered `activeMediaId`).
+  - Hardened `extractHighlightReelPayloadItems` against multi-highlight responses returning the wrong `[0]` reel, and updated the floating Story/Highlight dock to sync its `Rusty · Highlight` vs `Rusty · Story` label in-place on SPA transitions.
+
 ## [1.19.0] - 2026-12-21
 
 ### Added

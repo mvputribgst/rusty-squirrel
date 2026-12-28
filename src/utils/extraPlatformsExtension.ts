@@ -371,6 +371,10 @@ export function generateExtraPlatformScripts(params: {
       diagLogTitleProfile: 'Log Diagnostik · WA Profil',
       copyLog: 'Salin Log',
       copiedLog: 'Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
     },
     en: {
@@ -414,6 +418,10 @@ export function generateExtraPlatformScripts(params: {
       diagLogTitleProfile: 'Diagnostic Log · WA Profile',
       copyLog: 'Copy Log',
       copiedLog: 'Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Failed',
       clearLog: 'Clear',
     },
   };
@@ -476,6 +484,25 @@ export function generateExtraPlatformScripts(params: {
     });
   }
 
+  let waAutoReportTimer = null;
+
+  function dispatchWaDiagnosticLog(trigger, entriesOverride) {
+    const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+      ? entriesOverride
+      : diagLogs.slice(-25);
+    return sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+        platform: 'whatsapp',
+        trigger: trigger || 'manual',
+        pageRoute: window.location.href,
+        summary: list[list.length - 1] || 'WhatsApp diagnostic log',
+        entries: list,
+      },
+      12000
+    );
+  }
+
   function addWaLog(level, code, detail = '') {
     const now = new Date();
     const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
@@ -492,6 +519,10 @@ export function generateExtraPlatformScripts(params: {
       // Ignore UI callback error
     }
     if (lvl === 'WARN' || lvl === 'ERR' || lvl === 'FAIL') {
+      clearTimeout(waAutoReportTimer);
+      waAutoReportTimer = setTimeout(() => {
+        dispatchWaDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
       sendRuntimeMessageSafe(
         {
           type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
@@ -1712,6 +1743,12 @@ export function generateExtraPlatformScripts(params: {
     copyLogBtn.style.cssText =
       'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
+    const sendLogBtn = document.createElement('button');
+    sendLogBtn.type = 'button';
+    sendLogBtn.textContent = t('sendLog');
+    sendLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(52,211,153,0.42);background:rgba(16,185,129,0.16);color:#6ee7b7;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
+
     const clearLogBtn = document.createElement('button');
     clearLogBtn.type = 'button';
     clearLogBtn.textContent = t('clearLog');
@@ -1722,6 +1759,19 @@ export function generateExtraPlatformScripts(params: {
     logBox.style.cssText =
       'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
+    sendLogBtn.addEventListener('click', async () => {
+      if (diagLogs.length === 0) return;
+      sendLogBtn.disabled = true;
+      sendLogBtn.textContent = t('sendingLog');
+      const res = await dispatchWaDiagnosticLog('manual', diagLogs.slice(-30));
+      sendLogBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+      setTimeout(() => {
+        sendLogBtn.disabled = false;
+        sendLogBtn.textContent = t('sendLog');
+      }, 2200);
+    });
+
+    logHeaderBtns.appendChild(sendLogBtn);
     logHeaderBtns.appendChild(copyLogBtn);
     logHeaderBtns.appendChild(clearLogBtn);
     logHeaderRow.appendChild(logHeaderTitle);
@@ -2984,6 +3034,10 @@ export function generateExtraPlatformScripts(params: {
       diagLogTitle: 'Log Diagnostik · Facebook',
       copyLog: 'Salin Log',
       copiedLog: 'Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
     },
     en: {
@@ -3023,6 +3077,10 @@ export function generateExtraPlatformScripts(params: {
       diagLogTitle: 'Diagnostic Log · Facebook',
       copyLog: 'Copy Log',
       copiedLog: 'Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Failed',
       clearLog: 'Clear',
     },
   };
@@ -3085,6 +3143,25 @@ export function generateExtraPlatformScripts(params: {
     });
   }
 
+  let fbAutoReportTimer = null;
+
+  function dispatchFbDiagnosticLog(trigger, entriesOverride) {
+    const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+      ? entriesOverride
+      : diagLogs.slice(-25);
+    return sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+        platform: 'facebook',
+        trigger: trigger || 'manual',
+        pageRoute: window.location.href,
+        summary: list[list.length - 1] || 'Facebook diagnostic log',
+        entries: list,
+      },
+      12000
+    );
+  }
+
   function addFbLog(level, code, detail = '') {
     const now = new Date();
     const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
@@ -3101,6 +3178,10 @@ export function generateExtraPlatformScripts(params: {
       // Ignore UI callback error
     }
     if (lvl === 'WARN' || lvl === 'ERR' || lvl === 'FAIL') {
+      clearTimeout(fbAutoReportTimer);
+      fbAutoReportTimer = setTimeout(() => {
+        dispatchFbDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
       sendRuntimeMessageSafe(
         {
           type: 'RUSTY_SQUIRREL_LOG_PLATFORM_EVENT',
@@ -4325,6 +4406,12 @@ export function generateExtraPlatformScripts(params: {
     copyLogBtn.style.cssText =
       'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
+    const sendLogBtn = document.createElement('button');
+    sendLogBtn.type = 'button';
+    sendLogBtn.textContent = t('sendLog');
+    sendLogBtn.style.cssText =
+      'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(52,211,153,0.42);background:rgba(16,185,129,0.16);color:#6ee7b7;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
+
     const clearLogBtn = document.createElement('button');
     clearLogBtn.type = 'button';
     clearLogBtn.textContent = t('clearLog');
@@ -4335,6 +4422,19 @@ export function generateExtraPlatformScripts(params: {
     logBox.style.cssText =
       'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
+    sendLogBtn.addEventListener('click', async () => {
+      if (diagLogs.length === 0) return;
+      sendLogBtn.disabled = true;
+      sendLogBtn.textContent = t('sendingLog');
+      const res = await dispatchFbDiagnosticLog('manual', diagLogs.slice(-30));
+      sendLogBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+      setTimeout(() => {
+        sendLogBtn.disabled = false;
+        sendLogBtn.textContent = t('sendLog');
+      }, 2200);
+    });
+
+    logHeaderBtns.appendChild(sendLogBtn);
     logHeaderBtns.appendChild(copyLogBtn);
     logHeaderBtns.appendChild(clearLogBtn);
     logHeaderRow.appendChild(logHeaderTitle);

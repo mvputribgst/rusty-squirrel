@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "DiagnosticLogBatch": {
+      "title": "DiagnosticLogBatch",
+      "description": "A strictly redacted, zero-PII diagnostic log batch submitted by the Rusty Squirrel browser extension.",
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "description": "Unique identifier for the log batch matching the Firestore document ID.",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "description": "Source platform where the diagnostic event occurred.",
+          "enum": [
+            "instagram",
+            "facebook",
+            "whatsapp",
+            "threads",
+            "x",
+            "tiktok",
+            "extension"
+          ]
+        },
+        "extensionVersion": {
+          "type": "string",
+          "description": "Semantic version (MAJOR.MINOR.PATCH) of the Rusty Squirrel extension.",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "browser": {
+          "type": "string",
+          "description": "Sanitized browser family and major version (e.g. Chrome/135).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "downloadMode": {
+          "type": "string",
+          "description": "Active download mode configured in the extension.",
+          "enum": ["browser", "direct", "unknown"]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Highest severity level present in this log batch.",
+          "enum": ["info", "warn", "error"]
+        },
+        "trigger": {
+          "type": "string",
+          "description": "How the log batch was dispatched.",
+          "enum": ["auto_error", "manual", "test"]
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Ephemeral, non-reversible per-session pseudonym identifier.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageRoute": {
+          "type": "string",
+          "description": "Redacted URL route structure preserving platform path shape with pseudonymized IDs.",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise redacted diagnostic summary of the primary event or error.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "errorCodes": {
+          "type": "array",
+          "description": "Bounded list (max 20) of structured diagnostic error/tier codes extracted from the batch."
+        },
+        "entries": {
+          "type": "array",
+          "description": "Bounded list (1..40) of redacted single-line diagnostic log entries."
+        },
+        "entryCount": {
+          "type": "integer",
+          "description": "Number of redacted entries included in this batch (1..40)."
+        },
+        "redacted": {
+          "type": "boolean",
+          "description": "Invariant marker guaranteeing client+server redaction passed (must be true)."
+        },
+        "containsPii": {
+          "type": "boolean",
+          "description": "Invariant marker guaranteeing zero PII in stored payload (must be false)."
+        },
+        "redactionVersion": {
+          "type": "string",
+          "description": "Redactor ruleset version identifier.",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^v[0-9]+$"
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned Firestore timestamp (request.time)."
+        }
+      },
+      "required": [
+        "batchId",
+        "platform",
+        "extensionVersion",
+        "browser",
+        "downloadMode",
+        "severity",
+        "trigger",
+        "sessionId",
+        "pageRoute",
+        "summary",
+        "errorCodes",
+        "entries",
+        "entryCount",
+        "redacted",
+        "containsPii",
+        "redactionVersion",
+        "receivedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted administrator role document for destructive diagnostic log moderation.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email.",
+          "maxLength": 256
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when admin privilege was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/extension_log_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/DiagnosticLogBatch" },
+      "description": "Append-only collection of double-redacted, zero-PII diagnostic log batches from Rusty Squirrel extension."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-managed allowlist of admin UIDs permitted to delete diagnostic log batches."
+    }
+  }
+}

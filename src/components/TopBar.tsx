@@ -3,7 +3,7 @@ import { Download, Menu, Moon, Sun, X } from 'lucide-react';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from '../utils/pngGenerator';
 import type { AppLanguage } from '../utils/rustEngine';
 
-export type WorkspaceTab = 'guide' | 'folder' | 'duplicates' | 'package' | 'source';
+export type WorkspaceTab = 'guide' | 'folder' | 'duplicates' | 'logs' | 'package' | 'source';
 
 interface TopBarProps {
   activeTab: WorkspaceTab;
@@ -20,6 +20,7 @@ const NAV_LABELS: Record<AppLanguage, { id: WorkspaceTab; label: string }[]> = {
     { id: 'guide', label: 'Cara Pakai' },
     { id: 'folder', label: 'Folder Otomatis' },
     { id: 'duplicates', label: 'Cek Duplikat' },
+    { id: 'logs', label: 'Log Diagnostik' },
     { id: 'package', label: 'Pasang Ekstensi' },
     { id: 'source', label: 'Kode Rust' },
   ],
@@ -27,6 +28,7 @@ const NAV_LABELS: Record<AppLanguage, { id: WorkspaceTab; label: string }[]> = {
     { id: 'guide', label: 'How It Works' },
     { id: 'folder', label: 'Auto Folders' },
     { id: 'duplicates', label: 'Duplicates' },
+    { id: 'logs', label: 'Diagnostic Logs' },
     { id: 'package', label: 'Install Extension' },
     { id: 'source', label: 'Rust Source' },
   ],

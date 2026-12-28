@@ -1,0 +1,149 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all first
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mvputribgst@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprint matching firebase-blueprint.json verbatim
+    function isValidDiagnosticLogBatch(data, docId) {
+      return data.keys().hasAll([
+        'batchId',
+        'platform',
+        'extensionVersion',
+        'browser',
+        'downloadMode',
+        'severity',
+        'trigger',
+        'sessionId',
+        'pageRoute',
+        'summary',
+        'errorCodes',
+        'entries',
+        'entryCount',
+        'redacted',
+        'containsPii',
+        'redactionVersion',
+        'receivedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'batchId',
+        'platform',
+        'extensionVersion',
+        'browser',
+        'downloadMode',
+        'severity',
+        'trigger',
+        'sessionId',
+        'pageRoute',
+        'summary',
+        'errorCodes',
+        'entries',
+        'entryCount',
+        'redacted',
+        'containsPii',
+        'redactionVersion',
+        'receivedAt'
+      ]) &&
+      data.batchId is string &&
+      data.batchId == docId &&
+      data.batchId.size() >= 4 &&
+      data.batchId.size() <= 128 &&
+      data.batchId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.platform is string &&
+      data.platform in ['instagram', 'facebook', 'whatsapp', 'threads', 'x', 'tiktok', 'extension'] &&
+      data.extensionVersion is string &&
+      data.extensionVersion.size() >= 5 &&
+      data.extensionVersion.size() <= 32 &&
+      data.extensionVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
+      data.browser is string &&
+      data.browser.size() >= 1 &&
+      data.browser.size() <= 64 &&
+      data.downloadMode is string &&
+      data.downloadMode in ['browser', 'direct', 'unknown'] &&
+      data.severity is string &&
+      data.severity in ['info', 'warn', 'error'] &&
+      data.trigger is string &&
+      data.trigger in ['auto_error', 'manual', 'test'] &&
+      data.sessionId is string &&
+      data.sessionId.size() >= 4 &&
+      data.sessionId.size() <= 64 &&
+      data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.pageRoute is string &&
+      data.pageRoute.size() >= 1 &&
+      data.pageRoute.size() <= 256 &&
+      data.summary is string &&
+      data.summary.size() >= 1 &&
+      data.summary.size() <= 500 &&
+      data.errorCodes is list &&
+      data.errorCodes.size() <= 20 &&
+      (data.errorCodes.size() == 0 || (data.errorCodes[0] is string && data.errorCodes[0].size() >= 1 && data.errorCodes[0].size() <= 64)) &&
+      data.entries is list &&
+      data.entries.size() >= 1 &&
+      data.entries.size() <= 40 &&
+      data.entries[0] is string &&
+      data.entries[0].size() >= 1 &&
+      data.entries[0].size() <= 600 &&
+      data.entryCount is int &&
+      data.entryCount == data.entries.size() &&
+      data.redacted is bool &&
+      data.redacted == true &&
+      data.containsPii is bool &&
+      data.containsPii == false &&
+      data.redactionVersion is string &&
+      data.redactionVersion.size() >= 2 &&
+      data.redactionVersion.size() <= 16 &&
+      data.redactionVersion.matches('^v[0-9]+$') &&
+      data.receivedAt is timestamp &&
+      data.receivedAt == request.time;
+    }
+
+    // Redacted, zero-PII diagnostic log batches (public read-only, append-only create, admin-only delete)
+    match /extension_log_batches/{batchId} {
+      allow get: if isValidId(batchId) && existing().redacted == true && existing().containsPii == false;
+      allow list: if existing().redacted == true && existing().containsPii == false;
+      allow create: if isValidId(batchId) && isValidDiagnosticLogBatch(incoming(), batchId);
+      allow update: if false;
+      allow delete: if isValidId(batchId) && isAdmin();
+    }
+
+    // Server-managed admin role allowlist (zero client writes, no listing)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isAdmin();
+      allow list: if false;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

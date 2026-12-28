@@ -17,7 +17,15 @@ fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
 const resolvedVersion = getActiveExtensionVersion(process.env);
-const sourceFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS, resolvedVersion);
+const rawPublicApiBase = (process.env.LOG_API_PUBLIC_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+const telemetryConfig =
+  rawPublicApiBase && process.env.LOG_INGEST_SECRET?.trim()
+    ? {
+        endpointUrl: `${rawPublicApiBase}/api/debug-logs/ingest`,
+        ingestToken: process.env.LOG_INGEST_SECRET.trim(),
+      }
+    : undefined;
+const sourceFiles = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS, resolvedVersion, telemetryConfig);
 const manifestEntry = sourceFiles.find((file) => file.path === 'manifest.json');
 if (!manifestEntry) {
   throw new Error('manifest.json tidak ditemukan pada generator ekstensi.');
@@ -27,7 +35,7 @@ const manifest = JSON.parse(manifestEntry.content) as { version?: string; name?:
 const version = manifest.version || resolvedVersion;
 const shortSha = (process.env.GITHUB_SHA || '').slice(0, 7);
 
-const zipEntries = buildExtensionZipEntries(DEFAULT_FOLDER_SETTINGS, version);
+const zipEntries = buildExtensionZipEntries(DEFAULT_FOLDER_SETTINGS, version, telemetryConfig);
 
 // Tulis folder unpacked ke release-dist/rusty-squirrel-extension/
 for (const entry of zipEntries) {

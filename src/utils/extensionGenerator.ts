@@ -1,11 +1,13 @@
-import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
-import { getActiveExtensionVersion } from './extensionVersion';
-import { generateExtraPlatformScripts } from './extraPlatformsExtension';
-import { generateThreadsAndXScripts } from './threadsAndXExtension';
-import { generateTikTokScripts } from './tiktokExtension';
-import { generateDuplicateScannerPage } from './duplicateScannerPageGenerator';
-import type { FolderSettings } from './rustEngine';
-import type { ZipFileEntry } from './zipBuilder';
+import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator.ts';
+import { getActiveExtensionVersion } from './extensionVersion.ts';
+import { generateExtraPlatformScripts } from './extraPlatformsExtension.ts';
+import { generateThreadsAndXScripts } from './threadsAndXExtension.ts';
+import { generateTikTokScripts } from './tiktokExtension.ts';
+import { generateDuplicateScannerPage } from './duplicateScannerPageGenerator.ts';
+import { buildExtensionRedactorSnippet } from './logRedactor.ts';
+import type { TelemetryRuntimeConfig } from './logApiCore.ts';
+import type { FolderSettings } from './rustEngine.ts';
+import type { ZipFileEntry } from './zipBuilder.ts';
 
 let cachedRustyIcon32DataUrl: string | null = null;
 function getEmbeddedRustyIcon32DataUrl(): string {
@@ -25,13 +27,18 @@ export interface ExtensionSourceFile {
 
 export function generateExtensionFiles(
   settings: FolderSettings,
-  versionOverride?: string
+  versionOverride?: string,
+  telemetryConfig?: TelemetryRuntimeConfig
 ): ExtensionSourceFile[] {
   const lang = settings.language === 'en' ? 'en' : 'id';
   const isEn = lang === 'en';
   const extensionVersion =
     (versionOverride && versionOverride.trim()) || getActiveExtensionVersion();
   const embeddedRustyIconDataUrl = getEmbeddedRustyIcon32DataUrl();
+  const resolvedTelemetry: TelemetryRuntimeConfig = {
+    endpointUrl: String(telemetryConfig?.endpointUrl || '').trim(),
+    ingestToken: String(telemetryConfig?.ingestToken || '').trim(),
+  };
 
   const defaultConfigJson = JSON.stringify(
     {
@@ -48,6 +55,7 @@ export function generateExtensionFiles(
       defaultDarkMode: settings.defaultDarkMode,
       defaultSavedLimit: 30,
       defaultAutoUnsave: true,
+      autoReportErrors: true,
       language: lang,
     },
     null,
@@ -499,7 +507,117 @@ const TIKTOK_HOST_ORIGINS = [
 ];
 const BG_DIAG_LOG_KEY = 'rustySquirrelDiagLogs';
 const MAX_BG_DIAG_LOGS = 1500;
+const TELEMETRY_RUNTIME = ${JSON.stringify(resolvedTelemetry)};
+const EXTENSION_VERSION = ${JSON.stringify(extensionVersion)};
 let extraPlatformSyncChain = Promise.resolve();
+const rsTelemetrySessionId = 'sess_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+const rsTelemetryCooldownMap = new Map();
+let bgAutoReportTimer = null;
+
+${buildExtensionRedactorSnippet()}
+
+function detectBrowserMajor() {
+  try {
+    const ua = String(navigator?.userAgent || '');
+    const edg = ua.match(/Edg\\/(\\d+)/i);
+    if (edg) return 'Edge/' + edg[1];
+    const chr = ua.match(/Chrome\\/(\\d+)/i);
+    if (chr) return 'Chrome/' + chr[1];
+    const ff = ua.match(/Firefox\\/(\\d+)/i);
+    if (ff) return 'Firefox/' + ff[1];
+    return 'Chromium';
+  } catch {
+    return 'Chromium';
+  }
+}
+
+async function sendDiagnosticLogBatch(payload) {
+  try {
+    const endpoint = String(TELEMETRY_RUNTIME?.endpointUrl || '').trim();
+    const token = String(TELEMETRY_RUNTIME?.ingestToken || '').trim();
+    if (!endpoint || !token) {
+      return { ok: false, error: 'telemetry_not_configured' };
+    }
+    const stored = await chrome.storage.local.get('rustySquirrelConfig');
+    const cfg = stored?.rustySquirrelConfig || DEFAULT_CONFIG;
+    const trigger = ['auto_error', 'manual', 'test'].includes(String(payload?.trigger || ''))
+      ? String(payload.trigger)
+      : 'manual';
+    if (trigger === 'auto_error' && cfg?.autoReportErrors === false) {
+      return { ok: false, skipped: true, reason: 'auto_report_disabled' };
+    }
+    const platform = String(payload?.platform || 'extension').toLowerCase().trim() || 'extension';
+    const rawEntries = Array.isArray(payload?.entries) ? payload.entries : [];
+    const redactedEntries = rawEntries
+      .slice(-40)
+      .map((line) => rsRedactText(typeof line === 'string' ? line : JSON.stringify(line), rsTelemetrySessionId))
+      .filter(Boolean);
+    if (redactedEntries.length === 0) {
+      redactedEntries.push('[INFO] [' + platform + '] ' + (trigger === 'test' ? 'Diagnostic connectivity test ping' : 'Manual diagnostic snapshot'));
+    }
+    const summaryText = rsRedactText(
+      String(payload?.summary || redactedEntries[redactedEntries.length - 1] || (platform + ' diagnostic log')),
+      rsTelemetrySessionId
+    ).slice(0, 500);
+
+    if (trigger === 'auto_error') {
+      const sig = platform + ':' + rsShortHash(summaryText, 'dedup');
+      const prevTs = rsTelemetryCooldownMap.get(sig) || 0;
+      const now = Date.now();
+      if (now - prevTs < 30000) {
+        return { ok: false, skipped: true, reason: 'cooldown_active' };
+      }
+      rsTelemetryCooldownMap.set(sig, now);
+      if (rsTelemetryCooldownMap.size > 60) {
+        for (const [k, v] of rsTelemetryCooldownMap.entries()) {
+          if (now - v > 120000) rsTelemetryCooldownMap.delete(k);
+        }
+      }
+    }
+
+    const rawMode = String(cfg?.downloadMode || 'browser');
+    const downloadMode = rawMode === 'direct_folder' ? 'direct' : rawMode === 'browser' ? 'browser' : 'unknown';
+    const hasErr = redactedEntries.some((l) => /\\[(?:ERR|ERROR|FAIL)\\]/i.test(l));
+    const hasWarn = redactedEntries.some((l) => /\\[(?:WARN|WARNING)\\]/i.test(l));
+    const severity = hasErr ? 'error' : hasWarn ? 'warn' : (payload?.severity === 'error' || payload?.severity === 'warn' ? payload.severity : 'info');
+
+    const body = {
+      platform,
+      extensionVersion: EXTENSION_VERSION,
+      browser: detectBrowserMajor(),
+      downloadMode,
+      severity,
+      trigger,
+      sessionId: rsTelemetrySessionId,
+      pageRoute: rsRedactUrl(String(payload?.pageRoute || (platform + '.local/')), rsTelemetrySessionId),
+      summary: summaryText,
+      entries: redactedEntries,
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Rusty-Ingest-Token': token,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: json?.error || ('HTTP ' + res.status) };
+      }
+      return { ok: true, batchId: json?.batchId || '', entryCount: redactedEntries.length };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    return { ok: false, error: err?.name === 'AbortError' ? 'timeout' : (err?.message || 'network_error') };
+  }
+}
 
 function isTabMatchingExtraPlatform(tabUrl, platform) {
   try {
@@ -544,6 +662,18 @@ async function appendExtraDiagLog(platform, level, code, detail) {
     const prev = Array.isArray(stored?.[BG_DIAG_LOG_KEY]) ? stored[BG_DIAG_LOG_KEY] : [];
     const next = [...prev, line].slice(-MAX_BG_DIAG_LOGS);
     await chrome.storage.local.set({ [BG_DIAG_LOG_KEY]: next });
+    if (/^(ERR|ERROR|FAIL|WARN)$/.test(lvl)) {
+      clearTimeout(bgAutoReportTimer);
+      bgAutoReportTimer = setTimeout(() => {
+        sendDiagnosticLogBatch({
+          platform: String(platform || 'extension').toLowerCase(),
+          trigger: 'auto_error',
+          pageRoute: String(platform || 'extension').toLowerCase() + '.background/',
+          summary: line,
+          entries: next.slice(-15),
+        }).catch(() => {});
+      }, 3000);
+    }
   } catch {
     // Never break downloads or UI on diagnostic storage errors
   }
@@ -2384,6 +2514,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
+  if (message?.type === 'RUSTY_SQUIRREL_SEND_DEBUG_LOG') {
+    sendDiagnosticLogBatch(message)
+      .then((res) => sendResponse(res))
+      .catch((error) => sendResponse({ ok: false, error: error?.message || 'send_failed' }));
+    return true;
+  }
+  if (message?.type === 'RUSTY_SQUIRREL_GET_TELEMETRY_STATUS') {
+    sendResponse({
+      ok: true,
+      configured: Boolean(TELEMETRY_RUNTIME?.endpointUrl && TELEMETRY_RUNTIME?.ingestToken),
+    });
+    return true;
+  }
   return false;
 });
 `;
@@ -2473,6 +2616,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const videoW = Number(bestRestVid?.width || bestGqlVid?.config_width || photoW || 1080);
     const videoH = Number(bestRestVid?.height || bestGqlVid?.config_height || photoH || 1920);
 
+    const isVideoPosterOnly = Boolean(isVideo && !videoUrl);
     const url = isVideo && videoUrl ? videoUrl : photoUrl;
     if (!url) return null;
 
@@ -2489,6 +2633,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       category,
       highlightName: highlightTitle || undefined,
       format: isVideo && videoUrl ? 'video' : 'photo',
+      isVideoPosterOnly,
       url,
       thumbnailUrl: photoUrl || url,
       width: isVideo && videoUrl ? videoW : photoW,
@@ -2496,8 +2641,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       takenAt,
     };
     if (pkRaw) {
-      mediaByPk.set(pkRaw, slide);
-      capMap(mediaByPk, 300);
+      const prev = mediaByPk.get(pkRaw);
+      if (!prev || (prev.format === 'photo' && slide.format === 'video') || (prev.isVideoPosterOnly && !slide.isVideoPosterOnly)) {
+        mediaByPk.set(pkRaw, slide);
+        capMap(mediaByPk, 300);
+      }
     }
     return slide;
   }
@@ -2512,7 +2660,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const k = it.pk || it.url;
       if (!k) continue;
       const prev = byKey.get(k);
-      if (!prev || (prev.format === 'photo' && it.format === 'video')) {
+      if (!prev || (prev.format === 'photo' && it.format === 'video') || (prev.isVideoPosterOnly && !it.isVideoPosterOnly)) {
         byKey.set(k, it);
       }
     }
@@ -2528,7 +2676,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const seen = new Set();
     let visited = 0;
 
-    while (stack.length > 0 && visited < 5000) {
+    while (stack.length > 0 && visited < 25000) {
       const cur = stack.pop();
       visited++;
       if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
@@ -2565,13 +2713,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             first.display_url ||
             first.video_url)
         ) {
-          const rawReelId = String(cur.id || '').trim();
-          const isHighlight = rawReelId.startsWith('highlight:') || Boolean(cur.title && /^highlight/i.test(rawReelId));
+          const rawReelId = String(cur.id || cur.highlight_reel_id || '').trim();
+          const reelTypeStr = String(cur.reel_type || cur.__typename || '').toLowerCase();
+          const isHighlight =
+            rawReelId.startsWith('highlight:') ||
+            reelTypeStr.includes('highlight') ||
+            Boolean(cur.highlight_reel_id) ||
+            Boolean(cur.cover_media && /^\\d{10,}$/.test(rawReelId)) ||
+            Boolean(typeof cur.title === 'string' && cur.title.trim() && /^\\d{10,}$/.test(rawReelId));
           const reelUserObj = cur.user || cur.owner;
           const reelOwner =
             String(reelUserObj?.username || first.user?.username || first.owner?.username || '').trim();
           const reelUid = String(reelUserObj?.pk || reelUserObj?.id || (isHighlight ? '' : rawReelId)).split('_')[0].trim();
-          const hlId = isHighlight ? rawReelId.replace(/^highlight:/i, '') : '';
+          const hlId = isHighlight ? rawReelId.replace(/^highlight:/i, '').split('_')[0].trim() : '';
           const hlTitle = isHighlight ? String(cur.title || '').trim() || \`Highlight_\${hlId}\` : undefined;
 
           if (reelOwner && /^\\d{4,}$/.test(reelUid)) {
@@ -2591,7 +2745,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               highlightReelsById.set(hlId, merged);
               capMap(highlightReelsById, MAX_REELS);
               updatedHighlights.push({ highlightId: hlId, items: merged });
-            } else {
+            } else if (!isHighlight) {
               const ownerKey = (reelOwner || slides[0].username || '').toLowerCase();
               if (ownerKey && ownerKey !== 'instagram_user') {
                 const merged = mergeReelSlides(reelsByUser.get(ownerKey), slides);
@@ -2640,9 +2794,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!url || typeof url !== 'string') return false;
     return (
       url.includes('/graphql/query') ||
+      url.includes('/api/graphql') ||
       url.includes('/api/v1/feed/reels_media') ||
       url.includes('/api/v1/feed/reels_tray') ||
       url.includes('/api/v1/feed/user/') ||
+      url.includes('/api/v1/highlights/') ||
       url.includes('/api/v1/users/web_profile_info') ||
       url.includes('/api/v1/media/')
     );
@@ -2653,8 +2809,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (
       !text.includes('reels_media') &&
       !text.includes('reels_tray') &&
+      !text.includes('highlight:') &&
+      !text.includes('highlight_reel') &&
       !text.includes('video_versions') &&
       !text.includes('image_versions2') &&
+      !text.includes('video_resources') &&
+      !text.includes('display_resources') &&
       !text.includes('web_profile_info') &&
       !text.includes('"reel"') &&
       !text.includes('"reels"')
@@ -2707,8 +2867,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (shouldSniffUrl(this.__rustyUrl)) {
         this.addEventListener('load', () => {
           try {
-            if (this.status >= 200 && this.status < 300 && (!this.responseType || this.responseType === 'text')) {
-              sniffResponseText(this.responseText || '');
+            if (this.status >= 200 && this.status < 300) {
+              if (!this.responseType || this.responseType === 'text') {
+                sniffResponseText(this.responseText || '');
+              } else if (this.responseType === 'json' && this.response && typeof this.response === 'object') {
+                postHookUpdate(ingestPayloadObject(this.response));
+              } else if (this.responseType === 'arraybuffer' && this.response) {
+                const decoded = new TextDecoder('utf-8').decode(this.response);
+                sniffResponseText(decoded);
+              }
             }
           } catch {
             // Ignore XHR inspect error
@@ -2767,14 +2934,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             props.reelItem,
             props.post,
             props.reel,
+            props.currentReel,
+            props.highlightReel,
+            props.storyReel,
             props.story,
           ].filter((x) => x && typeof x === 'object');
 
           for (const cand of candidates) {
             if (Array.isArray(cand.items) && cand.items.length > 0) {
+              const candId = String(cand.id || cand.highlight_reel_id || '').trim();
+              const candHlId = candId.replace(/^highlight:/i, '').split('_')[0].trim();
               const res = ingestPayloadObject({ reels_media: [cand] });
-              if (isHl && highlightReelsById.get(highlightId)?.length) {
-                discoveredItems = highlightReelsById.get(highlightId);
+              if (isHl) {
+                // Strictly match the requested highlightId; never leak regular Stories into Highlights!
+                if (highlightReelsById.get(highlightId)?.length) {
+                  discoveredItems = highlightReelsById.get(highlightId);
+                } else if (candHlId && candHlId === highlightId) {
+                  const hlTitle = String(cand.title || '').trim() || \`Highlight_\${highlightId}\`;
+                  const hlOwner = String(cand.user?.username || cand.owner?.username || targetUsername || '').trim();
+                  const norm = cand.items
+                    .map((entry) => normalizeSlideEntry(entry, 'highlight', hlOwner, hlTitle))
+                    .filter(Boolean);
+                  if (norm.length > 0) {
+                    const merged = mergeReelSlides(highlightReelsById.get(highlightId), norm);
+                    highlightReelsById.set(highlightId, merged);
+                    capMap(highlightReelsById, MAX_REELS);
+                    discoveredItems = merged;
+                  }
+                }
               } else if (wantUser && reelsByUser.get(wantUser)?.length) {
                 discoveredItems = reelsByUser.get(wantUser);
               } else if (res.reels[0]?.items?.length) {
@@ -2846,9 +3033,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       let source = 'none';
       let userId = unameLower ? userIdsByName.get(unameLower) || '' : '';
 
-      if (highlightId && highlightReelsById.get(highlightId)?.length) {
-        items = highlightReelsById.get(highlightId);
-        source = 'hook_highlight_cache';
+      if (highlightId) {
+        // Strict isolation: when resolving a Highlight, NEVER fall back to regular Story caches (reelsByUser / reelsById)!
+        if (highlightReelsById.get(highlightId)?.length) {
+          items = highlightReelsById.get(highlightId);
+          source = 'hook_highlight_cache';
+        }
       } else if (unameLower && reelsByUser.get(unameLower)?.length) {
         items = reelsByUser.get(unameLower);
         source = 'hook_user_cache';
@@ -2859,12 +3049,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const fiberInfo = inspectVisibleStoryReactFiber(username, highlightId);
       const activeMediaId = mediaId || fiberInfo.activeMediaId || '';
+      if (highlightId && items.length === 0 && highlightReelsById.get(highlightId)?.length) {
+        items = highlightReelsById.get(highlightId);
+        source = 'hook_highlight_cache';
+      }
       if (items.length === 0 && fiberInfo.items.length > 0) {
         items = fiberInfo.items;
         source = 'hook_react_fiber';
       }
       if (items.length === 0 && activeMediaId && mediaByPk.has(activeMediaId)) {
-        items = [mediaByPk.get(activeMediaId)];
+        const cachedMedia = mediaByPk.get(activeMediaId);
+        items = [
+          highlightId
+            ? {
+                ...cachedMedia,
+                category: 'highlight',
+                highlightName: cachedMedia.highlightName || \`Highlight_\${highlightId}\`,
+              }
+            : cachedMedia,
+        ];
         source = 'hook_media_pk_cache';
       }
       if (!userId && unameLower) {
@@ -3255,6 +3458,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
   }
 
+  let igAutoReportTimer = null;
+
+  function dispatchIgDiagnosticLog(trigger, entriesOverride) {
+    return new Promise((resolve) => {
+      try {
+        const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+          ? entriesOverride
+          : diagLogs.slice(-25);
+        chrome.runtime.sendMessage(
+          {
+            type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+            platform: 'instagram',
+            trigger: trigger || 'manual',
+            pageRoute: window.location.href,
+            summary: list[list.length - 1] || 'Instagram diagnostic log',
+            entries: list,
+          },
+          (resp) => {
+            if (chrome.runtime.lastError) {
+              resolve({ ok: false, error: chrome.runtime.lastError.message });
+              return;
+            }
+            resolve(resp || { ok: false, error: 'no_response' });
+          }
+        );
+      } catch (err) {
+        resolve({ ok: false, error: err?.message || 'send_failed' });
+      }
+    });
+  }
+
   function addDiagLog(tag, message) {
     const now = new Date();
     const ts = \`\${String(now.getHours()).padStart(2, '0')}:\${String(now.getMinutes()).padStart(2, '0')}:\${String(now.getSeconds()).padStart(2, '0')}.\${String(now.getMilliseconds()).padStart(3, '0')}\`;
@@ -3280,6 +3514,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch {
         // Ignore callback errors
       }
+    }
+    if (/^(ERR|ERROR|FAIL|WARN)$/i.test(String(tag || '')) || /watchdog|ok=false/i.test(String(message || ''))) {
+      clearTimeout(igAutoReportTimer);
+      igAutoReportTimer = setTimeout(() => {
+        dispatchIgDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
     }
   }
 
@@ -3377,6 +3617,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logHide: 'Tutup Log ({count})',
       copyLog: 'Salin Log',
       copiedLog: 'Log Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
       downloadFailed: 'Gagal mengumpulkan: {error}',
       unknownError: 'kesalahan tidak diketahui',
@@ -3523,6 +3767,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logHide: 'Hide Log ({count})',
       copyLog: 'Copy Log',
       copiedLog: 'Log Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Send Failed',
       clearLog: 'Clear',
       downloadFailed: 'Hoard failed: {error}',
       unknownError: 'unknown error',
@@ -4838,7 +5086,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return null;
   }
 
-  async function fetchStoriesByUsername(username, activeStoryId) {
+  function canShortCircuitStoryHook(items, source, effectiveMediaId, downloadAll) {
+    if (!Array.isArray(items) || items.length === 0) return false;
+    const isSingleFallbackSource = source === 'hook_react_fiber' || source === 'hook_media_pk_cache';
+    if (downloadAll && isSingleFallbackSource) {
+      return false;
+    }
+    const hasVisibleVideo = Boolean(findVisibleStoryVideo());
+    if (effectiveMediaId) {
+      const matched = items.find(
+        (it) => it.pk === effectiveMediaId || String(it.id || '').startsWith(effectiveMediaId)
+      );
+      if (!matched) return false;
+      if (matched.isVideoPosterOnly) return false;
+      if (matched.format === 'photo' && hasVisibleVideo) return false;
+      return true;
+    }
+    if (items.length === 1 && items[0].isVideoPosterOnly) return false;
+    if (!downloadAll && items.length === 1 && items[0].format === 'photo' && hasVisibleVideo) {
+      return false;
+    }
+    return true;
+  }
+
+  async function fetchStoriesByUsername(username, activeStoryId, { downloadAll = false } = {}) {
     const key = String(username || '').trim().toLowerCase();
     lastHookDiscoveredStoryMediaId = '';
 
@@ -4853,18 +5124,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (hookRes?.userId && key) {
       userIdCache.set(key, String(hookRes.userId));
     }
+    const effectiveMediaId = activeStoryId || lastHookDiscoveredStoryMediaId || '';
     const cachedHookItems =
       (Array.isArray(hookRes?.items) && hookRes.items.length > 0 ? hookRes.items : null) ||
       (key ? igHookStoryReelsByUser.get(key) : null);
+    const hookSource = hookRes?.source || 'cache';
+    let fallbackHookItems = [];
     if (cachedHookItems && cachedHookItems.length > 0) {
+      if (canShortCircuitStoryHook(cachedHookItems, hookSource, effectiveMediaId, downloadAll)) {
+        addDiagLog(
+          'STORY',
+          \`Tier0 hook (\${hookSource}) -> items=\${cachedHookItems.length}\${lastHookDiscoveredStoryMediaId ? ' activePk=' + lastHookDiscoveredStoryMediaId : ''}\`
+        );
+        return cachedHookItems;
+      }
+      fallbackHookItems = cachedHookItems;
       addDiagLog(
         'STORY',
-        \`Tier0 hook (\${hookRes?.source || 'cache'}) -> items=\${cachedHookItems.length}\${lastHookDiscoveredStoryMediaId ? ' activePk=' + lastHookDiscoveredStoryMediaId : ''}\`
+        \`Tier0 hook (\${hookSource}, items=\${cachedHookItems.length}) incomplete for \${downloadAll ? 'HoardAll' : 'slide'}; continuing to API tiers\`
       );
-      return cachedHookItems;
     }
-
-    const effectiveMediaId = activeStoryId || lastHookDiscoveredStoryMediaId || '';
 
     // Tier 1: Inline SSR / Relay JSON scripts embedded in the page
     const inlineItems = scanInlineScriptsForStory(username, userIdCache.get(key) || '', effectiveMediaId);
@@ -4981,6 +5260,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (fallback.length > 0) return fallback;
     }
 
+    // Tier 5b: Fallback to partial Tier0 hook cache if network tiers failed
+    if (fallbackHookItems.length > 0) {
+      addDiagLog('STORY', \`Tier5b fallback hook -> items=\${fallbackHookItems.length}\`);
+      return fallbackHookItems;
+    }
+
     // Tier 6 (DOM fallback): direct non-blob <video> or centered HD <img>
     return captureVisibleStoryDomFallback('story', username, effectiveMediaId);
   }
@@ -5039,7 +5324,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   function detectHighlightOwnerFromDom(fallback = 'instagram_user') {
     const links = Array.from(document.querySelectorAll('a[href^="/"]'));
-    const reserved = new Set(['stories', 'explore', 'reels', 'reel', 'direct', 'p', 'accounts', 'notifications', 'create']);
+    const reserved = new Set([
+      'stories', 'explore', 'reels', 'reel', 'direct', 'p', 'accounts',
+      'notifications', 'create', 'saved', 'tv', 'tags', 'audio', 'about', 'legal',
+    ]);
     const vpCx = (window.innerWidth || 1280) / 2;
     let best = '';
     let bestDist = Infinity;
@@ -5048,7 +5336,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const r = a.getBoundingClientRect();
       if (r.width < 10 || r.height < 10 || r.top < 0 || r.top > window.innerHeight * 0.35) continue;
       const href = a.getAttribute('href') || '';
-      const m = href.match(/^\\/([A-Za-z0-9._]{2,32})\\/?$/);
+      const m = href.match(/^\\/([A-Za-z0-9._]{2,32})\\/?(?:[?#].*)?$/);
       if (!m?.[1] || reserved.has(m[1].toLowerCase())) continue;
       const dist = Math.abs(r.left + r.width / 2 - vpCx);
       if (dist < bestDist) {
@@ -5116,31 +5404,56 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   function extractHighlightReelPayloadItems(payload, highlightId, fallbackUsername) {
     if (!payload || typeof payload !== 'object') return [];
     const dataObj = payload.data && typeof payload.data === 'object' ? payload.data : payload;
-    const reelKey = \`highlight:\${highlightId}\`;
+    const targetId = String(highlightId || '').trim();
+    const reelKey = \`highlight:\${targetId}\`;
+
+    const matchesHighlightId = (rawId) => {
+      const s = String(rawId || '').trim();
+      if (!s) return false;
+      const clean = s.replace(/^highlight:/i, '').split('_')[0].trim();
+      return s === reelKey || s === targetId || clean === targetId;
+    };
+
+    const pickMatchingReelFromList = (list) => {
+      if (!Array.isArray(list) || list.length === 0) return null;
+      const exact = list.find(
+        (r) => matchesHighlightId(r?.id) || matchesHighlightId(r?.highlight_reel_id)
+      );
+      if (exact) return exact;
+      if (list.length === 1) {
+        const only = list[0];
+        const onlyId = String(only?.id || only?.highlight_reel_id || '').trim();
+        if (!onlyId || matchesHighlightId(onlyId)) return only;
+      }
+      return null;
+    };
 
     let reel = null;
     if (dataObj.reels && typeof dataObj.reels === 'object') {
+      const entries = Object.entries(dataObj.reels).filter(([, v]) => v && typeof v === 'object');
       reel =
         dataObj.reels[reelKey] ||
-        dataObj.reels[highlightId] ||
-        Object.values(dataObj.reels).find((v) => v && typeof v === 'object') ||
-        null;
+        dataObj.reels[targetId] ||
+        entries.find(([k, v]) => matchesHighlightId(k) || matchesHighlightId(v?.id))?.[1] ||
+        (entries.length === 1 && (!entries[0][1]?.id || matchesHighlightId(entries[0][1]?.id))
+          ? entries[0][1]
+          : null);
     }
     if (!reel && Array.isArray(dataObj.reels_media) && dataObj.reels_media.length > 0) {
-      reel =
-        dataObj.reels_media.find((r) => String(r?.id || '') === reelKey || String(r?.id || '') === String(highlightId)) ||
-        dataObj.reels_media[0];
+      reel = pickMatchingReelFromList(dataObj.reels_media);
     }
-    if (!reel && dataObj.xdt_api__v1__feed__reels_media__connection?.edges) {
-      const edges = dataObj.xdt_api__v1__feed__reels_media__connection.edges;
-      reel =
-        edges.find((e) => String(e?.node?.id || '') === reelKey || String(e?.node?.id || '') === String(highlightId))?.node ||
-        edges[0]?.node ||
-        null;
+    if (!reel && Array.isArray(dataObj.xdt_api__v1__feed__reels_media?.reels_media)) {
+      reel = pickMatchingReelFromList(dataObj.xdt_api__v1__feed__reels_media.reels_media);
+    }
+    if (!reel && Array.isArray(dataObj.xdt_api__v1__feed__reels_media__connection?.edges)) {
+      const nodes = dataObj.xdt_api__v1__feed__reels_media__connection.edges
+        .map((e) => e?.node)
+        .filter((n) => n && typeof n === 'object');
+      reel = pickMatchingReelFromList(nodes);
     }
     if (!reel || !Array.isArray(reel.items) || reel.items.length === 0) return [];
 
-    const title = String(reel.title || '').trim() || \`Highlight_\${highlightId}\`;
+    const title = String(reel.title || '').trim() || \`Highlight_\${targetId}\`;
     const reelOwner = reel.user?.username || reel.owner?.username || fallbackUsername || 'instagram_user';
 
     // Try standard REST normalizer first
@@ -5154,7 +5467,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     for (let idx = 0; idx < reel.items.length; idx++) {
       const entry = reel.items[idx];
       if (!entry || typeof entry !== 'object') continue;
-      const pk = String(entry.pk || entry.id || \`\${highlightId}_\${idx + 1}\`).split('_')[0];
+      const pk = String(entry.pk_id || entry.pk || entry.id || \`\${targetId}_\${idx + 1}\`).split('_')[0];
       const shortcode = String(entry.code || entry.shortcode || pk);
       const user = entry.user?.username || entry.owner?.username || reelOwner;
       const ts = Number(entry.taken_at || entry.taken_at_timestamp || 0);
@@ -5181,6 +5494,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         id: \`\${pk}_hl_\${idx}\`,
         pk,
         parentMediaId: pk,
+        fullMediaId: String(entry.id || pk || ''),
         shortcode,
         slideIndex: idx,
         username: user,
@@ -5198,19 +5512,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   function scanInlineScriptsForHighlight(highlightId, fallbackUsername) {
-    const reelKey = \`highlight:\${highlightId}\`;
+    const targetId = String(highlightId || '').trim();
+    const reelKey = \`highlight:\${targetId}\`;
     const scripts = document.querySelectorAll('script[type="application/json"]');
     for (const sc of scripts) {
       const txt = sc.textContent || '';
-      if (!txt || (!txt.includes(reelKey) && !txt.includes(String(highlightId)))) continue;
+      if (!txt || (!txt.includes(reelKey) && !txt.includes(targetId))) continue;
       try {
         const parsed = JSON.parse(txt);
         const stack = [parsed];
+        const seen = new Set();
         let visited = 0;
-        while (stack.length > 0 && visited < 4000) {
+        while (stack.length > 0 && visited < 25000) {
           const cur = stack.pop();
           visited++;
-          if (!cur || typeof cur !== 'object') continue;
+          if (!cur || typeof cur !== 'object' || seen.has(cur)) continue;
+          seen.add(cur);
           if (Array.isArray(cur)) {
             for (let i = cur.length - 1; i >= 0; i--) {
               if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
@@ -5220,11 +5537,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (
             cur.reels ||
             cur.reels_media ||
+            cur.xdt_api__v1__feed__reels_media ||
             cur.xdt_api__v1__feed__reels_media__connection ||
-            (Array.isArray(cur.items) && (String(cur.id || '').includes(String(highlightId)) || String(cur.id || '') === reelKey))
+            (Array.isArray(cur.items) &&
+              (String(cur.id || '').includes(targetId) ||
+                String(cur.id || '') === reelKey ||
+                String(cur.highlight_reel_id || '') === targetId))
           ) {
             const candidate = Array.isArray(cur.items) ? { reels_media: [cur] } : cur;
-            const extracted = extractHighlightReelPayloadItems(candidate, highlightId, fallbackUsername);
+            const extracted = extractHighlightReelPayloadItems(candidate, targetId, fallbackUsername);
             if (extracted.length > 0) return extracted;
           }
           for (const v of Object.values(cur)) {
@@ -5238,27 +5559,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return [];
   }
 
-  async function fetchHighlightById(highlightId, activeMediaId = null) {
-    const reelKey = \`highlight:\${highlightId}\`;
+  async function fetchHighlightById(highlightId, activeMediaId = null, { downloadAll = false } = {}) {
+    const targetId = String(highlightId || '').trim();
+    const reelKey = \`highlight:\${targetId}\`;
     const domOwner = detectHighlightOwnerFromDom(detectActiveUsername());
     lastHookDiscoveredStoryMediaId = '';
-    addDiagLog('HIGHLIGHT', \`Resolving highlight:\${highlightId} (mediaId=\${activeMediaId || 'none'}, owner=\${domOwner})\`);
+    addDiagLog('HIGHLIGHT', \`Resolving highlight:\${targetId} (mediaId=\${activeMediaId || 'none'}, owner=\${domOwner})\`);
 
-    // Tier 0: MAIN-world GraphQL/REST sniffer cache + React Fiber inspector
+    // Tier 0: MAIN-world GraphQL/REST sniffer cache + React Fiber inspector (strictly Highlight-isolated)
     const hookRes = await inspectActiveStoryViaHook({
       username: domOwner,
-      highlightId: String(highlightId),
+      highlightId: targetId,
       mediaId: activeMediaId || '',
     });
     if (hookRes?.activeMediaId) {
       lastHookDiscoveredStoryMediaId = String(hookRes.activeMediaId);
     }
-    const cachedHl =
+    const effectiveMediaId = activeMediaId || lastHookDiscoveredStoryMediaId || null;
+    const rawCachedHl =
       (Array.isArray(hookRes?.items) && hookRes.items.length > 0 ? hookRes.items : null) ||
-      igHookHighlightReelsById.get(String(highlightId));
+      igHookHighlightReelsById.get(targetId);
+    const cachedHl = Array.isArray(rawCachedHl)
+      ? rawCachedHl.map((it) => ({
+          ...it,
+          category: 'highlight',
+          highlightName: it.highlightName || \`Highlight_\${targetId}\`,
+        }))
+      : null;
+    const hookSource = hookRes?.source || 'cache';
+    let fallbackHookItems = [];
     if (cachedHl && cachedHl.length > 0) {
-      addDiagLog('HIGHLIGHT', \`Tier0 hook (\${hookRes?.source || 'cache'}) -> items=\${cachedHl.length}\`);
-      return cachedHl;
+      if (canShortCircuitStoryHook(cachedHl, hookSource, effectiveMediaId, downloadAll)) {
+        addDiagLog(
+          'HIGHLIGHT',
+          \`Tier0 hook (\${hookSource}) -> items=\${cachedHl.length}\${lastHookDiscoveredStoryMediaId ? ' activePk=' + lastHookDiscoveredStoryMediaId : ''}\`
+        );
+        return cachedHl;
+      }
+      fallbackHookItems = cachedHl;
+      addDiagLog(
+        'HIGHLIGHT',
+        \`Tier0 hook (\${hookSource}, items=\${cachedHl.length}) incomplete for \${downloadAll ? 'HoardAll' : 'slide'}; continuing to API tiers\`
+      );
     }
 
     // Tier 1: Primary REST /api/v1/feed/reels_media/
@@ -5273,7 +5615,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('json')) {
         const data = await res.json();
-        const normalized = extractHighlightReelPayloadItems(data, highlightId, domOwner);
+        const normalized = extractHighlightReelPayloadItems(data, targetId, domOwner);
         addDiagLog('HIGHLIGHT', \`Tier1 REST reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
         if (normalized.length > 0) return normalized;
       } else {
@@ -5289,7 +5631,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         reel_ids: [],
         tag_names: [],
         location_ids: [],
-        highlight_reel_ids: [String(highlightId)],
+        highlight_reel_ids: [targetId],
         precomposed_overlay: false,
         show_story_viewer_list: false,
       });
@@ -5301,7 +5643,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('json')) {
         const data = await res.json();
-        const normalized = extractHighlightReelPayloadItems(data, highlightId, domOwner);
+        const normalized = extractHighlightReelPayloadItems(data, targetId, domOwner);
         addDiagLog('HIGHLIGHT', \`Tier2 GraphQL reels_media -> HTTP \${res.status}, items=\${normalized.length}\`);
         if (normalized.length > 0) return normalized;
       } else {
@@ -5311,36 +5653,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       addDiagLog('HIGHLIGHT', \`Tier2 GraphQL error: \${err?.message || 'network'}\`);
     }
 
-    // Tier 3: Direct /api/v1/media/<activeMediaId>/info/ when slide mediaId is present in URL
-    if (activeMediaId) {
+    // Tier 3: Inline SSR/Relay JSON scripts already embedded in page (preserves full slide list & real title)
+    const inlineItems = scanInlineScriptsForHighlight(targetId, domOwner);
+    let fallbackSsrItems = [];
+    if (inlineItems.length > 0) {
+      const ssrMatchesActive =
+        downloadAll ||
+        !effectiveMediaId ||
+        inlineItems.some((it) => it.pk === effectiveMediaId || String(it.id || '').startsWith(effectiveMediaId));
+      if (ssrMatchesActive) {
+        addDiagLog('HIGHLIGHT', \`Tier3 inline SSR JSON -> items=\${inlineItems.length}\`);
+        return inlineItems;
+      }
+      fallbackSsrItems = inlineItems;
+    }
+
+    const knownTitle =
+      fallbackSsrItems[0]?.highlightName ||
+      fallbackHookItems[0]?.highlightName ||
+      \`Highlight_\${targetId}\`;
+
+    // Tier 4: Direct /api/v1/media/<effectiveMediaId>/info/ (from URL or React Fiber activeMediaId)
+    if (effectiveMediaId) {
       try {
-        const directItems = await fetchMediaInfoById(activeMediaId, 'highlight', domOwner);
-        addDiagLog('HIGHLIGHT', \`Tier3 media/\${activeMediaId}/info -> items=\${directItems.length}\`);
+        const directItems = await fetchMediaInfoById(effectiveMediaId, 'highlight', domOwner);
+        addDiagLog('HIGHLIGHT', \`Tier4 media/\${effectiveMediaId}/info -> items=\${directItems.length}\`);
         if (directItems.length > 0) {
           return directItems.map((it) => ({
             ...it,
             category: 'highlight',
-            highlightName: it.highlightName || \`Highlight_\${highlightId}\`,
+            highlightName: it.highlightName || knownTitle,
           }));
         }
       } catch (err) {
-        addDiagLog('HIGHLIGHT', \`Tier3 media info error: \${err?.message || 'network'}\`);
+        addDiagLog('HIGHLIGHT', \`Tier4 media info error: \${err?.message || 'network'}\`);
       }
     }
 
-    // Tier 4: Inline SSR/Relay JSON scripts already embedded in page
-    const inlineItems = scanInlineScriptsForHighlight(highlightId, domOwner);
-    if (inlineItems.length > 0) {
-      addDiagLog('HIGHLIGHT', \`Tier4 inline SSR JSON -> items=\${inlineItems.length}\`);
-      return inlineItems;
+    if (fallbackSsrItems.length > 0) {
+      addDiagLog('HIGHLIGHT', \`Tier4b fallback SSR -> items=\${fallbackSsrItems.length}\`);
+      return fallbackSsrItems;
+    }
+
+    if (fallbackHookItems.length > 0) {
+      addDiagLog('HIGHLIGHT', \`Tier4c fallback hook -> items=\${fallbackHookItems.length}\`);
+      return fallbackHookItems;
     }
 
     // Tier 5: Centered DOM fallback (direct non-blob <video> or centered <img>)
     return captureVisibleStoryDomFallback(
       'highlight',
       domOwner,
-      activeMediaId || highlightId,
-      \`Highlight_\${highlightId}\`
+      effectiveMediaId || targetId,
+      knownTitle
     );
   }
 
@@ -8112,6 +8477,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     const mode = nextMode;
     const dlMode = activeConfig.downloadMode || 'browser';
+    const nextStorySubmode = mode === 'story' ? (path.includes('/stories/highlights/') ? 'highlight' : 'story') : '';
     if (
       existing &&
       existing.dataset.mode === mode &&
@@ -8119,6 +8485,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       existing.dataset.dlMode === dlMode &&
       (mode !== 'profile' || existing.dataset.profileUser === nextProfileUser)
     ) {
+      if (mode === 'story' && existing.dataset.storySubmode !== nextStorySubmode) {
+        existing.dataset.storySubmode = nextStorySubmode;
+        const nextLabel = nextStorySubmode === 'highlight' ? t('dockModeHighlight') : t('dockModeStory');
+        const metaEl = existing.querySelector('[data-rusty-dock-brand-meta="1"]');
+        if (metaEl) metaEl.textContent = \`Rusty · \${nextLabel}\`;
+        const acornEl = existing.querySelector('[data-rusty-dock-acorn="1"]');
+        if (acornEl) {
+          acornEl.title = t('expandDockTitle', { mode: nextLabel });
+          acornEl.setAttribute('aria-label', t('expandDockTitle', { mode: nextLabel }));
+        }
+      }
       return;
     }
     if (typeof savedReviewCleanupFn === 'function') savedReviewCleanupFn();
@@ -8131,6 +8508,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     dock.dataset.mode = mode;
     dock.dataset.lang = activeLang;
     dock.dataset.dlMode = dlMode;
+    if (mode === 'story') dock.dataset.storySubmode = nextStorySubmode;
     if (mode === 'profile') dock.dataset.profileUser = nextProfileUser;
 
     const capabilities = getDockCapabilityFlags(mode, dlMode);
@@ -8204,6 +8582,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     dockBrand.appendChild(iconImg);
 
     const brandMeta = document.createElement('span');
+    brandMeta.dataset.rustyDockBrandMeta = '1';
     brandMeta.style.cssText =
       'font-size:11.5px;font-weight:600;color:#e2e8f0;letter-spacing:0.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
     brandMeta.textContent = \`Rusty · \${modeLabelText}\`;
@@ -8424,6 +8803,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       copyLogBtn.style.cssText =
         'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(56,189,248,0.38);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
+      const sendLogBtn = document.createElement('button');
+      sendLogBtn.type = 'button';
+      sendLogBtn.textContent = t('sendLog');
+      sendLogBtn.style.cssText =
+        'height:22px;padding:0 8px;border-radius:999px;border:1px solid rgba(52,211,153,0.42);background:rgba(16,185,129,0.16);color:#6ee7b7;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
+
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
@@ -8434,6 +8819,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logBox.style.cssText =
         'width:100%;max-width:100%;max-height:145px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
+      sendLogBtn.addEventListener('click', async () => {
+        if (diagLogs.length === 0) return;
+        sendLogBtn.disabled = true;
+        sendLogBtn.textContent = t('sendingLog');
+        const res = await dispatchIgDiagnosticLog('manual', diagLogs.slice(-30));
+        sendLogBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+        setTimeout(() => {
+          sendLogBtn.disabled = false;
+          sendLogBtn.textContent = t('sendLog');
+        }, 2200);
+      });
+
+      logHeaderBtns.appendChild(sendLogBtn);
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
       logHeaderRow.appendChild(logHeaderTitle);
@@ -8661,6 +9059,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       copyLogBtn.style.cssText =
         'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
+      const sendLogBtn = document.createElement('button');
+      sendLogBtn.type = 'button';
+      sendLogBtn.textContent = t('sendLog');
+      sendLogBtn.style.cssText =
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(52,211,153,0.45);background:rgba(16,185,129,0.16);color:#6ee7b7;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
+
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
@@ -8671,6 +9075,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logBox.style.cssText =
         'width:100%;max-width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
+      sendLogBtn.addEventListener('click', async () => {
+        if (diagLogs.length === 0) return;
+        sendLogBtn.disabled = true;
+        sendLogBtn.textContent = t('sendingLog');
+        const res = await dispatchIgDiagnosticLog('manual', diagLogs.slice(-30));
+        sendLogBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+        setTimeout(() => {
+          sendLogBtn.disabled = false;
+          sendLogBtn.textContent = t('sendLog');
+        }, 2200);
+      });
+
+      logHeaderBtns.appendChild(sendLogBtn);
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
       logHeaderRow.appendChild(logHeaderTitle);
@@ -9923,6 +10340,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       copyLogBtn.style.cssText =
         'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(225,48,108,0.45);background:rgba(225,48,108,0.16);color:#fda4af;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
 
+      const sendLogBtn = document.createElement('button');
+      sendLogBtn.type = 'button';
+      sendLogBtn.textContent = t('sendLog');
+      sendLogBtn.style.cssText =
+        'height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(52,211,153,0.45);background:rgba(16,185,129,0.16);color:#6ee7b7;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;box-sizing:border-box;';
+
       const clearLogBtn = document.createElement('button');
       clearLogBtn.type = 'button';
       clearLogBtn.textContent = t('clearLog');
@@ -9933,6 +10356,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       logBox.style.cssText =
         'width:100%;max-width:100%;max-height:150px;overflow:auto;margin:0;padding:7px 8px;border-radius:10px;background:rgba(5,7,11,0.92);border:1px solid rgba(255,255,255,0.12);color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;';
 
+      sendLogBtn.addEventListener('click', async () => {
+        if (diagLogs.length === 0) return;
+        sendLogBtn.disabled = true;
+        sendLogBtn.textContent = t('sendingLog');
+        const res = await dispatchIgDiagnosticLog('manual', diagLogs.slice(-30));
+        sendLogBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+        setTimeout(() => {
+          sendLogBtn.disabled = false;
+          sendLogBtn.textContent = t('sendLog');
+        }, 2200);
+      });
+
+      logHeaderBtns.appendChild(sendLogBtn);
       logHeaderBtns.appendChild(copyLogBtn);
       logHeaderBtns.appendChild(clearLogBtn);
       logHeaderRow.appendChild(logHeaderTitle);
@@ -10908,10 +11344,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           let items = [];
           if (target?.kind === 'highlight') {
-            items = await fetchHighlightById(target.highlightId, target.mediaId);
+            items = await fetchHighlightById(target.highlightId, target.mediaId, { downloadAll });
           } else if (target?.kind === 'story') {
             addDiagLog('STORY', \`Resolving stories for @\${target.username} (mediaId=\${target.mediaId || 'none'})\`);
-            items = await fetchStoriesByUsername(target.username, target.mediaId);
+            items = await fetchStoriesByUsername(target.username, target.mediaId, { downloadAll });
             addDiagLog('STORY', \`Fetched \${items.length} story slide(s)\`);
           } else {
             addDiagLog('ERR', \`Unrecognized Story/Highlight URL: \${window.location.pathname}\`);
@@ -12785,11 +13221,21 @@ themeToggle.addEventListener('click', async () => {
               <p class="section-sub" data-i18n="diagSub">Log tetap tersimpan meskipun modal Instagram tertutup atau tab ditutup. Aman tanpa cookie/token.</p>
             </div>
             <div class="mini-actions">
+              <button id="sendLogsBtn" type="button" class="btn-primary btn-sm" data-i18n="sendLogs">Kirim Log</button>
+              <button id="testLogSendBtn" type="button" class="btn-secondary btn-sm" data-i18n="testLogSend">Uji Kirim</button>
               <button id="refreshLogsBtn" type="button" class="btn-secondary btn-sm" data-i18n="refreshLogs">Muat Ulang</button>
-              <button id="copyLogsBtn" type="button" class="btn-primary btn-sm" data-i18n="copyLogs">Salin Log</button>
+              <button id="copyLogsBtn" type="button" class="btn-secondary btn-sm" data-i18n="copyLogs">Salin Log</button>
               <button id="clearLogsBtn" type="button" class="btn-secondary btn-sm" data-i18n="clearLogs">Hapus Log</button>
             </div>
           </div>
+          <label class="toggle-row" style="margin-bottom:10px;">
+            <input id="autoReportErrors" type="checkbox" checked />
+            <div>
+              <strong data-i18n="autoReportTitle">Pelaporan Log Error Otomatis (Tersamarkan)</strong>
+              <span data-i18n="autoReportDesc">Otomatis kirim cuplikan log saat terjadi error/peringatan. Cookie, token, path lokal, dan username asli disamarkan sebelum dikirim.</span>
+            </div>
+          </label>
+          <p id="telemetryStatusNote" class="section-sub hidden" style="margin-bottom:10px;"></p>
           <div id="lastBatchBox" class="preview-box hidden">
             <span class="preview-label" data-i18n="lastBatchLabel">Ringkasan batch tersimpan terakhir</span>
             <code id="lastBatchSummary"></code>
@@ -13475,6 +13921,15 @@ const OPTIONS_I18N = {
     diagSection: 'Log Diagnostik Tersimpan',
     diagSub: 'Log tetap tersimpan meskipun modal Instagram tertutup atau tab ditutup. Aman tanpa cookie/token.',
     refreshLogs: 'Muat Ulang',
+    sendLogs: 'Kirim Log',
+    sendingLogs: 'Mengirim...',
+    sentLogs: 'Log Terkirim!',
+    testLogSend: 'Uji Kirim',
+    autoReportTitle: 'Pelaporan Log Error Otomatis (Tersamarkan)',
+    autoReportDesc: 'Otomatis kirim cuplikan log saat terjadi error/peringatan. Cookie, token, path lokal, dan username asli disamarkan sebelum dikirim.',
+    telemetrySentOk: '✓ Log tersamarkan berhasil dikirim ke server diagnostik ({id}).',
+    telemetryNotConfigured: 'Endpoint log belum tertanam pada paket ini. Unduh ulang paket ekstensi dari aplikasi web agar konfigurasi otomatis terpasang.',
+    telemetrySendErr: 'Gagal mengirim log ({error}).',
     copyLogs: 'Salin Log',
     copiedLogs: 'Log Tersalin!',
     clearLogs: 'Hapus Log',
@@ -13597,6 +14052,15 @@ const OPTIONS_I18N = {
     diagSection: 'Saved Diagnostic Log',
     diagSub: 'Logs persist even after Instagram post modals close or tabs reload. Privacy-safe (no cookies/tokens).',
     refreshLogs: 'Refresh',
+    sendLogs: 'Send Log',
+    sendingLogs: 'Sending...',
+    sentLogs: 'Log Sent!',
+    testLogSend: 'Test Send',
+    autoReportTitle: 'Automatic Redacted Error Reporting',
+    autoReportDesc: 'Automatically send sanitized diagnostic snapshots when errors/warnings occur. Cookies, tokens, local paths, and usernames are stripped first.',
+    telemetrySentOk: '✓ Redacted diagnostic log sent to server ({id}).',
+    telemetryNotConfigured: 'Log endpoint is not embedded in this build. Re-download the extension ZIP from the web app for automatic zero-config setup.',
+    telemetrySendErr: 'Failed to send diagnostic log ({error}).',
     copyLogs: 'Copy Log',
     copiedLogs: 'Log Copied!',
     clearLogs: 'Clear Log',
@@ -13679,6 +14143,7 @@ const defaultDarkModeInput = document.getElementById('defaultDarkMode');
 const defaultSavedLimitInput = document.getElementById('defaultSavedLimit');
 const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
 const skipCollectionUnsaveInput = document.getElementById('skipCollectionUnsave');
+const autoReportErrorsInput = document.getElementById('autoReportErrors');
 const skipVideoOnlyPostsInput = document.getElementById('skipVideoOnlyPosts');
 const pathPreview = document.getElementById('pathPreview');
 const mainFolderUrlPreviewRow = document.getElementById('mainFolderUrlPreviewRow');
@@ -13748,6 +14213,7 @@ function readFormConfig() {
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
     defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 30,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
+    autoReportErrors: autoReportErrorsInput ? Boolean(autoReportErrorsInput.checked) : true,
     language: getLang(),
   };
 }
@@ -13769,6 +14235,7 @@ function applyConfigToForm(cfg) {
   alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
   if (skipVideoOnlyPostsInput) skipVideoOnlyPostsInput.checked = Boolean(cfg.skipVideoOnlyPosts);
   if (skipCollectionUnsaveInput) skipCollectionUnsaveInput.checked = Boolean(cfg.skipCollectionUnsave);
+  if (autoReportErrorsInput) autoReportErrorsInput.checked = cfg.autoReportErrors !== false;
   defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
   defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 30);
   defaultAutoUnsaveInput.checked = cfg.defaultAutoUnsave !== false;
@@ -14724,6 +15191,9 @@ const lastBatchBox = document.getElementById('lastBatchBox');
 const lastBatchSummary = document.getElementById('lastBatchSummary');
 const diagLogOutput = document.getElementById('diagLogOutput');
 const refreshLogsBtn = document.getElementById('refreshLogsBtn');
+const sendLogsBtn = document.getElementById('sendLogsBtn');
+const testLogSendBtn = document.getElementById('testLogSendBtn');
+const telemetryStatusNote = document.getElementById('telemetryStatusNote');
 const copyLogsBtn = document.getElementById('copyLogsBtn');
 const clearLogsBtn = document.getElementById('clearLogsBtn');
 
@@ -14868,6 +15338,76 @@ copyLogsBtn?.addEventListener('click', async () => {
     setTimeout(() => {
       copyLogsBtn.textContent = t('copyLogs');
     }, 1800);
+  }
+});
+
+function showTelemetryStatus(msg, isError) {
+  if (!telemetryStatusNote) return;
+  telemetryStatusNote.textContent = msg;
+  telemetryStatusNote.classList.remove('hidden');
+  telemetryStatusNote.style.color = isError ? '#fb7185' : '#10b981';
+}
+
+autoReportErrorsInput?.addEventListener('change', async () => {
+  const cfg = readFormConfig();
+  await chrome.storage.local.set({ rustySquirrelConfig: cfg });
+});
+
+sendLogsBtn?.addEventListener('click', async () => {
+  const entries = cachedDiagLogs.length > 0 ? cachedDiagLogs.slice(-35) : ['[INFO] [extension] Manual diagnostic log export from Settings'];
+  sendLogsBtn.disabled = true;
+  sendLogsBtn.textContent = t('sendingLogs');
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+      platform: 'extension',
+      trigger: 'manual',
+      pageRoute: 'extension/options',
+      summary: entries[entries.length - 1],
+      entries,
+    });
+    if (res?.ok) {
+      sendLogsBtn.textContent = t('sentLogs');
+      showTelemetryStatus(t('telemetrySentOk').replace('{id}', res.batchId || 'ok'), false);
+    } else if (res?.error === 'telemetry_not_configured') {
+      showTelemetryStatus(t('telemetryNotConfigured'), true);
+    } else {
+      showTelemetryStatus(t('telemetrySendErr').replace('{error}', res?.error || 'unknown'), true);
+    }
+  } catch (err) {
+    showTelemetryStatus(t('telemetrySendErr').replace('{error}', err?.message || 'unknown'), true);
+  } finally {
+    setTimeout(() => {
+      sendLogsBtn.disabled = false;
+      sendLogsBtn.textContent = t('sendLogs');
+    }, 1800);
+  }
+});
+
+testLogSendBtn?.addEventListener('click', async () => {
+  testLogSendBtn.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+      platform: 'extension',
+      trigger: 'test',
+      pageRoute: 'extension/options/test',
+      summary: '[INFO] [TEST_PING] Rusty Squirrel telemetry connectivity test',
+      entries: ['[INFO] [TEST_PING] Rusty Squirrel telemetry connectivity test'],
+    });
+    if (res?.ok) {
+      showTelemetryStatus(t('telemetrySentOk').replace('{id}', res.batchId || 'ok'), false);
+    } else if (res?.error === 'telemetry_not_configured') {
+      showTelemetryStatus(t('telemetryNotConfigured'), true);
+    } else {
+      showTelemetryStatus(t('telemetrySendErr').replace('{error}', res?.error || 'unknown'), true);
+    }
+  } catch (err) {
+    showTelemetryStatus(t('telemetrySendErr').replace('{error}', err?.message || 'unknown'), true);
+  } finally {
+    setTimeout(() => {
+      testLogSendBtn.disabled = false;
+    }, 1400);
   }
 });
 
@@ -15518,9 +16058,14 @@ chmod +x build-wasm.sh
 
 export function buildExtensionZipEntries(
   settings: FolderSettings,
-  versionOverride?: string
+  versionOverride?: string,
+  telemetryConfig?: TelemetryRuntimeConfig
 ): ZipFileEntry[] {
-  const textEntries: ZipFileEntry[] = generateExtensionFiles(settings, versionOverride).map((file) => ({
+  const textEntries: ZipFileEntry[] = generateExtensionFiles(
+    settings,
+    versionOverride,
+    telemetryConfig
+  ).map((file) => ({
     path: `rusty-squirrel-extension/${file.path}`,
     content: file.content,
   }));

@@ -426,6 +426,10 @@ export function generateThreadsAndXScripts(params: {
       logTitle: 'Log Diagnostik · Threads',
       copyLog: 'Salin Log',
       copied: 'Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
       logEmpty: 'Belum ada log Threads.',
       reloadedErr: 'Ekstensi baru dimuat ulang — muat ulang tab Threads (F5) lalu coba lagi.',
@@ -449,6 +453,10 @@ export function generateThreadsAndXScripts(params: {
       logTitle: 'Diagnostic Log · Threads',
       copyLog: 'Copy Log',
       copied: 'Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Failed',
       clearLog: 'Clear',
       logEmpty: 'No Threads logs yet.',
       reloadedErr: 'Extension was reloaded — refresh this Threads tab (F5) and try again.',
@@ -476,6 +484,25 @@ export function generateThreadsAndXScripts(params: {
     return str;
   }
 
+  let thAutoReportTimer = null;
+
+  function dispatchThDiagnosticLog(trigger, entriesOverride) {
+    const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+      ? entriesOverride
+      : diagLogs.slice(-25);
+    return sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+        platform: 'threads',
+        trigger: trigger || 'manual',
+        pageRoute: window.location.href,
+        summary: list[list.length - 1] || 'Threads diagnostic log',
+        entries: list,
+      },
+      12000
+    );
+  }
+
   function addThLog(level, code, detail) {
     const time = new Date().toTimeString().slice(0, 8);
     const line = \`[\${time}] [TH:\${level}] \${code}\${detail ? ' · ' + detail : ''}\`;
@@ -485,6 +512,12 @@ export function generateThreadsAndXScripts(params: {
     if (dockLogOpen && dockLogBodyEl) {
       dockLogBodyEl.textContent = diagLogs.length ? diagLogs.join('\\n') : t('logEmpty');
       dockLogBodyEl.scrollTop = dockLogBodyEl.scrollHeight;
+    }
+    if (/^(ERR|ERROR|FAIL|WARN)$/i.test(String(level || ''))) {
+      clearTimeout(thAutoReportTimer);
+      thAutoReportTimer = setTimeout(() => {
+        dispatchThDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
     }
     sendRuntimeMessageSafe(
       {
@@ -1100,8 +1133,20 @@ export function generateThreadsAndXScripts(params: {
     logHeadTitle.style.cssText = 'font-size:11px;font-weight:700;color:#fbbf24;';
     const logBtns = document.createElement('div');
     logBtns.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;';
+    const sendBtn = makeSmallBtn(t('sendLog'));
     const copyBtn = makeSmallBtn(t('copyLog'));
     const clearBtn = makeSmallBtn(t('clearLog'));
+    sendBtn.addEventListener('click', async () => {
+      if (diagLogs.length === 0) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = t('sendingLog');
+      const res = await dispatchThDiagnosticLog('manual', diagLogs.slice(-30));
+      sendBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+      setTimeout(() => {
+        sendBtn.disabled = false;
+        sendBtn.textContent = t('sendLog');
+      }, 2200);
+    });
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(diagLogs.join('\\n') || t('logEmpty'));
@@ -1116,7 +1161,7 @@ export function generateThreadsAndXScripts(params: {
       if (dockLogToggleBtn) dockLogToggleBtn.textContent = \`\${t('logBtn')} (0)\`;
       if (dockLogBodyEl) dockLogBodyEl.textContent = t('logEmpty');
     });
-    logBtns.append(copyBtn, clearBtn);
+    logBtns.append(sendBtn, copyBtn, clearBtn);
     logHead.append(logHeadTitle, logBtns);
 
     dockLogBodyEl = document.createElement('pre');
@@ -1770,6 +1815,10 @@ export function generateThreadsAndXScripts(params: {
       logTitle: 'Log Diagnostik · Twitter/X',
       copyLog: 'Salin Log',
       copied: 'Tersalin!',
+      sendLog: 'Kirim Log',
+      sendingLog: 'Mengirim...',
+      sentLog: 'Terkirim!',
+      sendLogFail: 'Gagal Kirim',
       clearLog: 'Hapus',
       logEmpty: 'Belum ada log Twitter/X.',
       reloadedErr: 'Ekstensi baru dimuat ulang — muat ulang tab X (F5) lalu coba lagi.',
@@ -1793,6 +1842,10 @@ export function generateThreadsAndXScripts(params: {
       logTitle: 'Diagnostic Log · Twitter/X',
       copyLog: 'Copy Log',
       copied: 'Copied!',
+      sendLog: 'Send Log',
+      sendingLog: 'Sending...',
+      sentLog: 'Sent!',
+      sendLogFail: 'Failed',
       clearLog: 'Clear',
       logEmpty: 'No Twitter/X logs yet.',
       reloadedErr: 'Extension was reloaded — refresh this X tab (F5) and try again.',
@@ -1831,6 +1884,25 @@ export function generateThreadsAndXScripts(params: {
     return str;
   }
 
+  let xAutoReportTimer = null;
+
+  function dispatchXDiagnosticLog(trigger, entriesOverride) {
+    const list = Array.isArray(entriesOverride) && entriesOverride.length > 0
+      ? entriesOverride
+      : diagLogs.slice(-25);
+    return sendRuntimeMessageSafe(
+      {
+        type: 'RUSTY_SQUIRREL_SEND_DEBUG_LOG',
+        platform: 'x',
+        trigger: trigger || 'manual',
+        pageRoute: window.location.href,
+        summary: list[list.length - 1] || 'X diagnostic log',
+        entries: list,
+      },
+      12000
+    );
+  }
+
   function addXLog(level, code, detail) {
     const time = new Date().toTimeString().slice(0, 8);
     const line = \`[\${time}] [X:\${level}] \${code}\${detail ? ' · ' + detail : ''}\`;
@@ -1840,6 +1912,12 @@ export function generateThreadsAndXScripts(params: {
     if (dockLogOpen && dockLogBodyEl) {
       dockLogBodyEl.textContent = diagLogs.length ? diagLogs.join('\\n') : t('logEmpty');
       dockLogBodyEl.scrollTop = dockLogBodyEl.scrollHeight;
+    }
+    if (/^(ERR|ERROR|FAIL|WARN)$/i.test(String(level || ''))) {
+      clearTimeout(xAutoReportTimer);
+      xAutoReportTimer = setTimeout(() => {
+        dispatchXDiagnosticLog('auto_error', diagLogs.slice(-18)).catch(() => {});
+      }, 3000);
     }
     sendRuntimeMessageSafe(
       {
@@ -2529,8 +2607,20 @@ export function generateThreadsAndXScripts(params: {
     logHeadTitle.style.cssText = 'font-size:11px;font-weight:700;color:#fbbf24;';
     const logBtns = document.createElement('div');
     logBtns.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;';
+    const sendBtn = makeSmallBtn(t('sendLog'));
     const copyBtn = makeSmallBtn(t('copyLog'));
     const clearBtn = makeSmallBtn(t('clearLog'));
+    sendBtn.addEventListener('click', async () => {
+      if (diagLogs.length === 0) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = t('sendingLog');
+      const res = await dispatchXDiagnosticLog('manual', diagLogs.slice(-30));
+      sendBtn.textContent = res?.ok ? t('sentLog') : t('sendLogFail');
+      setTimeout(() => {
+        sendBtn.disabled = false;
+        sendBtn.textContent = t('sendLog');
+      }, 2200);
+    });
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(diagLogs.join('\\n') || t('logEmpty'));
@@ -2545,7 +2635,7 @@ export function generateThreadsAndXScripts(params: {
       if (dockLogToggleBtn) dockLogToggleBtn.textContent = \`\${t('logBtn')} (0)\`;
       if (dockLogBodyEl) dockLogBodyEl.textContent = t('logEmpty');
     });
-    logBtns.append(copyBtn, clearBtn);
+    logBtns.append(sendBtn, copyBtn, clearBtn);
     logHead.append(logHeadTitle, logBtns);
 
     dockLogBodyEl = document.createElement('pre');

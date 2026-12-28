@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DiagnosticLogsView } from './components/DiagnosticLogsView';
 import { DuplicateScannerView } from './components/DuplicateScannerView';
 import { ExtensionGuideView } from './components/ExtensionGuideView';
 import { ExtensionPackagerView } from './components/ExtensionPackagerView';
@@ -140,10 +141,33 @@ export default function App() {
     }
   };
 
-  const handleDownloadExtension = () => {
-    const entries = buildExtensionZipEntries({ ...settings, language });
-    const zipBytes = createZipArchive(entries);
+  const handleDownloadExtension = async () => {
     const filename = 'rusty-squirrel-chrome-brave-extension.zip';
+    const nextSettings: FolderSettings = { ...settings, language };
+    const entries = buildExtensionZipEntries(nextSettings);
+
+    try {
+      const res = await fetch('/api/extension/package', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings: nextSettings }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        triggerBrowserDownload(blob, filename);
+        setLastBuildInfo({
+          filename,
+          fileCount: entries.length,
+          timestamp: formatCurrentTime(language),
+        });
+        handleSelectTab('package');
+        return;
+      }
+    } catch {
+      // Fall back cleanly to offline client-side ZIP packager
+    }
+
+    const zipBytes = createZipArchive(entries);
     triggerBrowserDownload(new Blob([zipBytes], { type: 'application/zip' }), filename);
     setLastBuildInfo({
       filename,
@@ -208,6 +232,8 @@ export default function App() {
               baseFolder={effectiveSettings.baseFolder}
             />
           )}
+
+          {activeTab === 'logs' && <DiagnosticLogsView language={language} />}
 
           {activeTab === 'package' && (
             <ExtensionPackagerView

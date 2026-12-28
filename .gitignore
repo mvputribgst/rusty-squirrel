@@ -7,3 +7,5 @@ coverage/
 *.log
 .env*
 !.env.example
+.rusty-ingest-secret
+
