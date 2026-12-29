@@ -21,6 +21,7 @@ import {
   computeFloatingDockPlacement,
   computePostButtonDomPatch,
   computePostButtonVisualState,
+  decideCarouselWheelNavigation,
   decideSavedTileScrollAction,
   decideUnsaveConfirmAction,
   enqueuePostDownloadJob,
@@ -55,6 +56,7 @@ import {
   parseInstagramMaybeNdjson,
   parseInstagramStoryOrHighlightUrl,
   partitionVideoOnlyPostGroups,
+  pickCarouselSlideButtonIndex,
   pickModalNextPostButtonIndex,
   pickModalNextSlideButtonIndex,
   pickMostVisibleMediaIndex,
@@ -1634,7 +1636,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.20.0');
+  assert.equal(EXTENSION_BASE_VERSION, '1.21.1');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2040,10 +2042,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.20.0'), '1.20.0');
-  assert.equal(normalizeSemverTriplet('v1.20.0'), '1.20.0');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.20.0');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.20.0');
+  assert.equal(normalizeSemverTriplet('1.21.1'), '1.21.1');
+  assert.equal(normalizeSemverTriplet('v1.21.1'), '1.21.1');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.21.1');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.21.1');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -3464,4 +3466,186 @@ test('ig_hook.js strictly isolates Highlight cache from regular Stories, sniffs 
   assert.equal(hitRes.items[0].format, 'video');
   assert.equal(hitRes.items[0].url, 'https://cdn.example/hl_summer.mp4');
 });
+
+test('decideCarouselWheelNavigation flips slides cleanly on vertical scroll and two-finger horizontal touchpad swipe, with boundary & inertia guards', () => {
+  const base = {
+    enabled: true,
+    deltaY: 100,
+    deltaX: 0,
+    hasModifier: false,
+    insideMediaStage: true,
+    insideScrollableOverlay: false,
+    hasNextButton: true,
+    hasPrevButton: true,
+    nowMs: 1000,
+    lastStepAtMs: 0,
+    lastDirection: null as 'next' | 'prev' | null,
+    cooldownMs: 240,
+    horizontalCooldownMs: 380,
+  };
+
+  // Vertical scroll: down -> next, up -> prev
+  assert.deepEqual(decideCarouselWheelNavigation(base), {
+    action: 'next',
+    preventDefault: true,
+    axis: 'y',
+  });
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, deltaY: -100 }), {
+    action: 'prev',
+    preventDefault: true,
+    axis: 'y',
+  });
+
+  // Disabled setting or modifier key or outside media stage or inside comments sidebar -> passthrough
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, enabled: false }), {
+    action: 'passthrough',
+    preventDefault: false,
+    axis: null,
+  });
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, hasModifier: true }), {
+    action: 'passthrough',
+    preventDefault: false,
+    axis: null,
+  });
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, insideMediaStage: false }), {
+    action: 'passthrough',
+    preventDefault: false,
+    axis: null,
+  });
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, insideScrollableOverlay: true }), {
+    action: 'passthrough',
+    preventDefault: false,
+    axis: null,
+  });
+
+  // Single-slide post (neither button) -> passthrough
+  assert.deepEqual(
+    decideCarouselWheelNavigation({ ...base, hasNextButton: false, hasPrevButton: false }),
+    { action: 'passthrough', preventDefault: false, axis: null }
+  );
+
+  // Micro-jitter -> passthrough
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, deltaY: 3 }), {
+    action: 'passthrough',
+    preventDefault: false,
+    axis: 'y',
+  });
+
+  // Two-finger horizontal touchpad swipe: left (deltaX > 0) -> next, right (deltaX < 0) -> prev
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, deltaY: 4, deltaX: 28 }), {
+    action: 'next',
+    preventDefault: true,
+    axis: 'x',
+  });
+  assert.deepEqual(decideCarouselWheelNavigation({ ...base, deltaY: 2, deltaX: -24 }), {
+    action: 'prev',
+    preventDefault: true,
+    axis: 'x',
+  });
+
+  // Gentle horizontal swipe building up (< 16px) prevents browser back rubberband, then triggers once sum >= 16
+  assert.deepEqual(
+    decideCarouselWheelNavigation({ ...base, deltaY: 0, deltaX: 6, horizontalDeltaSum: 10 }),
+    { action: 'absorb_cooldown', preventDefault: true, axis: 'x' }
+  );
+  assert.deepEqual(
+    decideCarouselWheelNavigation({ ...base, deltaY: 0, deltaX: 8, horizontalDeltaSum: 18 }),
+    { action: 'next', preventDefault: true, axis: 'x' }
+  );
+
+  // Horizontal inertia after flipping from slide 2 -> slide 1 shields 300ms against accidental Browser Back
+  assert.deepEqual(
+    decideCarouselWheelNavigation({
+      ...base,
+      deltaY: 0,
+      deltaX: -20,
+      hasPrevButton: false,
+      nowMs: 1220,
+      lastStepAtMs: 1000,
+      lastDirection: 'prev',
+    }),
+    { action: 'absorb_cooldown', preventDefault: true, axis: 'x' }
+  );
+  // After 300ms at boundary on slide 1, horizontal swipe right passes through cleanly
+  assert.deepEqual(
+    decideCarouselWheelNavigation({
+      ...base,
+      deltaY: 0,
+      deltaX: -20,
+      hasPrevButton: false,
+      nowMs: 1350,
+      lastStepAtMs: 1000,
+      lastDirection: 'prev',
+    }),
+    { action: 'passthrough', preventDefault: false, axis: 'x' }
+  );
+
+  // Vertical boundary pass-through: last slide scrolling down / first slide scrolling up never traps feed scroll
+  assert.deepEqual(
+    decideCarouselWheelNavigation({ ...base, deltaY: 100, hasNextButton: false, hasPrevButton: true }),
+    { action: 'passthrough', preventDefault: false, axis: 'y' }
+  );
+  assert.deepEqual(
+    decideCarouselWheelNavigation({ ...base, deltaY: -100, hasNextButton: true, hasPrevButton: false }),
+    { action: 'passthrough', preventDefault: false, axis: 'y' }
+  );
+
+  // Vertical cooldown absorbs residual momentum right after flipping a slide
+  assert.deepEqual(
+    decideCarouselWheelNavigation({
+      ...base,
+      nowMs: 1120,
+      lastStepAtMs: 1000,
+      lastDirection: 'next',
+    }),
+    { action: 'absorb_cooldown', preventDefault: true, axis: 'y' }
+  );
+  // After 140ms at vertical boundary, releases smoothly so feed scrolls without feeling sticky
+  assert.deepEqual(
+    decideCarouselWheelNavigation({
+      ...base,
+      hasNextButton: false,
+      nowMs: 1160,
+      lastStepAtMs: 1000,
+      lastDirection: 'next',
+    }),
+    { action: 'passthrough', preventDefault: false, axis: 'y' }
+  );
+});
+
+test('pickCarouselSlideButtonIndex selects inner Next/Prev slide buttons while ignoring outer modal arrows, and generated scripts wire wheel navigation', () => {
+  const modalRect = { left: 120, right: 1160, width: 1040 };
+  const candidates = [
+    // Outer modal prev/next post arrows (must be ignored)
+    { label: 'Previous', centerX: 40, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+    { label: 'Next', centerX: 1240, centerY: 450, isOutsidePostCard: true, insideMediaFrame: false },
+    // Inner carousel Go back / Next slide arrows inside left media pane
+    { label: 'Go back', centerX: 155, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+    { label: 'Next', centerX: 690, centerY: 450, isOutsidePostCard: false, insideMediaFrame: true },
+  ];
+
+  assert.equal(pickCarouselSlideButtonIndex(candidates, 'prev', modalRect, 1280), 2);
+  assert.equal(pickCarouselSlideButtonIndex(candidates, 'next', modalRect, 1280), 3);
+
+  // Generated extension files include wheelSlideNavigation setting + listeners and compile cleanly
+  const files = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, wheelSlideNavigation: true });
+  const contentJs = files.find((f) => f.path === 'content.js')?.content || '';
+  const thContentJs = files.find((f) => f.path === 'th_content.js')?.content || '';
+  const ttContentJs = files.find((f) => f.path === 'tt_content.js')?.content || '';
+  const optionsHtml = files.find((f) => f.path === 'options.html')?.content || '';
+  const optionsJs = files.find((f) => f.path === 'options.js')?.content || '';
+
+  assert.ok(contentJs.includes('installCarouselWheelNavigator'));
+  assert.ok(contentJs.includes('decideCarouselWheelNavigation'));
+  assert.ok(contentJs.includes('pickCarouselSlideButtonIndex'));
+  assert.ok(thContentJs.includes('__rustyThCarouselWheelInstalled'));
+  assert.ok(ttContentJs.includes('__rustyTtPhotoWheelInstalled'));
+  assert.ok(optionsHtml.includes('id="wheelSlideNavigation"'));
+  assert.ok(optionsJs.includes('wheelSlideNavigation'));
+  assert.doesNotThrow(() => new vm.Script(contentJs, { filename: 'content.js' }));
+  assert.doesNotThrow(() => new vm.Script(thContentJs, { filename: 'th_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(ttContentJs, { filename: 'tt_content.js' }));
+  assert.doesNotThrow(() => new vm.Script(optionsJs, { filename: 'options.js' }));
+});
+
 

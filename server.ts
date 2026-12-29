@@ -259,6 +259,10 @@ function sanitizeIncomingFolderSettings(raw: unknown): FolderSettings {
       typeof input.skipCollectionUnsave === 'boolean'
         ? input.skipCollectionUnsave
         : DEFAULT_FOLDER_SETTINGS.skipCollectionUnsave,
+    wheelSlideNavigation:
+      typeof input.wheelSlideNavigation === 'boolean'
+        ? input.wheelSlideNavigation
+        : DEFAULT_FOLDER_SETTINGS.wheelSlideNavigation,
     defaultDarkMode:
       typeof input.defaultDarkMode === 'boolean'
         ? input.defaultDarkMode

@@ -2194,6 +2194,118 @@ export function generateTikTokScripts(params: {
     return false;
   });
 
+  // Mouse-wheel & two-finger touchpad swipe slide navigation strictly for TikTok photo carousels
+  (() => {
+    if (window.__rustyTtPhotoWheelInstalled) return;
+    window.__rustyTtPhotoWheelInstalled = true;
+    let lastStepAtMs = 0;
+    let lastDir = null;
+    let pendingDeltaX = 0;
+    let lastHorizAtMs = 0;
+
+    function findPhotoCarouselBox(targetEl) {
+      let node = targetEl && targetEl.nodeType === 1 ? targetEl : targetEl?.parentElement || null;
+      for (let d = 0; d < 10 && node && node !== document.body; d++) {
+        if (node.id === DOCK_ID || node.dataset?.rustyTtBtn === '1') return null;
+        if (
+          node.matches?.('.swiper, .swiper-container, [class*="DivPhotoMode"], [class*="PhotoCarousel"]') ||
+          node.querySelector?.('.swiper-button-next, .swiper-button-prev, [data-e2e="photo-next-btn"], [data-e2e="photo-prev-btn"]')
+        ) {
+          if (node.querySelector('img')) return node;
+        }
+        node = node.parentElement;
+      }
+      return null;
+    }
+
+    function findTikTokSlideArrow(box, dir) {
+      const sel =
+        dir === 'next'
+          ? '.swiper-button-next, [data-e2e="photo-next-btn"], button[aria-label*="Next" i], button[aria-label*="Berikutnya" i]'
+          : '.swiper-button-prev, [data-e2e="photo-prev-btn"], button[aria-label*="Prev" i], button[aria-label*="Back" i], button[aria-label*="Sebelumnya" i]';
+      const candidates = Array.from(box.querySelectorAll(sel));
+      for (const el of candidates) {
+        if (
+          el.disabled ||
+          el.getAttribute('aria-disabled') === 'true' ||
+          el.classList?.contains('swiper-button-disabled')
+        ) {
+          continue;
+        }
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        if (r.width >= 12 && r.height >= 12) return el;
+      }
+      return null;
+    }
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (activeConfig.wheelSlideNavigation === false) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const absX = Math.abs(Number(e.deltaX) || 0);
+        const absY = Math.abs(Number(e.deltaY) || 0);
+        const isHoriz = absX > absY;
+        if (!isHoriz && absY < 6) return;
+        if (isHoriz && absX < 2) return;
+
+        const targetEl = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement || null;
+        if (!targetEl || targetEl.closest(\`#\${DOCK_ID}\`)) return;
+        const box = findPhotoCarouselBox(targetEl);
+        if (!box) return;
+
+        const nextBtn = findTikTokSlideArrow(box, 'next');
+        const prevBtn = findTikTokSlideArrow(box, 'prev');
+        if (!nextBtn && !prevBtn) return;
+
+        const nowMs = Date.now();
+        let dir;
+        if (isHoriz) {
+          if (nowMs - lastHorizAtMs > 160 || (pendingDeltaX !== 0 && Math.sign(pendingDeltaX) !== Math.sign(e.deltaX))) {
+            pendingDeltaX = 0;
+          }
+          pendingDeltaX += Number(e.deltaX) || 0;
+          lastHorizAtMs = nowMs;
+          dir = pendingDeltaX > 0 ? 'next' : 'prev';
+        } else {
+          pendingDeltaX = 0;
+          dir = e.deltaY > 0 ? 'next' : 'prev';
+        }
+
+        const targetBtn = dir === 'next' ? nextBtn : prevBtn;
+        const cooldownMs = isHoriz ? 380 : 240;
+        const boundaryShieldMs = isHoriz ? 300 : 140;
+        const elapsed = nowMs - lastStepAtMs;
+        if (elapsed >= 0 && elapsed < cooldownMs) {
+          if (lastDir === dir && (targetBtn || elapsed < boundaryShieldMs)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
+        if (!targetBtn) return;
+
+        if (isHoriz && Math.max(absX, Math.abs(pendingDeltaX)) < 16) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        lastStepAtMs = nowMs;
+        lastDir = dir;
+        pendingDeltaX = 0;
+        targetBtn.click();
+      },
+      { passive: false, capture: true }
+    );
+  })();
+
   const observer = new MutationObserver(() => {
     if (!document.getElementById(DOCK_ID)) mountTikTokDock();
     scheduleScan();

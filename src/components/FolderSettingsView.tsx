@@ -416,6 +416,29 @@ export function FolderSettingsView({
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                checked={draft.wheelSlideNavigation !== false}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, wheelSlideNavigation: e.target.checked }))
+                }
+                className="mt-1 w-4 h-4 rounded accent-[#E1306C]"
+              />
+              <span>
+                <span className="block text-sm text-slate-900 dark:text-slate-100 font-medium">
+                  {isEn
+                    ? 'Flip carousel slides with mouse wheel & touchpad swipe'
+                    : 'Geser slide postingan carousel dengan scroll mouse & swipe touchpad'}
+                </span>
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Hover over a multi-slide post (Instagram, Threads, TikTok photos) and scroll up/down or two-finger swipe left/right on a touchpad to flip slides. Passes through smoothly at the first and last slide.'
+                    : 'Arahkan kursor ke media postingan multi-slide (Instagram, Threads, foto TikTok) lalu scroll atas/bawah atau swipe 2 jari kiri/kanan di touchpad untuk menggeser slide. Scroll halaman tetap normal di slide pertama dan terakhir.'}
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
                 checked={draft.defaultDarkMode}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, defaultDarkMode: e.target.checked }))

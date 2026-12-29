@@ -52,6 +52,7 @@ export function generateExtensionFiles(
       alwaysSelectHighestHd: settings.alwaysSelectHighestHd,
       skipVideoOnlyPosts: Boolean(settings.skipVideoOnlyPosts),
       skipCollectionUnsave: Boolean(settings.skipCollectionUnsave),
+      wheelSlideNavigation: settings.wheelSlideNavigation !== false,
       defaultDarkMode: settings.defaultDarkMode,
       defaultSavedLimit: 30,
       defaultAutoUnsave: true,
@@ -11631,6 +11632,364 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   });
 
+  // --- Mouse-Wheel & Two-Finger Touchpad Swipe Carousel Navigation (Instagram Posts) ---
+  function decideCarouselWheelNavigation(input) {
+    if (
+      !input.enabled ||
+      input.hasModifier ||
+      !input.insideMediaStage ||
+      input.insideScrollableOverlay
+    ) {
+      return { action: 'passthrough', preventDefault: false, axis: null };
+    }
+    if (!input.hasNextButton && !input.hasPrevButton) {
+      return { action: 'passthrough', preventDefault: false, axis: null };
+    }
+    const rawY = Number(input.deltaY) || 0;
+    const rawX = Number(input.deltaX) || 0;
+    const absY = Math.abs(rawY);
+    const absX = Math.abs(rawX);
+    const isHorizontal = absX > absY;
+
+    if (isHorizontal) {
+      if (absX < 2) {
+        return { action: 'passthrough', preventDefault: false, axis: 'x' };
+      }
+      const rawSum = Number(input.horizontalDeltaSum);
+      const effectiveDelta = Number.isFinite(rawSum) && rawSum !== 0 ? rawSum : rawX;
+      const effectiveMag = Math.max(absX, Math.abs(effectiveDelta));
+      const direction = effectiveDelta > 0 ? 'next' : 'prev';
+      const canMove = direction === 'next' ? input.hasNextButton : input.hasPrevButton;
+      const horizCooldownMs = Math.max(160, Number(input.horizontalCooldownMs) || 380);
+      const elapsed = input.nowMs - input.lastStepAtMs;
+      if (elapsed >= 0 && elapsed < horizCooldownMs) {
+        if (input.lastDirection === direction && (canMove || elapsed < 300)) {
+          return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+        }
+        if (!canMove) {
+          return { action: 'passthrough', preventDefault: false, axis: 'x' };
+        }
+        return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+      }
+      if (!canMove) {
+        return { action: 'passthrough', preventDefault: false, axis: 'x' };
+      }
+      if (effectiveMag < 16) {
+        return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+      }
+      return { action: direction, preventDefault: true, axis: 'x' };
+    }
+
+    if (absY < 6) {
+      return { action: 'passthrough', preventDefault: false, axis: 'y' };
+    }
+    const direction = rawY > 0 ? 'next' : 'prev';
+    const canMove = direction === 'next' ? input.hasNextButton : input.hasPrevButton;
+    const cooldownMs = Math.max(80, Number(input.cooldownMs) || 240);
+    const elapsed = input.nowMs - input.lastStepAtMs;
+    if (elapsed >= 0 && elapsed < cooldownMs) {
+      if (input.lastDirection === direction && (canMove || elapsed < 140)) {
+        return { action: 'absorb_cooldown', preventDefault: true, axis: 'y' };
+      }
+      if (!canMove) {
+        return { action: 'passthrough', preventDefault: false, axis: 'y' };
+      }
+      return { action: 'absorb_cooldown', preventDefault: true, axis: 'y' };
+    }
+    if (!canMove) {
+      return { action: 'passthrough', preventDefault: false, axis: 'y' };
+    }
+    return { action: direction, preventDefault: true, axis: 'y' };
+  }
+
+  function pickCarouselSlideButtonIndex(candidates, direction, containerRect, viewportWidth) {
+    if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+    const nextLabelRe =
+      /^(next|berikutnya|selanjutnya|next slide|slide berikutnya|go forward|forward|maju|right)$/i;
+    const prevLabelRe =
+      /^(go back|previous|prev|back|kembali|sebelumnya|previous slide|slide sebelumnya|mundur|left)$/i;
+    const outerPostRe =
+      /(next post|postingan berikutnya|previous post|postingan sebelumnya|close|tutup)/i;
+    const isWideSplit = containerRect.width >= 680;
+    const outerRightThreshold = Math.max(containerRect.right - 64, viewportWidth - 140);
+    const outerLeftThreshold = Math.min(containerRect.left + 64, 140);
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (c.isOutsidePostCard) continue;
+      const cleanLabel = String(c.label || '').trim();
+      if (cleanLabel && outerPostRe.test(cleanLabel)) continue;
+      const matchesDir =
+        direction === 'next'
+          ? nextLabelRe.test(cleanLabel) && !prevLabelRe.test(cleanLabel)
+          : prevLabelRe.test(cleanLabel) && !nextLabelRe.test(cleanLabel);
+      if (!matchesDir && !c.isChevronHint) continue;
+      if (!matchesDir && c.isChevronHint) {
+        const midX = containerRect.left + containerRect.width * 0.5;
+        if (direction === 'next' && c.centerX < midX) continue;
+        if (direction === 'prev' && c.centerX > midX) continue;
+      }
+      if (direction === 'next') {
+        const nearViewportRight = c.centerX >= outerRightThreshold;
+        if (!c.insideMediaFrame) {
+          if (nearViewportRight) continue;
+          if (isWideSplit && c.centerX >= containerRect.left + containerRect.width * 0.78) continue;
+        } else if (isWideSplit && nearViewportRight) {
+          continue;
+        }
+        const score = (c.insideMediaFrame ? 10000 : 0) + (matchesDir ? 2000 : 0) + c.centerX;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      } else {
+        const nearViewportLeft = c.centerX <= outerLeftThreshold;
+        if (!c.insideMediaFrame && nearViewportLeft && isWideSplit) continue;
+        if (isWideSplit && c.centerX >= containerRect.left + containerRect.width * 0.72) continue;
+        const score = (c.insideMediaFrame ? 10000 : 0) + (matchesDir ? 2000 : 0) - c.centerX;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+    }
+    return bestIdx;
+  }
+
+  function findCarouselSlideButtonInPost(postCard, direction, modalDialog) {
+    if (!postCard) return null;
+    const containerRect = (modalDialog || postCard).getBoundingClientRect();
+    const modalNextPostBtn = modalDialog ? findModalNextPostButton(modalDialog) : null;
+    const controls = Array.from(postCard.querySelectorAll('button, [role="button"]')).filter((el) => {
+      if (el === modalNextPostBtn) return false;
+      if (
+        el.disabled ||
+        el.getAttribute('aria-disabled') === 'true' ||
+        el.closest(\`#\${DOCK_ID}\`) ||
+        el.closest('form') ||
+        el.closest('header') ||
+        el.closest('section')
+      ) {
+        return false;
+      }
+      if (el.dataset?.rustySquirrelBtn === '1') return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return false;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 14 || r.height < 14 || r.width > 120 || r.height > 120) return false;
+      return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+    });
+
+    const candidates = [];
+    const elements = [];
+    for (const el of controls) {
+      const svg = el.querySelector('svg');
+      const label = String(
+        el.getAttribute('aria-label') ||
+          el.getAttribute('title') ||
+          (svg ? getSvgAccessibleLabel(svg) : '') ||
+          ''
+      ).trim();
+      const cls = String(el.className || '') + ' ' + String(el.querySelector('div, span')?.className || '');
+      const isChevronHint =
+        direction === 'next'
+          ? /coreSpriteRightChevron|RightChevron/i.test(cls)
+          : /coreSpriteLeftChevron|LeftChevron/i.test(cls);
+      if (!label && !isChevronHint) continue;
+      const r = el.getBoundingClientRect();
+      candidates.push({
+        label,
+        centerX: r.left + r.width / 2,
+        centerY: r.top + r.height / 2,
+        isOutsidePostCard: false,
+        insideMediaFrame: isInsideCarouselMediaFrame(el, postCard),
+        isChevronHint,
+      });
+      elements.push(el);
+    }
+
+    const bestIdx = pickCarouselSlideButtonIndex(
+      candidates,
+      direction,
+      containerRect,
+      window.innerWidth
+    );
+    return bestIdx >= 0 ? elements[bestIdx] : null;
+  }
+
+  function isTargetInsideScrollableNonMedia(targetEl, stopAt) {
+    let node = targetEl && targetEl.nodeType === 1 ? targetEl : targetEl?.parentElement || null;
+    while (node && node !== stopAt && node !== document.body) {
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'FORM' || tag === 'HEADER' || tag === 'SECTION' || tag === 'TEXTAREA' || tag === 'INPUT') {
+        return true;
+      }
+      if (node.id === DOCK_ID || node.dataset?.rustySquirrelBtn === '1') {
+        return true;
+      }
+      try {
+        const style = window.getComputedStyle(node);
+        const oy = style.overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 10) {
+          const hasLargeMedia = Array.from(node.querySelectorAll('img, video')).some((m) => {
+            const mr = m.getBoundingClientRect();
+            return mr.width >= 180 && mr.height >= 140;
+          });
+          if (!hasLargeMedia) return true;
+        }
+      } catch {
+        // Ignore style lookup errors
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function isPointerOverPostMediaStage(targetEl, postCard, clientX, clientY) {
+    if (!targetEl || !postCard || !postCard.contains(targetEl)) return false;
+    const el = targetEl.nodeType === 1 ? targetEl : targetEl.parentElement;
+    if (!el) return false;
+    if (el.closest('header, form, section, nav')) return false;
+
+    const mediaEls = Array.from(postCard.querySelectorAll('img, video')).filter((m) => {
+      if (m.closest('header, form, section')) return false;
+      const r = m.getBoundingClientRect();
+      return r.width >= 160 && r.height >= 140 && r.bottom > 0 && r.top < window.innerHeight;
+    });
+    if (mediaEls.length === 0) return false;
+
+    let minL = Infinity;
+    let minT = Infinity;
+    let maxR = -Infinity;
+    let maxB = -Infinity;
+    for (const m of mediaEls) {
+      const r = m.getBoundingClientRect();
+      if (r.left < minL) minL = r.left;
+      if (r.top < minT) minT = r.top;
+      if (r.right > maxR) maxR = r.right;
+      if (r.bottom > maxB) maxB = r.bottom;
+    }
+
+    if (
+      clientX >= minL - 8 &&
+      clientX <= maxR + 8 &&
+      clientY >= minT - 8 &&
+      clientY <= maxB + 8
+    ) {
+      return true;
+    }
+    return isInsideCarouselMediaFrame(el, postCard);
+  }
+
+  function installCarouselWheelNavigator() {
+    if (window.__rustyIgCarouselWheelInstalled) return;
+    window.__rustyIgCarouselWheelInstalled = true;
+
+    let lastStepAtMs = 0;
+    let lastDirection = null;
+    let lastPostCard = null;
+    let pendingDeltaX = 0;
+    let lastHorizEventAtMs = 0;
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (activeConfig.wheelSlideNavigation === false) return;
+        const path = String(window.location.pathname || '');
+        if (/^\\/(stories|reels|direct)\\b/i.test(path)) return;
+
+        const targetEl = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement || null;
+        if (!targetEl) return;
+        if (targetEl.closest(\`#\${DOCK_ID}\`) || targetEl.closest('[data-rusty-squirrel-btn="1"]')) {
+          return;
+        }
+
+        const modalDialog = targetEl.closest('[role="dialog"]');
+        let postCard = targetEl.closest('article');
+        if (!postCard && modalDialog) {
+          postCard = modalDialog.querySelector('article') || modalDialog;
+        }
+        if (!postCard && /^\\/p\\/[^/]+/i.test(path)) {
+          postCard = targetEl.closest('main');
+        }
+        if (!postCard) return;
+
+        const insideScrollableOverlay = isTargetInsideScrollableNonMedia(targetEl, postCard);
+        const insideMediaStage =
+          !insideScrollableOverlay &&
+          isPointerOverPostMediaStage(targetEl, postCard, e.clientX, e.clientY);
+        if (!insideMediaStage) return;
+
+        const nextBtn = findCarouselSlideButtonInPost(postCard, 'next', modalDialog);
+        const prevBtn = findCarouselSlideButtonInPost(postCard, 'prev', modalDialog);
+
+        const nowMs = Date.now();
+        if (postCard !== lastPostCard) {
+          lastStepAtMs = 0;
+          lastDirection = null;
+          pendingDeltaX = 0;
+          lastHorizEventAtMs = 0;
+          lastPostCard = postCard;
+        }
+
+        const absX = Math.abs(Number(e.deltaX) || 0);
+        const absY = Math.abs(Number(e.deltaY) || 0);
+        if (absX > absY) {
+          if (
+            nowMs - lastHorizEventAtMs > 160 ||
+            (pendingDeltaX !== 0 && Math.sign(pendingDeltaX) !== Math.sign(e.deltaX))
+          ) {
+            pendingDeltaX = 0;
+          }
+          pendingDeltaX += Number(e.deltaX) || 0;
+          lastHorizEventAtMs = nowMs;
+        } else {
+          pendingDeltaX = 0;
+        }
+
+        const decision = decideCarouselWheelNavigation({
+          enabled: activeConfig.wheelSlideNavigation !== false,
+          deltaY: e.deltaY,
+          deltaX: e.deltaX,
+          horizontalDeltaSum: pendingDeltaX,
+          hasModifier: Boolean(e.ctrlKey || e.metaKey || e.altKey),
+          insideMediaStage,
+          insideScrollableOverlay,
+          hasNextButton: Boolean(nextBtn),
+          hasPrevButton: Boolean(prevBtn),
+          nowMs,
+          lastStepAtMs,
+          lastDirection,
+          cooldownMs: 240,
+          horizontalCooldownMs: 380,
+        });
+
+        if (decision.preventDefault) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        if (decision.action === 'next' && nextBtn) {
+          lastStepAtMs = nowMs;
+          lastDirection = 'next';
+          pendingDeltaX = 0;
+          triggerSingleReactClick(nextBtn);
+        } else if (decision.action === 'prev' && prevBtn) {
+          lastStepAtMs = nowMs;
+          lastDirection = 'prev';
+          pendingDeltaX = 0;
+          triggerSingleReactClick(prevBtn);
+        }
+      },
+      { passive: false, capture: true }
+    );
+  }
+
+  installCarouselWheelNavigator();
+
   const observer = new MutationObserver(runInjectors);
   observer.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('popstate', runInjectors);
@@ -13103,6 +13462,13 @@ themeToggle.addEventListener('click', async () => {
               </span>
               <input id="skipVideoOnlyPosts" type="checkbox" />
             </label>
+            <label class="toggle-row">
+              <span>
+                <strong data-i18n="wheelSlideTitle">Geser slide carousel dengan scroll mouse &amp; swipe touchpad</strong>
+                <small data-i18n="wheelSlideDesc">Saat kursor berada di atas media postingan multi-slide (Instagram, Threads, foto TikTok), scroll atas/bawah atau swipe 2 jari kiri/kanan di touchpad langsung menggeser slide. Scroll halaman tetap normal di slide pertama/terakhir.</small>
+              </span>
+              <input id="wheelSlideNavigation" type="checkbox" checked />
+            </label>
           </div>
         </section>
 
@@ -13902,6 +14268,8 @@ const OPTIONS_I18N = {
     skipCollectionDesc: 'Tetap mengunduh item yang masuk Collection, tapi membatalkan dialog konfirmasi 2 klik sehingga tidak ter-unsave',
     skipVideoTitle: 'Lewati postingan video murni secara default',
     skipVideoDesc: 'Melewati Reels & postingan yang isinya hanya video — carousel campuran foto + video tetap diunduh penuh dan postingan yang dilewati tidak akan di-unsave',
+    wheelSlideTitle: 'Geser slide carousel dengan scroll mouse & swipe touchpad',
+    wheelSlideDesc: 'Saat kursor di atas media postingan multi-slide (Instagram, Threads, foto TikTok), scroll atas/bawah atau swipe 2 jari kiri/kanan di touchpad langsung menggeser slide. Di slide pertama/terakhir scroll halaman tetap berjalan normal.',
     resetBtn: 'Reset Default',
     saveBtn: 'Simpan Pengaturan',
     errEmpty: 'Nama folder utama tidak boleh kosong.',
@@ -14033,6 +14401,8 @@ const OPTIONS_I18N = {
     skipCollectionDesc: 'Still downloads posts inside an Instagram Collection, but cancels the 2-click confirmation modal so they remain saved',
     skipVideoTitle: 'Skip video-only posts by default',
     skipVideoDesc: 'Skips Reels & pure-video posts — mixed photo + video carousels are still downloaded in full and skipped posts are never auto-unsaved',
+    wheelSlideTitle: 'Flip carousel slides with mouse wheel & touchpad swipe',
+    wheelSlideDesc: 'When hovering over a multi-slide post (Instagram, Threads, TikTok photos), scroll up/down or two-finger swipe left/right on a touchpad to flip slides. Passes through smoothly at the first and last slide.',
     resetBtn: 'Reset Defaults',
     saveBtn: 'Save Settings',
     errEmpty: 'Base folder name cannot be empty.',
@@ -14145,6 +14515,7 @@ const defaultAutoUnsaveInput = document.getElementById('defaultAutoUnsave');
 const skipCollectionUnsaveInput = document.getElementById('skipCollectionUnsave');
 const autoReportErrorsInput = document.getElementById('autoReportErrors');
 const skipVideoOnlyPostsInput = document.getElementById('skipVideoOnlyPosts');
+const wheelSlideNavigationInput = document.getElementById('wheelSlideNavigation');
 const pathPreview = document.getElementById('pathPreview');
 const mainFolderUrlPreviewRow = document.getElementById('mainFolderUrlPreviewRow');
 const mainFolderUrlPreviewLabel = document.getElementById('mainFolderUrlPreviewLabel');
@@ -14210,6 +14581,7 @@ function readFormConfig() {
     alwaysSelectHighestHd: Boolean(alwaysSelectHighestHdInput.checked),
     skipVideoOnlyPosts: Boolean(skipVideoOnlyPostsInput?.checked),
     skipCollectionUnsave: Boolean(skipCollectionUnsaveInput?.checked),
+    wheelSlideNavigation: wheelSlideNavigationInput ? Boolean(wheelSlideNavigationInput.checked) : true,
     defaultDarkMode: Boolean(defaultDarkModeInput.checked),
     defaultSavedLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.min(500, limitRaw) : 30,
     defaultAutoUnsave: Boolean(defaultAutoUnsaveInput.checked),
@@ -14235,6 +14607,7 @@ function applyConfigToForm(cfg) {
   alwaysSelectHighestHdInput.checked = cfg.alwaysSelectHighestHd !== false;
   if (skipVideoOnlyPostsInput) skipVideoOnlyPostsInput.checked = Boolean(cfg.skipVideoOnlyPosts);
   if (skipCollectionUnsaveInput) skipCollectionUnsaveInput.checked = Boolean(cfg.skipCollectionUnsave);
+  if (wheelSlideNavigationInput) wheelSlideNavigationInput.checked = cfg.wheelSlideNavigation !== false;
   if (autoReportErrorsInput) autoReportErrorsInput.checked = cfg.autoReportErrors !== false;
   defaultDarkModeInput.checked = Boolean(cfg.defaultDarkMode);
   defaultSavedLimitInput.value = String(typeof cfg.defaultSavedLimit === 'number' ? cfg.defaultSavedLimit : 30);

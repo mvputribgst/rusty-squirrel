@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.1] - 2026-12-29
+
+### Added
+- **Two-Finger Horizontal Touchpad Swipe for Carousels (`content.js`, `tt_content.js`, `rustEngine.ts`)**:
+  - Extended carousel wheel navigation to support two-finger horizontal touchpad swipes (`deltaX`) on Instagram posts and TikTok photo carousels (swipe left -> next slide, swipe right -> previous slide), while keeping native smooth horizontal scrolling on Threads carousels.
+  - Added horizontal gesture accumulation (so gentle slow swipes trigger reliably without browser rubberband), 380ms horizontal momentum cooldown (1 swipe = 1 slide), and a 300ms boundary shield so swiping back to slide 1 never accidentally triggers browser Back navigation.
+
+## [1.21.0] - 2026-12-29
+
+### Added
+- **Mouse-Wheel Carousel Slide Navigation (`content.js`, `th_content.js`, `tt_content.js`, Settings)**:
+  - Hovering over the media area of any multi-slide carousel post and scrolling down/up now smoothly flips to the next/previous slide (Instagram feed, post modals, and direct `/p/` pages, plus Threads carousels and TikTok photo carousels).
+  - Smart boundary pass-through releases wheel scrolling cleanly at the first slide (scrolling up) and last slide (scrolling down), ignores scrollable comment sidebars, `/stories/`, `/reels/`, and horizontal trackpad swipes, and uses a 240ms cooldown so one wheel notch advances one slide cleanly.
+  - Added a **Flip carousel slides with mouse wheel scroll** (`wheelSlideNavigation`, enabled by default) toggle in both Extension Settings and Web App Settings, backed by unit tests in `rustEngine.test.ts`.
+- **GitHub Release & Custom Domain Telemetry Packaging (`.github/workflows/release-extension.yml`, `server.ts`)**:
+  - Wired `LOG_INGEST_SECRET` and `LOG_API_PUBLIC_URL` (defaulting to `https://rustysquirrel.ai.studio`) into the automated GitHub Release extension build and prioritized custom public domains over raw `.run.app` origins when packaging ZIPs on the server.
+
 ## [1.20.0] - 2026-12-22
 
 ### Added

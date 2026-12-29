@@ -47,6 +47,7 @@ export interface FolderSettings {
   alwaysSelectHighestHd: boolean;
   skipVideoOnlyPosts: boolean;
   skipCollectionUnsave: boolean;
+  wheelSlideNavigation?: boolean;
   defaultDarkMode: boolean;
   language: AppLanguage;
 }
@@ -65,6 +66,7 @@ export const DEFAULT_FOLDER_SETTINGS: FolderSettings = {
   alwaysSelectHighestHd: true,
   skipVideoOnlyPosts: false,
   skipCollectionUnsave: false,
+  wheelSlideNavigation: true,
   defaultDarkMode: true,
   language: 'id',
 };
@@ -2743,4 +2745,205 @@ export function formatMainFolderLocationDisplay(
     verifiedDownloadId: null,
   };
 }
+
+export type CarouselWheelDirection = 'next' | 'prev';
+export type CarouselWheelAxis = 'x' | 'y';
+
+export interface CarouselWheelDecisionInput {
+  enabled: boolean;
+  deltaY: number;
+  deltaX: number;
+  horizontalDeltaSum?: number;
+  hasModifier: boolean;
+  insideMediaStage: boolean;
+  insideScrollableOverlay: boolean;
+  hasNextButton: boolean;
+  hasPrevButton: boolean;
+  nowMs: number;
+  lastStepAtMs: number;
+  lastDirection: CarouselWheelDirection | null;
+  cooldownMs?: number;
+  horizontalCooldownMs?: number;
+}
+
+export interface CarouselWheelDecision {
+  action: 'next' | 'prev' | 'absorb_cooldown' | 'passthrough';
+  preventDefault: boolean;
+  axis?: CarouselWheelAxis | null;
+}
+
+/**
+ * Mirrors content.js::decideCarouselWheelNavigation.
+ * Pure decision gate for mouse-wheel & two-finger touchpad swipe carousel navigation:
+ * - Vertical scroll: down (deltaY > 0) -> next slide; up (deltaY < 0) -> previous slide.
+ * - Two-finger horizontal touchpad swipe: left (deltaX > 0) -> next slide; right (deltaX < 0) -> previous slide.
+ * - Passes through cleanly at carousel boundaries so feed scrolling & browser back are never trapped,
+ *   while absorbing trailing trackpad momentum to prevent double-flips or accidental browser Back.
+ */
+export function decideCarouselWheelNavigation(
+  input: CarouselWheelDecisionInput
+): CarouselWheelDecision {
+  if (
+    !input.enabled ||
+    input.hasModifier ||
+    !input.insideMediaStage ||
+    input.insideScrollableOverlay
+  ) {
+    return { action: 'passthrough', preventDefault: false, axis: null };
+  }
+  if (!input.hasNextButton && !input.hasPrevButton) {
+    return { action: 'passthrough', preventDefault: false, axis: null };
+  }
+
+  const rawY = Number(input.deltaY) || 0;
+  const rawX = Number(input.deltaX) || 0;
+  const absY = Math.abs(rawY);
+  const absX = Math.abs(rawX);
+  const isHorizontal = absX > absY;
+
+  if (isHorizontal) {
+    if (absX < 2) {
+      return { action: 'passthrough', preventDefault: false, axis: 'x' };
+    }
+    const rawSum = Number(input.horizontalDeltaSum);
+    const effectiveDelta = Number.isFinite(rawSum) && rawSum !== 0 ? rawSum : rawX;
+    const effectiveMag = Math.max(absX, Math.abs(effectiveDelta));
+    const direction: CarouselWheelDirection = effectiveDelta > 0 ? 'next' : 'prev';
+    const canMove = direction === 'next' ? input.hasNextButton : input.hasPrevButton;
+    const horizCooldownMs = Math.max(160, Number(input.horizontalCooldownMs) || 380);
+    const elapsed = input.nowMs - input.lastStepAtMs;
+
+    if (elapsed >= 0 && elapsed < horizCooldownMs) {
+      // Absorb trackpad horizontal inertia right after flipping a slide (and shield 300ms at boundary
+      // so swiping back from slide 2 -> slide 1 never accidentally triggers browser Back navigation).
+      if (input.lastDirection === direction && (canMove || elapsed < 300)) {
+        return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+      }
+      if (!canMove) {
+        return { action: 'passthrough', preventDefault: false, axis: 'x' };
+      }
+      return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+    }
+
+    if (!canMove) {
+      return { action: 'passthrough', preventDefault: false, axis: 'x' };
+    }
+
+    if (effectiveMag < 16) {
+      // Gesture is still building up in a valid slide direction: prevent browser back/forward rubberband.
+      return { action: 'absorb_cooldown', preventDefault: true, axis: 'x' };
+    }
+
+    return { action: direction, preventDefault: true, axis: 'x' };
+  }
+
+  if (absY < 6) {
+    return { action: 'passthrough', preventDefault: false, axis: 'y' };
+  }
+
+  const direction: CarouselWheelDirection = rawY > 0 ? 'next' : 'prev';
+  const canMove = direction === 'next' ? input.hasNextButton : input.hasPrevButton;
+  const cooldownMs = Math.max(80, Number(input.cooldownMs) || 240);
+  const elapsed = input.nowMs - input.lastStepAtMs;
+
+  if (elapsed >= 0 && elapsed < cooldownMs) {
+    if (input.lastDirection === direction && (canMove || elapsed < 140)) {
+      return { action: 'absorb_cooldown', preventDefault: true, axis: 'y' };
+    }
+    if (!canMove) {
+      return { action: 'passthrough', preventDefault: false, axis: 'y' };
+    }
+    return { action: 'absorb_cooldown', preventDefault: true, axis: 'y' };
+  }
+
+  if (!canMove) {
+    return { action: 'passthrough', preventDefault: false, axis: 'y' };
+  }
+
+  return { action: direction, preventDefault: true, axis: 'y' };
+}
+
+export interface CarouselSlideButtonCandidate extends ModalNextButtonCandidate {
+  isChevronHint?: boolean;
+}
+
+/**
+ * Mirrors content.js::pickCarouselSlideButtonIndex.
+ * Selects the inner carousel Next or Previous slide button inside a post card / modal media pane,
+ * strictly ignoring outer modal Next/Previous Post arrows.
+ */
+export function pickCarouselSlideButtonIndex(
+  candidates: CarouselSlideButtonCandidate[],
+  direction: CarouselWheelDirection,
+  containerRect: { left: number; right: number; width: number },
+  viewportWidth: number
+): number {
+  if (!Array.isArray(candidates) || candidates.length === 0) return -1;
+
+  const nextLabelRe =
+    /^(next|berikutnya|selanjutnya|next slide|slide berikutnya|go forward|forward|maju|right)$/i;
+  const prevLabelRe =
+    /^(go back|previous|prev|back|kembali|sebelumnya|previous slide|slide sebelumnya|mundur|left)$/i;
+  const outerPostRe =
+    /(next post|postingan berikutnya|previous post|postingan sebelumnya|close|tutup)/i;
+
+  const isWideSplit = containerRect.width >= 680;
+  const outerRightThreshold = Math.max(containerRect.right - 64, viewportWidth - 140);
+  const outerLeftThreshold = Math.min(containerRect.left + 64, 140);
+
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (c.isOutsidePostCard) continue;
+
+    const cleanLabel = String(c.label || '').trim();
+    if (cleanLabel && outerPostRe.test(cleanLabel)) continue;
+
+    const matchesDir =
+      direction === 'next'
+        ? nextLabelRe.test(cleanLabel) && !prevLabelRe.test(cleanLabel)
+        : prevLabelRe.test(cleanLabel) && !nextLabelRe.test(cleanLabel);
+
+    if (!matchesDir && !c.isChevronHint) continue;
+    if (!matchesDir && c.isChevronHint) {
+      // Positional sanity check for unlabeled chevron fallbacks
+      const midX = containerRect.left + containerRect.width * 0.5;
+      if (direction === 'next' && c.centerX < midX) continue;
+      if (direction === 'prev' && c.centerX > midX) continue;
+    }
+
+    if (direction === 'next') {
+      const nearViewportRight = c.centerX >= outerRightThreshold;
+      if (!c.insideMediaFrame) {
+        if (nearViewportRight) continue;
+        if (isWideSplit && c.centerX >= containerRect.left + containerRect.width * 0.78) {
+          continue;
+        }
+      } else if (isWideSplit && nearViewportRight) {
+        continue;
+      }
+      const score = (c.insideMediaFrame ? 10000 : 0) + (matchesDir ? 2000 : 0) + c.centerX;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    } else {
+      const nearViewportLeft = c.centerX <= outerLeftThreshold;
+      if (!c.insideMediaFrame && nearViewportLeft && isWideSplit) continue;
+      if (isWideSplit && c.centerX >= containerRect.left + containerRect.width * 0.72) {
+        continue;
+      }
+      const score = (c.insideMediaFrame ? 10000 : 0) + (matchesDir ? 2000 : 0) - c.centerX;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+  }
+
+  return bestIdx;
+}
+
 

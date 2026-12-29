@@ -1306,6 +1306,93 @@ export function generateThreadsAndXScripts(params: {
     return false;
   });
 
+  // Mouse-wheel slide navigation on Threads multi-slide carousels
+  (() => {
+    if (window.__rustyThCarouselWheelInstalled) return;
+    window.__rustyThCarouselWheelInstalled = true;
+    let lastStepAtMs = 0;
+    let lastDir = null;
+
+    function findThreadsScroller(targetEl) {
+      let node = targetEl && targetEl.nodeType === 1 ? targetEl : targetEl?.parentElement || null;
+      for (let d = 0; d < 10 && node && node !== document.body; d++) {
+        if (node.id === DOCK_ID || node.dataset?.rustyThBtn === '1') return null;
+        if (node.scrollWidth > node.clientWidth + 24) {
+          const mediaCount = node.querySelectorAll('img, video').length;
+          if (mediaCount >= 2) return node;
+        }
+        node = node.parentElement;
+      }
+      return null;
+    }
+
+    function findThreadsCarouselArrow(root, dir) {
+      const re =
+        dir === 'next'
+          ? /^(next|berikutnya|selanjutnya|next slide)$/i
+          : /^(previous|prev|go back|back|sebelumnya|kembali|previous slide)$/i;
+      const btns = Array.from(root.querySelectorAll('button, [role="button"]'));
+      for (const b of btns) {
+        if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+        const lbl = String(
+          b.getAttribute('aria-label') ||
+            b.getAttribute('title') ||
+            b.querySelector('svg')?.getAttribute('aria-label') ||
+            ''
+        ).trim();
+        if (!re.test(lbl)) continue;
+        const r = b.getBoundingClientRect();
+        if (r.width >= 14 && r.height >= 14) return b;
+      }
+      return null;
+    }
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (activeConfig.wheelSlideNavigation === false) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || Math.abs(e.deltaY) < 6) return;
+        const targetEl = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement || null;
+        if (!targetEl || targetEl.closest(\`#\${DOCK_ID}\`)) return;
+        const scroller = findThreadsScroller(targetEl);
+        if (!scroller) return;
+
+        const dir = e.deltaY > 0 ? 'next' : 'prev';
+        const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const canNext = scroller.scrollLeft < maxLeft - 6;
+        const canPrev = scroller.scrollLeft > 6;
+        const canMove = dir === 'next' ? canNext : canPrev;
+
+        const nowMs = Date.now();
+        const elapsed = nowMs - lastStepAtMs;
+        if (elapsed >= 0 && elapsed < 240) {
+          if (lastDir === dir && (canMove || elapsed < 140)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
+        if (!canMove) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        lastStepAtMs = nowMs;
+        lastDir = dir;
+
+        const wrap = scroller.parentElement || scroller;
+        const arrowBtn = findThreadsCarouselArrow(wrap, dir);
+        if (arrowBtn) {
+          arrowBtn.click();
+        } else {
+          const step = Math.max(240, Math.round(scroller.clientWidth * 0.85));
+          scroller.scrollBy({ left: dir === 'next' ? step : -step, behavior: 'smooth' });
+        }
+      },
+      { passive: false, capture: true }
+    );
+  })();
+
   const observer = new MutationObserver(() => {
     if (!document.getElementById(DOCK_ID)) mountThDock();
     scheduleScan();
