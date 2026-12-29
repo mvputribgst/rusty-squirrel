@@ -175,16 +175,38 @@ function resolvePublicBaseUrl(req: express.Request): string {
   const explicit = String(process.env.LOG_API_PUBLIC_URL || '').trim().replace(/\/+$/, '');
   if (explicit && /^https?:\/\//i.test(explicit)) return explicit;
 
+  const originHeader = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const host = forwardedHost || req.get('host') || `localhost:${PORT}`;
+  const proto = forwardedProto || (host.includes('localhost') || host.startsWith('127.') ? 'http' : 'https');
+  const reqBase = `${proto}://${host}`;
+
+  const isCustomPublicDomain = (urlStr: string): boolean => {
+    try {
+      const u = new URL(urlStr);
+      const h = u.hostname.toLowerCase();
+      return (
+        u.protocol === 'https:' &&
+        h !== 'localhost' &&
+        !h.startsWith('127.') &&
+        !h.endsWith('.run.app') &&
+        !h.startsWith('ais-dev-')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  if (isCustomPublicDomain(originHeader)) return originHeader;
+  if (isCustomPublicDomain(reqBase)) return reqBase;
+
   const appUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
   if (appUrl && /^https?:\/\//i.test(appUrl) && !appUrl.includes('MY_APP_URL')) {
     return appUrl;
   }
 
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  const host = forwardedHost || req.get('host') || `localhost:${PORT}`;
-  const proto = forwardedProto || (host.includes('localhost') || host.startsWith('127.') ? 'http' : 'https');
-  return `${proto}://${host}`;
+  return reqBase;
 }
 
 function sanitizeIncomingFolderSettings(raw: unknown): FolderSettings {

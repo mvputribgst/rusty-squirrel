@@ -59,6 +59,8 @@ jobs:
         env:
           EXTENSION_VERSION: ${{ steps.version.outputs.version }}
           GITHUB_SHA: ${{ github.sha }}
+          LOG_INGEST_SECRET: ${{ secrets.LOG_INGEST_SECRET }}
+          LOG_API_PUBLIC_URL: ${{ secrets.LOG_API_PUBLIC_URL || vars.LOG_API_PUBLIC_URL || 'https://rustysquirrel.ai.studio' }}
         run: npm run build:extension
 
       - name: Publish GitHub Release

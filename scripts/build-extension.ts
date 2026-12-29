@@ -84,3 +84,8 @@ console.log(
 console.log(`- ${stableZipPath}`);
 console.log(`- ${versionedZipPath}`);
 console.log(`- SHA256: ${sha256}`);
+console.log(
+  telemetryConfig
+    ? `- Telemetry: embedded (${rawPublicApiBase}/api/debug-logs/ingest)`
+    : '- Telemetry: NOT embedded (set LOG_INGEST_SECRET & LOG_API_PUBLIC_URL to embed)'
+);
