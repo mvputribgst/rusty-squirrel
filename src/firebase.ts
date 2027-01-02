@@ -1,12 +1,24 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-// Always pass firebaseConfig.firestoreDatabaseId explicitly
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Use long-polling transport to avoid 10s WebChannel timeouts in proxies, Brave Shields, and preview iframes.
+function initFirestoreInstance() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const firebaseAppletConfig = firebaseConfig;
@@ -73,10 +85,19 @@ export async function logOutFirebase() {
 
 async function testConnection() {
   try {
+    const healthRes = await fetch('/api/health', { cache: 'no-store' });
+    if (healthRes.ok) {
+      const data = (await healthRes.json()) as { firestoreConfigured?: boolean };
+      if (data?.firestoreConfigured) return;
+    }
+  } catch {
+    // Fall through to direct Firestore check when server health endpoint is unavailable
+  }
+  try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore direct client is currently offline; server API fallback remains active.');
     }
   }
 }

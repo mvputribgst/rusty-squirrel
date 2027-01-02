@@ -22,8 +22,13 @@ import {
   sanitizeDiagnosticBatchInput,
   shortPseudonym,
 } from './logRedactor';
+import fs from 'node:fs';
 import { generateExtensionPngIcon, pngBytesToDataUrl } from './pngGenerator';
-import { DEFAULT_FOLDER_SETTINGS } from './rustEngine';
+import {
+  canShortCircuitStoryHook,
+  DEFAULT_FOLDER_SETTINGS,
+  selectCurrentStorySlide,
+} from './rustEngine';
 import { crc32, createZipArchive } from './zipBuilder';
 
 // ============================================================================
@@ -388,22 +393,33 @@ test('ig_hook.js runtime vm sandbox: regular Story never leaks into Highlight qu
   assert.equal(hlHitResp.items?.[0].url, 'https://scontent.cdninstagram.com/hl_tokyo_hd.jpg');
 });
 
-test('canShortCircuitStoryHook gating matrix prevents partial Fiber hits from hijacking Hoard All or video slides', () => {
+test('canShortCircuitStoryHook gating matrix prevents partial Fiber hits, partial Hoard All caches, or video poster hijacks', () => {
   const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
   const contentJs = files.find((f) => f.path === 'content.js')!.content;
-  const fnMatch = contentJs.match(/function canShortCircuitStoryHook\([\s\S]*?\n  \}/);
-  assert.ok(fnMatch, 'Expected canShortCircuitStoryHook definition inside generated content.js');
+
+  // Verify the single-source engine + wrapper emitted inside content.js executes cleanly in VM
+  const engineStart = contentJs.indexOf('const __RS_STORY_ENGINE =');
+  const engineEnd = contentJs.indexOf('const __RS_CAROUSEL_REVIEW_ENGINE =');
+  assert.ok(engineStart !== -1 && engineEnd > engineStart, 'Expected emitted __RS_STORY_ENGINE inside content.js');
+  const engineSnippet = contentJs.slice(engineStart, engineEnd);
+
+  const wrapperIdx = contentJs.lastIndexOf('function canShortCircuitStoryHook(');
+  assert.ok(wrapperIdx > engineEnd, 'Expected canShortCircuitStoryHook wrapper after __RS_STORY_ENGINE in content.js');
+  const fnMatch = contentJs.slice(wrapperIdx).match(/^function canShortCircuitStoryHook\([\s\S]*?\n  \}/);
+  assert.ok(fnMatch, 'Expected canShortCircuitStoryHook wrapper inside generated content.js');
 
   let visibleVideo = false;
   const ctx: Record<string, unknown> = {
+    URL,
     findVisibleStoryVideo: () => (visibleVideo ? {} : null),
   };
-  vm.runInNewContext(`${fnMatch[0]}\nthis.fn = canShortCircuitStoryHook;`, ctx);
+  vm.runInNewContext(`${engineSnippet}\n${fnMatch[0]}\nthis.fn = canShortCircuitStoryHook;`, ctx);
   const canShortCircuit = ctx.fn as (
     items: Record<string, unknown>[],
     source: string,
     effectiveMediaId: string,
-    downloadAll: boolean
+    downloadAll: boolean,
+    expectedSlideCount?: number
   ) => boolean;
 
   // Single-slide Fiber hit must NEVER short-circuit Hoard All
@@ -411,6 +427,36 @@ test('canShortCircuitStoryHook gating matrix prevents partial Fiber hits from hi
   assert.equal(
     canShortCircuit([{ id: '1', pk: '1', format: 'photo', url: 'https://cdn.example/1.jpg' }], 'hook_react_fiber', '', true),
     false
+  );
+  // Partial highlight/story cache (2 cached slides when DOM shows 5 progress bars) must NOT short-circuit Hoard All!
+  assert.equal(
+    canShortCircuit(
+      [
+        { id: '1', pk: '1', format: 'photo', url: 'https://cdn.example/1.jpg' },
+        { id: '2', pk: '2', format: 'photo', url: 'https://cdn.example/2.jpg' },
+      ],
+      'hook_highlight_cache',
+      '',
+      true,
+      5
+    ),
+    false
+  );
+  // Complete highlight cache (5 cached slides matching 5 DOM progress bars) CAN short-circuit Hoard All
+  assert.equal(
+    canShortCircuit(
+      Array.from({ length: 5 }, (_, idx) => ({
+        id: String(idx + 1),
+        pk: String(idx + 1),
+        format: 'photo',
+        url: `https://cdn.example/${idx + 1}.jpg`,
+      })),
+      'hook_highlight_cache',
+      '',
+      true,
+      5
+    ),
+    true
   );
   // Active video slide with photo-only poster must NOT short-circuit
   visibleVideo = true;
@@ -428,6 +474,140 @@ test('canShortCircuitStoryHook gating matrix prevents partial Fiber hits from hi
   assert.equal(
     canShortCircuit([{ id: '1', pk: '1', format: 'photo', url: 'https://cdn.example/1.jpg' }], 'hook_cache', '999', false),
     false
+  );
+  // Direct TS export from single-source engine matches VM behavior identically
+  assert.equal(
+    canShortCircuitStoryHook(
+      [{ id: '1', pk: '1', format: 'photo', url: 'https://cdn.example/1.jpg' }],
+      'hook_highlight_cache',
+      '',
+      true,
+      false,
+      4
+    ),
+    false
+  );
+});
+
+test('selectCurrentStorySlide preserves click-time Story/Highlight slide even when player auto-advances mid-resolve', () => {
+  const slides = [
+    {
+      id: '101_hl_0',
+      pk: '101',
+      format: 'photo',
+      url: 'https://scontent.cdninstagram.com/v/slide_1_photo.jpg?oh=abc',
+      thumbnailUrl: 'https://scontent.cdninstagram.com/v/slide_1_photo.jpg?oh=abc',
+    },
+    {
+      id: '202_hl_1',
+      pk: '202',
+      format: 'video',
+      url: 'https://scontent.cdninstagram.com/v/slide_2_clip.mp4?oh=def',
+      thumbnailUrl: 'https://scontent.cdninstagram.com/v/slide_2_poster.jpg?oh=def',
+    },
+    {
+      id: '303_hl_2',
+      pk: '303',
+      format: 'photo',
+      url: 'https://scontent.cdninstagram.com/v/slide_3_photo.jpg?oh=ghi',
+      thumbnailUrl: 'https://scontent.cdninstagram.com/v/slide_3_photo.jpg?oh=ghi',
+    },
+  ];
+
+  // Scenario A: User clicked Stash on video slide #2 (poster token captured at click time),
+  // but Story auto-advanced to slide #3 before the API returned. Must still select slide #2!
+  const selectedByPosterSnapshot = selectCurrentStorySlide(slides, {
+    activeMediaId: '',
+    snapshotToken: 'slide_2_poster.jpg',
+    liveToken: 'slide_3_photo.jpg',
+    snapshotBarIndex: 1,
+    snapshotBarCount: 3,
+    liveBarIndex: 2,
+  });
+  assert.equal(selectedByPosterSnapshot.length, 1);
+  assert.equal(selectedByPosterSnapshot[0].pk, '202');
+
+  // Scenario B: No poster token available (MSE video without poster), user clicked on slide #2,
+  // player auto-advanced to slide #3 during resolve. Click-time progress bar index must win!
+  const selectedByBarSnapshot = selectCurrentStorySlide(slides, {
+    activeMediaId: '',
+    snapshotToken: '',
+    liveToken: 'slide_3_photo.jpg',
+    snapshotBarIndex: 1,
+    snapshotBarCount: 3,
+    liveBarIndex: 2,
+  });
+  assert.equal(selectedByBarSnapshot[0].pk, '202');
+
+  // Scenario C: Exact mediaId from URL always wins first
+  const selectedByMediaId = selectCurrentStorySlide(slides, {
+    activeMediaId: '303',
+    snapshotToken: 'slide_1_photo.jpg',
+    snapshotBarIndex: 0,
+    snapshotBarCount: 3,
+  });
+  assert.equal(selectedByMediaId[0].pk, '303');
+
+  // Scenario D: When click snapshot has no signal, falls back cleanly to live DOM token then live bar index
+  const selectedByLiveFallback = selectCurrentStorySlide(slides, {
+    liveToken: 'slide_3_photo.jpg',
+    liveBarIndex: 0,
+  });
+  assert.equal(selectedByLiveFallback[0].pk, '303');
+});
+
+test('modular architecture & single-source engine parity: extensionGenerator stays slim and generated scripts carry zero duplicated mirrors', () => {
+  const orchestratorSource = fs.readFileSync('src/utils/extensionGenerator.ts', 'utf8');
+  const orchestratorLines = orchestratorSource.split('\n').length;
+  assert.ok(
+    orchestratorLines < 400,
+    `Expected src/utils/extensionGenerator.ts to stay a slim modular orchestrator (<400 lines), got ${orchestratorLines}`
+  );
+
+  const files = generateExtensionFiles(DEFAULT_FOLDER_SETTINGS);
+  const contentJs = files.find((f) => f.path === 'content.js')!.content;
+  const igHookJs = files.find((f) => f.path === 'ig_hook.js')!.content;
+
+  // Both generated scripts must embed the single-source engine factories
+  assert.ok(contentJs.includes('const __RS_STORY_ENGINE ='));
+  assert.ok(contentJs.includes('const __RS_CAROUSEL_REVIEW_ENGINE ='));
+  assert.ok(igHookJs.includes('const __RS_STORY_HOOK_ENGINE ='));
+  assert.ok(contentJs.includes('captureStoryClickSnapshot()'));
+
+  // Emitted single-source Carousel/Review engine in content.js must execute identically in VM
+  const crStart = contentJs.indexOf('const __RS_CAROUSEL_REVIEW_ENGINE =');
+  const crEnd = contentJs.indexOf("const IG_APP_ID = '936619743392459';");
+  assert.ok(crStart !== -1 && crEnd > crStart);
+  const crCtx: Record<string, unknown> = {};
+  vm.runInNewContext(`${contentJs.slice(crStart, crEnd)}\nthis.engine = __RS_CAROUSEL_REVIEW_ENGINE;`, crCtx);
+  const vmEngine = crCtx.engine as {
+    decideCarouselWheelNavigation: (input: Record<string, unknown>) => { action: string; preventDefault: boolean; axis: string | null };
+    clampDockCoordinates: (l: number, t: number, w: number, h: number, vw: number, vh: number) => { left: number; top: number };
+  };
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        vmEngine.decideCarouselWheelNavigation({
+          enabled: true,
+          deltaY: 0,
+          deltaX: 30,
+          horizontalDeltaSum: 30,
+          hasModifier: false,
+          insideMediaStage: true,
+          insideScrollableOverlay: false,
+          hasNextButton: true,
+          hasPrevButton: true,
+          nowMs: 2000,
+          lastStepAtMs: 0,
+          lastDirection: null,
+        })
+      )
+    ),
+    { action: 'next', preventDefault: true, axis: 'x' }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(vmEngine.clampDockCoordinates(-50, 9999, 200, 100, 1280, 720))),
+    { left: 8, top: 612 }
   );
 });
 

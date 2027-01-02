@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-31
+
+### Changed
+- **Modular Extension Architecture (`src/utils/extension/`)**:
+  - Split the 16,454-line `src/utils/extensionGenerator.ts` monolith into focused component modules (`manifestBuilder.ts`, `rustCoreTemplates.ts`, `backgroundScript.ts`, `igHookScript.ts`, `igContentScript.ts`, `popupBundle.ts`, `optionsBundle.ts`, `readmeTemplate.ts`), leaving `extensionGenerator.ts` as a thin orchestrator.
+- **Single-Source Shared Browser-Safe Engines (`src/utils/extension/shared/`)**:
+  - Eliminated duplicate "mirror" implementations between `src/utils/rustEngine.ts`, `content.js`, and `ig_hook.js` by moving Story/Highlight parsing/gating/selection and Carousel/Review/Dock logic into self-contained ES modules serialized directly into generated extension scripts.
+
+### Fixed
+- **Instagram Story & Highlight Slide Drift & Partial-Cache Hoard All (`igContentScript.ts`, `instagramStoryHighlight.js`)**:
+  - Captured a synchronous click-time snapshot (`visibleToken` from `<img>` or `<video poster>`, progress-bar slide index, and total slide bar count) the instant Stash/Hoard is clicked so auto-advancing Stories/Highlights mid-resolve never download the wrong slide.
+  - Added `expectedSlideCount` completeness validation to `canShortCircuitStoryHook` and popup Story/Highlight scanning so Hoard All never short-circuits on a partial Tier-0 hook cache when more slides exist on screen.
+
 ## [1.21.1] - 2026-12-29
 
 ### Added

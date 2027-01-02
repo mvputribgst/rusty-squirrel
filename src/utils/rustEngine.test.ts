@@ -1636,7 +1636,7 @@ test('extension generator emits Controlled Cleanup Mode (Y/N), Profile Review Mo
   const enFiles = generateExtensionFiles({ ...DEFAULT_FOLDER_SETTINGS, language: 'en' });
   const manifest = JSON.parse(enFiles.find((f) => f.path === 'manifest.json')!.content);
   assert.equal(manifest.version, getActiveExtensionVersion());
-  assert.equal(EXTENSION_BASE_VERSION, '1.21.1');
+  assert.equal(EXTENSION_BASE_VERSION, '1.22.0');
   assert.ok(String(manifest.name).includes('Rusty Squirrel'));
   assert.ok(
     Array.isArray(manifest.web_accessible_resources) &&
@@ -2042,10 +2042,10 @@ test('resolveDupScannerFolderSyncState syncs Duplicate Scanner with selected Mai
 });
 
 test('extensionVersion enforces strict 3-segment SemVer and auto-bumps PATCH against existing CI git tags', () => {
-  assert.equal(normalizeSemverTriplet('1.21.1'), '1.21.1');
-  assert.equal(normalizeSemverTriplet('v1.21.1'), '1.21.1');
-  assert.equal(normalizeSemverTriplet('0.0.0'), '1.21.1');
-  assert.equal(normalizeSemverTriplet('invalid'), '1.21.1');
+  assert.equal(normalizeSemverTriplet('1.22.0'), '1.22.0');
+  assert.equal(normalizeSemverTriplet('v1.22.0'), '1.22.0');
+  assert.equal(normalizeSemverTriplet('0.0.0'), '1.22.0');
+  assert.equal(normalizeSemverTriplet('invalid'), '1.22.0');
 
   assert.equal(bumpSemverVersion('1.8.1', 'patch'), '1.8.2');
   assert.equal(bumpSemverVersion('1.8.1', 'minor'), '1.9.0');
@@ -3308,7 +3308,8 @@ test('ig_hook.js strictly isolates Highlight cache from regular Stories, sniffs 
   // Content.js markers for Tier-0 gating, Polaris SSR support, Fiber mediaId Tier 4, and Highlight dock submode sync
   assert.ok(contentJs.includes('function canShortCircuitStoryHook('));
   assert.ok(contentJs.includes('xdt_api__v1__feed__reels_media'));
-  assert.ok(contentJs.includes('fetchHighlightById(target.highlightId, target.mediaId, { downloadAll })'));
+  assert.ok(contentJs.includes('fetchHighlightById(target.highlightId, target.mediaId, {'));
+  assert.ok(contentJs.includes('expectedSlideCount: clickSnapshot.barCount'));
   assert.ok(contentJs.includes('existing.dataset.storySubmode !== nextStorySubmode'));
 
   // Execute ig_hook.js inside a lightweight VM sandbox to verify runtime Highlight isolation & sniffing
